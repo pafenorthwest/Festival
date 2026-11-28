@@ -2,6 +2,11 @@ I recommend implementing these issues in **five phases**, starting with the regi
 
 The most important architectural decision is to establish a single authoritative registration lifecycle before implementing any new UI. Otherwise, we risk introducing inconsistent state handling across registration, waitlist management, checkout and scheduling.
 
+## 2027 delivery checkpoints
+
+- **Before Jan 12 class registration opens:** Deliver the core class lifecycle and waitlist workflows ([#479](https://github.com/pafenorthwest/Festival/issues/479), [#480](https://github.com/pafenorthwest/Festival/issues/480), [#481](https://github.com/pafenorthwest/Festival/issues/481)), cross-household ensemble registration ([#483](https://github.com/pafenorthwest/Festival/issues/483)), and a read-only registrar payment lookup ([#484](https://github.com/pafenorthwest/Festival/issues/484)). Verify the Pacific registration window ([#458](https://github.com/pafenorthwest/Festival/issues/458)), safe same-cart recovery ([#410](https://github.com/pafenorthwest/Festival/issues/410)), launch-relevant payment correctness ([#357](https://github.com/pafenorthwest/Festival/issues/357)), and a focused concurrency smoke test ([#30](https://github.com/pafenorthwest/Festival/issues/30)).
+- **Before schedule publication:** Use [#485](https://github.com/pafenorthwest/Festival/issues/485) to export the eligible roster and validate and publish the one-off schedule. [#477](https://github.com/pafenorthwest/Festival/issues/477) and [#478](https://github.com/pafenorthwest/Festival/issues/478) own the teacher/accompanist and family views; their registration tables can ship without waiting for schedule data. A full scheduler or separate schedule portal is not required.
+
 ## **Implementation roadmap**
 
 1
@@ -16,7 +21,7 @@ State machine, persistence, transitions and capacity accounting
 
 **Checkout and payment integration**
 
-\#481 (Backend), #260, #410, #357
+\#481 (Backend), #458, #410, #357
 
 Purchase permissions, payment projection and recovery
 
@@ -24,17 +29,17 @@ Purchase permissions, payment projection and recovery
 
 **Parent and administrator experiences**
 
-\#479 (Frontend), #480, #481 (Frontend), #340, #328
+\#479 (Frontend), #480, #481 (Frontend), #340, #328, #483, #484
 
-Waitlist submission, promotion, completion and withdrawal
+Waitlist submission, promotion, completion and withdrawal; ensemble registration and registrar payment lookup
 
 4
 
 **Registration reports and scheduling**
 
-\#478, #477, #38
+\#478, #477, #485
 
-My Registrations, CSV exports and schedule integration
+My Registrations, CSV exports and one-off schedule publication
 
 5
 
@@ -60,11 +65,11 @@ Implement the authoritative registration domain independently of the frontend.
 
 **Exit criteria:** Every permitted and prohibited state transition is covered by automated tests. Registration counts remain accurate after any sequence of transitions, including concurrent requests.
 
-I would establish #246 as the authoritative backend foundation issue and expand its scope beyond waitlist entitlements.
+#479–#481 own implementation of the lifecycle. #246 records the coordination and purchase-permission model; it is not a competing lifecycle specification.
 
 ## **Phase 2 — Checkout and payment integration**
 
-**Issues:** [#481](https://github.com/pafenorthwest/Festival/issues/481?utm_source=chatgpt.com) (backend), [#260](https://github.com/pafenorthwest/Festival/issues/260?utm_source=chatgpt.com), [#410](https://github.com/pafenorthwest/Festival/issues/410?utm_source=chatgpt.com), [#357](https://github.com/pafenorthwest/Festival/issues/357?utm_source=chatgpt.com)
+**Issues:** [#481](https://github.com/pafenorthwest/Festival/issues/481?utm_source=chatgpt.com) (backend), [#458](https://github.com/pafenorthwest/Festival/issues/458), [#410](https://github.com/pafenorthwest/Festival/issues/410?utm_source=chatgpt.com), [#357](https://github.com/pafenorthwest/Festival/issues/357?utm_source=chatgpt.com)
 
 | Order | Work                                                            |
 | ----- | --------------------------------------------------------------- |
@@ -73,12 +78,13 @@ I would establish #246 as the authoritative backend foundation issue and expand 
 | 3     | Enforce class prerequisites                                     |
 | 4     | Integrate verified payment with registration state transitions  |
 | 5     | Protect against withdrawal during valid checkout                |
-| 6     | Integrate checkout recovery and restoration                     |
+| 6     | Restore the same verified Shopify cart when it is safe to resume |
 | 7     | Validate payment reconciliation and replay behavior             |
+| 8     | Verify the Jan 12 opening and the closing boundary in Pacific time (#458) |
 
 **Exit criteria:** The entire registration lifecycle can be exercised through backend APIs, including Shopify payment, without relying on the new frontend.
 
-This is the highest-risk phase because it crosses the transactional boundary between Festival and Shopify.
+This is the highest-risk phase because it crosses the transactional boundary between Festival and Shopify. Multi-line replacement-cart recovery (#260) is not required for Jan 12.
 
 ## **Phase 3 — Parent and administrator experiences**
 
@@ -91,14 +97,20 @@ These issues can be developed substantially in parallel once the backend contrac
 | [#481](https://github.com/pafenorthwest/Festival/issues/481?utm_source=chatgpt.com) | Parent completion of available registrations             |
 | [#340](https://github.com/pafenorthwest/Festival/issues/340?utm_source=chatgpt.com) | Actionable registration and checkout validation messages |
 | [#328](https://github.com/pafenorthwest/Festival/issues/328?utm_source=chatgpt.com) | Repertoire consistency and state-aware editing           |
+| [#483](https://github.com/pafenorthwest/Festival/issues/483) | Cross-household ensemble registration with one shared repertoire and visible roster progress |
+| [#484](https://github.com/pafenorthwest/Festival/issues/484) | Read-only registrar lookup of Festival registration and Shopify payment evidence |
+
+For #483, each guardian registers only their own performer through the normal eligibility, waitlist and payment flow. An incomplete roster (for example, **3 of 4 registered**) stays out of scheduling until every declared member is confirmed or the registrar approves a valid revised roster with all members confirmed. The hold does not cancel or refund registrations.
+
+For #484, the registrar can distinguish verified payment pending registration from an abandoned or unresolved checkout without changing either record. Refunds remain manual in Shopify and separate from Festival withdrawal.
 
 **Exit criteria:** A parent can join a waitlist, an administrator can promote the registration, the parent can complete payment, and either authorized party can subsequently withdraw the registration.
 
-At this point, the waitlist management feature is operationally complete.
+Before the Jan 12 release, verify the ensemble join across two households and the registrar’s paid-but-not-registered lookup.
 
 ## **Phase 4 — Registration reports and scheduling**
 
-**Issues:** [#478](https://github.com/pafenorthwest/Festival/issues/478?utm_source=chatgpt.com), [#477](https://github.com/pafenorthwest/Festival/issues/477?utm_source=chatgpt.com), [#38](https://github.com/pafenorthwest/Festival/issues/38?utm_source=chatgpt.com)
+**Issues:** [#478](https://github.com/pafenorthwest/Festival/issues/478?utm_source=chatgpt.com), [#477](https://github.com/pafenorthwest/Festival/issues/477?utm_source=chatgpt.com), [#485](https://github.com/pafenorthwest/Festival/issues/485)
 
 I would begin the UI design work for #478 and #477 during Phase 1, but implement the final views after the registration lifecycle is stable.
 
@@ -109,12 +121,13 @@ I would begin the UI design work for #478 and #477 during Phase 1, but implement
 | 3     | Implement parent view with all four states and permitted actions     |
 | 4     | Implement teacher and accompanist views                              |
 | 5     | Implement shared CSV export                                          |
-| 6     | Integrate published schedule information                             |
-| 7     | Validate removal of withdrawn registrations from effective schedules |
+| 6     | Export the confirmed eligible roster; include one entry per complete ensemble and report unresolved groups separately (#485) |
+| 7     | Staff build the schedule outside Festival; dry-run the assignment import against the current eligible roster before publishing (#485) |
+| 8     | Show published class times and rooms in #477 and #478; keep drafts private and withdrawn entries out of active schedules |
 
 **Exit criteria:** Every authorized audience has an accurate view of its registrations, and withdrawn registrations never appear in active schedules.
 
-The registration reports should be released without waiting for #38 or the scheduling domain to be completed.
+Release the registration views without waiting for #485. The published time and room fields depend on #485, not on a full scheduling workspace or #38.
 
 ## **Phase 5 — Performance and defense in depth**
 
@@ -124,34 +137,14 @@ Validate the completed registration lifecycle against the existing 500-concurren
 
 Performance testing should include simultaneous waitlist submissions, administrative promotions, withdrawals, mixed-class checkouts, payment reconciliation and capacity cache invalidation.
 
-Concurrency correctness tests belong in Phases 1 and 2; this final phase focuses on load testing, optimization and additional safeguards.
+Concurrency correctness tests belong in Phases 1 and 2, with a focused #30 smoke test before Jan 12. The wider performance work (#30, #451) and additional Shopify defense in depth (#247) are follow-ups, not launch gates.
 
-## **Recommended release boundaries**
+## Release boundaries
 
-Rather than waiting for all 15 issues to be completed, I would organize delivery into three incremental releases.
+| Checkpoint | What ships |
+| --- | --- |
+| Jan 12 registration opening | Core lifecycle and waitlist workflows, ensemble registration (#483), and registrar payment lookup (#484). |
+| Registration reports | Parent, teacher and accompanist views and CSV exports (#477, #478); no dependency on a published schedule. |
+| Schedule publication | One-off eligible roster export and validated schedule import (#485), with published time and room visible in #477 and #478. |
 
-| Release                                | Customer or operational value                                                |
-| -------------------------------------- | ---------------------------------------------------------------------------- |
-| **Release 1 — Registration Lifecycle** | Authoritative states, withdrawal, accurate capacity and payment integration  |
-| **Release 2 — Waitlist Management**    | Complete waitlist submission, promotion and parent purchase workflow         |
-| **Release 3 — My Registrations**       | Parent, teacher and accompanist tables, CSV exports and schedule integration |
-
-Each release should pass its applicable performance and regression gates before production deployment.
-
-## **Recommended GitHub restructuring**
-
-I would make one structural change to the current issue set: repurpose **#246 as the authoritative registration domain and lifecycle issue**.
-
-Proposed title:
-
-`Back End: Class Registration Domain, State Machine and Capacity Accounting`
-
-This issue would own the database schema, domain objects, state transitions, service interfaces, authorization, capacity accounting and audit history.
-
-All other registration issues would reference #246 as the authoritative contract rather than independently specifying the state machine.
-
-This reduces the risk of specification drift and gives developers a clear implementation dependency.
-
-**Critical path:** #246 → #481 backend → #479 / #480 / #481 frontend → #478 / #477.
-
-This recommendation is based on the issue specifications reviewed, not a fresh source-code or database-schema audit. I have not changed any GitHub issues or established formal dependencies yet.
+Run the applicable regression checks at each checkpoint. Do not wait for deferred recovery, performance or full scheduling features to ship these releases.
