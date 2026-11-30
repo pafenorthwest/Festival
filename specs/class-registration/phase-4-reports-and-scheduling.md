@@ -10,7 +10,7 @@ At main commit eb64003, parents can view purchased classes and make permitted re
 
 **Role switcher.** Use My Registrations as the shared destination. Show a role switcher for people with multiple roles. Provide a table for each role in the selected festival, with expandable registration details and existing authorized actions.
 
-**Parent and staff visibility.** Parents see all four states for their authorized children. A joined parent can see their own child’s ensemble assignment through the saved member link. The owning parent retains the registration actions. Teachers and accompanists see their confirmed registrations and associated post-registration withdrawal history. Use the recorded student and staff relationships and enforce organization and festival scope for each row.
+**Parent and staff visibility.** Parents see the applicable states for their authorized children. Collaborative Drafts are visible only to the owning parent in the parent view and its CSV. A joined parent can see their own child’s ensemble assignment through the saved member link. The owning parent retains the registration actions. Teachers and accompanists see their confirmed registrations and associated post-registration withdrawal history. Use the recorded student and staff relationships and enforce organization and festival scope for each row.
 
 **Report fields.** Show Student, Division, Class, Status, Accompanist, Class time, and Room. Show when no accompanist is assigned. Before an assignment is published, show “Not yet available” for its time and room. After publication, show the section start in festival local time and the assigned room. Withdrawn records retain their history without an effective schedule assignment.
 

@@ -6,9 +6,11 @@ Phase 1 establishes the data and rules that take a class from catalog creation t
 
 **Catalog class.** The class defines what a performer registers for in a festival, including its eligibility rules and capacity. Use its stable ID for registration and payment linkage. A schedule section is a timed cohort under that class.
 
+**Collaborative subclass.** Persist a boolean Collaborative field on the organization’s class subtype record with a default of false, including existing subtypes. A class inherits the setting from its subtype. The server checks the setting when saving a Draft or changing its class. Reject clearing the setting while any class using that subtype has a Draft, including in another festival. Serialize clearing the setting with Draft saves and class changes. The setting does not change existing submitted registrations.
+
 ## Registration representation
 
-**Registration identity.** Store a stable registration ID, organization, festival, catalog class, one primary performer, and one owning parent. The owning parent selects the primary performer from their account. For an individual performance, the primary performer is the student whose legal name identifies the performance. The persisted state is Waitlist, Available for registration, Registered, or Withdrawn. Enforce one active registration per primary performer and class within the festival. A new attempt after withdrawal gets a new ID.
+**Registration identity.** Store a stable registration ID, organization, festival, catalog class, one primary performer, and one owning parent. The owning parent selects the primary performer from their account. For an individual performance, the primary performer is the student whose legal name identifies the performance. The ordinary persisted states are Waitlist, Available for registration, Registered, and Withdrawn. Draft is an additional state restricted to collaborative subclasses. Enforce one active registration per primary performer and class within the festival, including Draft. A new attempt after withdrawal gets a new ID.
 
 **Registration details.** Store repertoire, teacher, and accompanist details with the registration so a complete waitlist submission can be saved before a checkout exists. Checkout and verified payment records link to the registration while keeping their own financial and audit history.
 
@@ -30,7 +32,7 @@ Hand scheduling stable IDs for eligible confirmed registrations. Scheduling can 
 
 ## Phase 1 exit criteria
 
-Verify the schema upgrade and clean install. Exercise complete waitlist submission without checkout, promotion and reversal, authorized withdrawal from each active state, and fresh registration after withdrawal. Test duplicate prevention, concurrent transitions, retry safety, capacity accounting, and parent authorization. Confirm the legacy actions can no longer change a registration and the scheduling handoff preserves registration IDs across cohort changes.
+Verify the schema upgrade and clean install, including the Collaborative default. Verify that the server rejects Draft creation for a class whose subclass has Collaborative disabled, and rejects disabling Collaborative while a Draft exists. Verify that an eligible Draft keeps its registration ID through waitlist submission or verified direct payment. Exercise complete waitlist submission without checkout, promotion and reversal, authorized withdrawal from each submitted active state, and fresh registration after withdrawal. Test duplicate prevention, concurrent transitions, retry safety, capacity accounting, and parent authorization. Confirm the legacy actions can no longer change a registration and the scheduling handoff preserves registration IDs across cohort changes.
 
 ## Implementation
 

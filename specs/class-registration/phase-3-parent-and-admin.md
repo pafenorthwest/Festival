@@ -16,15 +16,17 @@ Baseline reviewed at main commit eb64003.
 
 **Complete an offer.** List the parent’s Available for registration entries for the current festival on Register. Complete registration reopens the saved details with performer and class fixed. Reuse the same registration when the parent adds it to the cart.
 
-**Show status and actions.** Extend the existing My Registrations view at launch to show all four states for the parent’s authorized children. Offer the applicable edit and withdrawal actions and link offered registrations to completion in the correct festival. Withdrawn records are read-only history. Preserve existing paid-registration edit rules.
+**Show status and actions.** Extend the existing My Registrations view at launch to show the applicable states for the parent’s authorized children. Only the owning parent sees a collaborative Draft here and can resume or discard it, subject to the checkout lock. Offer the applicable edit and withdrawal actions and link offered registrations to completion in the correct festival. Withdrawn records are read-only history. Preserve existing paid-registration edit rules.
 
 **Explain blockers and honor repertoire links.** Show all applicable blockers together beside class selection and Add to cart, with accessible, persistent reasons and retry guidance. Update each reason as selections, repertoire, cart contents, or server eligibility change. A qualifying prerequisite must match the performer, festival, division, and exact configured age band, and be confirmed or in the active cart. Name the matching class and how to add it. If none exists, direct the family to the organizer. Preserve manual entry. Save canonical title and composer for catalog-linked works across waitlist submission, checkout, and metadata edits without rewriting historical snapshots. Changing either linked field switches the work to manual entry and preserves the parent’s text.
 
 ## Administrator and registrar changes
 
+**Configure collaborative subclasses.** Add a **Collaborative** checkbox to the festival admin panel’s **Class subtypes** builder. It defaults to unchecked for new subtypes. Save it on create and edit, and reload the persisted value when the form is reopened. A subtype reused in another festival keeps its saved setting. Enable it for Ensemble at launch. If active drafts prevent clearing the setting, explain what needs to be cleared first.
+
 **Manage offers and withdrawals in one place.** Expand the waitlist entry point in Festival Classes into one class-filtered registration screen. Show current counts for Waitlist, Available for registration, and Registered, with Withdrawn history shown separately. Sort waitlist entries by original submission time. Show the last offer time and deduplicated contact details for parents with outstanding offers so staff can follow up manually.
 
-**Apply the same lifecycle to staff actions.** Authorized admins can grant and reverse offers on unpaid entries, or withdraw any active registration, including a paid one. Reversal retains the original queue position. For parents and staff, Withdraw opens a confirmation and confirming submits one request. Show an actionable explanation when a valid checkout blocks unpaid withdrawal or offer reversal. Refunds are handled manually in Shopify.
+**Apply the same lifecycle to staff actions.** Authorized admins can grant and reverse offers on unpaid entries, or withdraw any submitted active registration, including a paid one. Reversal retains the original queue position. For parents and staff, Withdraw opens a confirmation and confirming submits one request. Show an actionable explanation when a valid checkout blocks unpaid withdrawal or offer reversal. Refunds are handled manually in Shopify.
 
 **Provide a read-only registrar lookup.** Designated registrars can search by parent email or performer within their authorized organization and festival. Reuse customer search and checkout evidence where applicable. Show Festival registration state separately from Shopify payment evidence, with its verification time and a safe order or checkout reference. Distinguish no linked order observed, unresolved checkout, verified payment awaiting registration, completed registration, and withdrawn history. Label stale or unverifiable evidence.
 
@@ -32,7 +34,7 @@ Baseline reviewed at main commit eb64003.
 
 ## January 12 acceptance
 
-- Run waitlist submission, a metadata edit that preserves queue position, staff promotion, parent checkout, and withdrawal. Verify all four states and their actions in My Registrations.
+- Run waitlist submission, a metadata edit that preserves queue position, staff promotion, parent checkout, and withdrawal. Verify the ordinary states and their actions in My Registrations. Verify the Collaborative checkbox round-trips on create and edit. Verify the owning parent can resume or discard an Ensemble Draft and that ordinary registration flows offer no saved draft.
 - Verify offer reversal and both parent and admin withdrawal behavior when a valid checkout is open. Exercise paid withdrawal from the same staff screen.
 - Check persistent blocker explanations and round-trip both catalog-linked and manual repertoire across the shared form.
 - Verify that a designated registrar can find a verified paid order awaiting registration without changing either record. Test parent, organization, and festival boundaries, including a parent whose only purchase was a direct class checkout.

@@ -8,10 +8,11 @@ Administrators can offer a waitlisted performer the chance to register and fill 
 
 ## States and transitions
 
-Each registration has one owning parent, one primary performer, and one catalog class. It has one of four persisted states.
+Each registration has one owning parent, one primary performer, and one catalog class. The four ordinary states apply to every subclass. A registration may enter Draft only if its class belongs to a subclass with **Collaborative** enabled. Ensemble is the only subclass using Draft at launch. Other registration flows keep in-progress form data in the browser.
 
 | State | Meaning |
 | --- | --- |
+| `draft` | An owning parent has saved an in-progress collaborative registration. It holds no capacity, queue position, purchase offer, or scheduling eligibility. |
 | `waitlist` | The performer is queued for the class. The entry holds no capacity and cannot be purchased. |
 | `available_for_registration` | An administrator has granted permission to purchase. The offer holds no capacity and remains open until paid, withdrawn, or reversed. |
 | `registered` | Festival has verified full payment. The registration occupies class capacity and can be considered for scheduling. |
@@ -19,12 +20,17 @@ Each registration has one owning parent, one primary performer, and one catalog 
 
 ```mermaid
 stateDiagram-v2
+    state "Draft" as Draft
     state "Waitlist" as Waitlist
     state "Available for registration" as Available
     state "Registered" as Registered
     state "Withdrawn" as Withdrawn
-    [*] --> Waitlist: Eligible waitlist submission
-    [*] --> Registered: Direct purchase with verified full payment
+    [*] --> Draft: Save collaborative registration
+    Draft --> Waitlist: Eligible waitlist submission with no valid checkout
+    Draft --> Registered: Direct purchase with verified full payment
+    Draft --> [*]: Owner discards when no valid checkout exists
+    [*] --> Waitlist: Eligible waitlist submission without a draft
+    [*] --> Registered: Verified direct payment without a draft
     Waitlist --> Available: Admin grants purchase permission
     Available --> Waitlist: Admin reverses offer, subject to checkout lock
     Available --> Registered: Verified full payment
@@ -35,17 +41,19 @@ stateDiagram-v2
 
 ## Promotion and checkout
 
+Draft checkout follows ordinary purchase rules and the collaborative subclass’s eligibility checks. Eligible waitlist submission and verified direct payment advance the saved Draft in place and preserve its registration ID. Discard clears the unsubmitted draft through the collaborative flow, subject to the checkout lock.
+
 An authorized administrator can promote an individual waitlist entry when the class is full or the general registration window has closed. Class prerequisites still apply at purchase. The performer must meet them through a qualifying registration or an eligible purchase in the same checkout. Promotion preserves the original queue timestamp and sends no automatic notification. Reversing an offer returns that entry to its original queue priority.
 
-A valid Shopify checkout blocks withdrawal of the associated unpaid registration and reversal of its purchase permission. Festival must serialize those actions with checkout creation and verified payment processing. A stale cart cannot create checkout after an offer is reversed, and a delayed payment event cannot reopen a withdrawn record. Festival records verified full payment as a transition to Registered exactly once. An abandoned or failed checkout leaves the registration in its existing state.
+A valid Shopify checkout blocks waitlist submission or discard of its Draft, withdrawal of the associated unpaid registration, and reversal of its purchase permission. Festival must serialize those actions with checkout creation and verified payment processing. A stale cart cannot create checkout after a Draft is discarded or submitted to the waitlist, or after an offer is reversed. A delayed payment event cannot reopen a withdrawn record. Festival records verified full payment as a transition to Registered exactly once. An abandoned or failed checkout leaves the registration in its existing state.
 
 ## Withdrawal and capacity
 
-The owning parent or an authorized administrator can withdraw an active registration, subject to the checkout lock for unpaid entries. The interface asks for confirmation before submitting the withdrawal. Festival records the actor, timestamp, prior state, and resulting state. Retrying the same withdrawal does not change counts or create another transition record.
+The owning parent or an authorized administrator can withdraw a submitted active registration, subject to the checkout lock for unpaid entries. The interface asks for confirmation before submitting the withdrawal. Festival records the actor, timestamp, prior state, and resulting state. Retrying the same withdrawal does not change counts or create another transition record.
 
 A withdrawn registration has no outgoing transitions. A performer who registers again for the same class must meet the normal eligibility rules and receive a new registration ID.
 
-Each active registration contributes to exactly one state count. Withdrawing a waitlist entry or an available offer reduces only that state’s count. Withdrawing a registered entry reduces the registered count, releases occupied capacity, and recalculates class availability against the configured threshold. Configured capacity stays the same, and staff decide whether to promote another waitlist entry.
+Each submitted active registration contributes to exactly one state count. Withdrawing a waitlist entry or an available offer reduces only that state’s count. Withdrawing a registered entry reduces the registered count, releases occupied capacity, and recalculates class availability against the configured threshold. Configured capacity stays the same, and staff decide whether to promote another waitlist entry.
 
 Withdrawal preserves payment history. Any refund is a separate manual action in Shopify. Withdrawing a prerequisite leaves already-completed dependent registrations in place. Future purchases must satisfy the prerequisites in effect at purchase.
 
@@ -61,7 +69,7 @@ Festival exports eligible active, confirmed registrations for scheduling. Staff 
 4. [Registration reports and scheduling](class-registration/phase-4-reports-and-scheduling.md)
 5. [Performance and defense in depth](class-registration/phase-5-performance.md)
 
-Ensemble is a separate work item tracked in [#494](https://github.com/pafenorthwest/Festival/issues/494) and [#493](https://github.com/pafenorthwest/Festival/issues/493). It uses the shared registration identity and lifecycle and supplies roster and readiness information at checkout and scheduling.
+Ensemble is a separate work item tracked in [#494](https://github.com/pafenorthwest/Festival/issues/494) and [#493](https://github.com/pafenorthwest/Festival/issues/493). It uses the shared registration identity and the Collaborative-gated Draft state, and supplies roster and readiness information at checkout and scheduling.
 
 ## Release milestones
 

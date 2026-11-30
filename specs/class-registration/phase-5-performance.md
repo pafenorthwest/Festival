@@ -6,7 +6,7 @@ Before registration opens on January 12, run small concurrency tests for lifecyc
 
 Baseline reviewed at main commit eb64003. The integration workflow already runs waitlist contention, queue churn, mixed traffic, and the registration journey. It reports latency and fails on scenario errors. Configurable P95 checks remain open.
 
-The historical v0.4.2 run recorded zero errors at the 500-user baseline and in the 1,000-request mixed burst. The mixed burst reached 1.62 seconds at P95. Single-class waitlist tests reached roughly 3.0–3.1 seconds at P95. These results establish the baseline before the four-state lifecycle is introduced.
+The historical v0.4.2 run recorded zero errors at the 500-user baseline and in the 1,000-request mixed burst. The mixed burst reached 1.62 seconds at P95. Single-class waitlist tests reached roughly 3.0–3.1 seconds at P95. These results establish the baseline before the new registration lifecycle is introduced.
 
 Festival already validates eligibility and prerequisites on the server, verifies Shopify payment and order evidence, and prevents duplicate confirmation. The repository contains no independent Shopify checkout rules layer for Festival registration policies.
 
