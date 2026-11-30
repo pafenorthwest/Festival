@@ -18,13 +18,13 @@ Baseline reviewed at main commit eb64003.
 
 **Promoted purchase permission.** Carry the existing Available for registration ID through the cart, checkout, and payment. Revalidate on add-to-cart and when checkout starts. Allow a promoted line to bypass class capacity and the general registration window while enforcing prerequisites. Keep ordinary rules for other lines in the same cart. Block purchase of Waitlist and Withdrawn entries.
 
-**Draft actions, withdrawal, and offer reversal.** Serialize Draft waitlist submission, Draft discard, unpaid withdrawal, and offer reversal with checkout creation and payment confirmation. A valid Shopify checkout blocks these changes. If one of these changes happens first, the stale cart cannot purchase that entry.
+**Draft actions, withdrawal, and offer reversal.** Use the same registration lock for Draft class correction, Draft waitlist submission, Draft discard, unpaid withdrawal, offer reversal, checkout creation, and payment confirmation. A valid Shopify checkout blocks the registration changes. If class correction happens first, refresh and revalidate any stale cart line against the corrected class and current price before checkout. If waitlist submission, discard, withdrawal, or reversal happens first, the stale cart cannot purchase that entry.
 
 **Registration confirmation.** Carry the saved collaborative Draft ID through the cart and checkout. On verified full payment, move the existing Draft or promoted record to Registered, or create the registration for an ordinary direct purchase. Record payment links and update capacity once, including when Shopify events repeat or arrive out of order. Withdrawn remains terminal.
 
 **Whole-order staff review.** If any line in a fully paid class order fails verification, mark the entire order for staff review. Today some failures are recorded as rejected. Preserve the payment evidence and hold reason. Keep every registration and capacity count unchanged while the order is held. Refunds are a separate manual action in Shopify.
 
-**Ensemble checkout integration.** Use the separate Ensemble work item for roster management. Apply its mixed-cart blocker, Remove from cart action, and roster minimum lock during a valid Shopify checkout.
+**Ensemble checkout integration.** Use the separate Ensemble work item for roster management. Apply its mixed-cart blocker, Remove from cart action, and roster checks during a valid Shopify checkout. Verified payment closes the join code and locks roster membership.
 
 ## What to verify before January 12
 
@@ -32,7 +32,7 @@ Baseline reviewed at main commit eb64003.
 
 **Live full payment and automated partial payment.** Verify live full payment and registration confirmation in the Shopify development store. Automated tests cover partial-to-full payment against the original order, paid orders awaiting confirmation, and duplicate or out-of-order events. A live partial-payment fixture is not a launch requirement.
 
-**Coverage for the Phase 2 changes.** Exercise direct and promoted lines in the same cart, including a same-cart prerequisite. Verify a promoted-only purchase can open checkout after general closing. Verify promoted-entry same-cart recovery, checkout and withdrawal races, zero confirmations for a paid order with a mismatched line, and ensemble checks. Verify that direct payment confirms a collaborative Draft under its original registration ID, including after checkout recovery and retried payment events. Local expiry, a missing cart or webhook, and a provider outage alone are insufficient evidence to clear an unresolved checkout.
+**Coverage for the Phase 2 changes.** Exercise direct and promoted lines in the same cart, including a same-cart prerequisite. Verify a promoted-only purchase can open checkout after general closing. Verify promoted-entry same-cart recovery, checkout and withdrawal races, zero confirmations for a paid order with a mismatched line, and ensemble checks. Verify that direct payment confirms a collaborative Draft under its original registration ID, including after checkout recovery and retried payment events. Race Draft class correction against checkout creation and verify that checkout uses only the validated class and price. Local expiry, a missing cart or webhook, and a provider outage alone are insufficient evidence to clear an unresolved checkout.
 
 **Stranded families and duplicate checkout.** Reproduce the separate-festival cart release and expired attached checkout cases from #357 against main. Fix any remaining path that can strand a family or allow duplicate checkout, and add regression coverage. Multi-line replacement-cart recovery remains deferred under #260.
 

@@ -45,7 +45,7 @@ Draft checkout follows ordinary purchase rules and the collaborative subclass’
 
 An authorized administrator can promote an individual waitlist entry when the class is full or the general registration window has closed. Class prerequisites still apply at purchase. The performer must meet them through a qualifying registration or an eligible purchase in the same checkout. Promotion preserves the original queue timestamp and sends no automatic notification. Reversing an offer returns that entry to its original queue priority.
 
-A valid Shopify checkout blocks waitlist submission or discard of its Draft, withdrawal of the associated unpaid registration, and reversal of its purchase permission. Festival must serialize those actions with checkout creation and verified payment processing. A stale cart cannot create checkout after a Draft is discarded or submitted to the waitlist, or after an offer is reversed. A delayed payment event cannot reopen a withdrawn record. Festival records verified full payment as a transition to Registered exactly once. An abandoned or failed checkout leaves the registration in its existing state.
+A valid Shopify checkout blocks class correction, waitlist submission, and discard of its Draft, as well as withdrawal of the associated unpaid registration and reversal of its purchase permission. Festival takes the same registration lock for these actions, checkout creation, and verified payment processing. After a Draft class correction, revalidate the cart against the current class, price, and eligibility before starting checkout. A stale cart cannot create checkout after a Draft is discarded or submitted to the waitlist, or after an offer is reversed. A delayed payment event cannot reopen a withdrawn record. Festival records verified full payment as a transition to Registered exactly once. An abandoned or failed checkout leaves the registration in its existing state.
 
 ## Withdrawal and capacity
 
@@ -69,7 +69,7 @@ Festival exports eligible active, confirmed registrations for scheduling. Staff 
 4. [Registration reports and scheduling](class-registration/phase-4-reports-and-scheduling.md)
 5. [Performance and defense in depth](class-registration/phase-5-performance.md)
 
-Ensemble is a separate work item tracked in [#494](https://github.com/pafenorthwest/Festival/issues/494) and [#493](https://github.com/pafenorthwest/Festival/issues/493). It uses the shared registration identity and the Collaborative-gated Draft state, and supplies roster and readiness information at checkout and scheduling.
+Ensemble is a separate work item tracked in [#494](https://github.com/pafenorthwest/Festival/issues/494) and [#493](https://github.com/pafenorthwest/Festival/issues/493). It uses the shared registration identity and the Collaborative-gated Draft state and supplies roster information at checkout. Ensemble scheduling is deferred to a future release.
 
 ## Release milestones
 
