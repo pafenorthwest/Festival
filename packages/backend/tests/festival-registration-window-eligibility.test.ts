@@ -620,4 +620,59 @@ describe("Festival registration window eligibility (#263)", () => {
 		});
 		expect(f.getCreateCartCalls()).toBe(0);
 	});
+
+	it("evaluates persisted Pacific registration window boundaries (2027-01-12T20:00Z – 2027-02-17T07:59Z) under a different runtime timezone (#458)", async () => {
+		const previousTz = process.env.TZ;
+		process.env.TZ = "America/New_York";
+		try {
+			const f = await createRegistrationWindowFixture({
+				now: new Date("2027-01-12T12:00:00.000Z"),
+				timezone: "America/Los_Angeles",
+				registrationOpensAt: "2027-01-12T20:00:00.000Z",
+				registrationClosesAt: "2027-02-17T07:59:00.000Z",
+			});
+
+			const evaluateAt = async (iso: string) => {
+				f.setNow(new Date(iso));
+				return f.checkoutService.evaluateEligibility({
+					organizationId: f.organization.id,
+					customerId: f.customer.id,
+					festivalId: f.festival.id,
+					items: [
+						{
+							childId: f.child.id,
+							festivalClassId: f.classConfig.id,
+						},
+					],
+				});
+			};
+
+			// 2027-01-12T12:00:00Z (8 hours early) and 11:59:59.999 AM PT must be closed.
+			expect((await evaluateAt("2027-01-12T12:00:00.000Z")).isEligible).toBe(
+				false,
+			);
+			expect((await evaluateAt("2027-01-12T19:59:59.999Z")).isEligible).toBe(
+				false,
+			);
+
+			// 12:00:00 PM PT (20:00Z) through 11:58:59.999 PM PT (07:58:59.999Z) must be open.
+			expect((await evaluateAt("2027-01-12T20:00:00.000Z")).isEligible).toBe(
+				true,
+			);
+			expect((await evaluateAt("2027-02-17T07:58:59.999Z")).isEligible).toBe(
+				true,
+			);
+
+			// 11:59:00 PM PT (07:59:00Z) is exclusive close boundary and must be closed.
+			expect((await evaluateAt("2027-02-17T07:59:00.000Z")).isEligible).toBe(
+				false,
+			);
+		} finally {
+			if (previousTz === undefined) {
+				delete process.env.TZ;
+			} else {
+				process.env.TZ = previousTz;
+			}
+		}
+	});
 });

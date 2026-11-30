@@ -138,7 +138,23 @@ export interface FestivalClassCapacityAuditRow {
 }
 
 export function toIso(value: Date | string): string {
-	return value instanceof Date ? value.toISOString() : String(value);
+	if (value instanceof Date) {
+		return value.toISOString();
+	}
+	const str = String(value).trim();
+	// Normalize Postgres timestamptz strings (e.g. "2027-01-12 20:00:00+00")
+	// to canonical UTC ISO-8601 so window parsers never reject non-T formats.
+	if (
+		/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}(?::?\d{2})?)$/.test(
+			str,
+		)
+	) {
+		const parsed = new Date(str);
+		if (!Number.isNaN(parsed.getTime())) {
+			return parsed.toISOString();
+		}
+	}
+	return str;
 }
 
 export function toNullableIso(

@@ -16,6 +16,7 @@ import type { FestivalDraft } from "../../app/appTypes.js";
 import { getIdToken } from "../../app/createFestivalDataLoaders.js";
 import { useFestivalShell } from "../../app/FestivalShellContext.js";
 import { createFestival, getFestivals } from "../../lib/api.js";
+import { resolveReadyOrganizationTimezone } from "../../pages/adminFestivalsHelpers.js";
 
 const INITIAL_FESTIVAL_DRAFT: FestivalDraft = {
 	shortName: "",
@@ -111,12 +112,23 @@ function createCatalogRepertoireState() {
 
 		const rawOpensAt = draft.registrationOpensAt?.trim() || null;
 		const rawClosesAt = draft.registrationClosesAt?.trim() || null;
+		const orgTimezone = resolveReadyOrganizationTimezone(
+			shell.organization(),
+			currentRoute.slug,
+			shell.isOrganizationLoading(),
+		);
+		if ((rawOpensAt || rawClosesAt) && !orgTimezone) {
+			shell.setErrorMessage(
+				"Organization timezone is still loading. Please try again in a moment.",
+			);
+			return;
+		}
 		const windowValidation = validateFestivalRegistrationWindow(
 			{
 				registrationOpensAt: rawOpensAt,
 				registrationClosesAt: rawClosesAt,
 			},
-			shell.organization()?.timezone ?? "UTC",
+			orgTimezone ?? "UTC",
 		);
 		if (!windowValidation.isValid) {
 			shell.setErrorMessage(windowValidation.errors.join(" "));

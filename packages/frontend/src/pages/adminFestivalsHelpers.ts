@@ -8,7 +8,42 @@ import {
 } from "@festival/common";
 
 const LOCAL_INPUT_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/;
+const LOCAL_INPUT_WITH_SECONDS_PATTERN =
+	/^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})(?::\d{2}(?:\.\d{1,3})?)?$/;
 const DATE_ONLY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+
+export function resolveReadyOrganizationTimezone(
+	organization: { slug: string; timezone?: string | null } | null | undefined,
+	routeSlug: string,
+	isOrganizationLoading = false,
+): string | null {
+	if (!organization || isOrganizationLoading) {
+		return null;
+	}
+	if (organization.slug.toLowerCase() !== routeSlug.trim().toLowerCase()) {
+		return null;
+	}
+	const tz = organization.timezone?.trim();
+	return tz && isValidIanaTimezone(tz) ? tz : "UTC";
+}
+
+export function resolveAppOrganizationTimezone(app: {
+	organization: () =>
+		| { slug: string; timezone?: string | null }
+		| null
+		| undefined;
+	route: () => { kind: string; slug?: string };
+	isOrganizationLoading: () => boolean;
+}): string | null {
+	const route = app.route();
+	return typeof route.slug === "string"
+		? resolveReadyOrganizationTimezone(
+				app.organization(),
+				route.slug,
+				app.isOrganizationLoading(),
+			)
+		: null;
+}
 
 export function toRegistrationWindowInputValue(
 	value?: string | null,
@@ -20,6 +55,10 @@ export function toRegistrationWindowInputValue(
 	}
 	if (LOCAL_INPUT_PATTERN.test(trimmed)) {
 		return trimmed;
+	}
+	const localSecondsMatch = LOCAL_INPUT_WITH_SECONDS_PATTERN.exec(trimmed);
+	if (localSecondsMatch) {
+		return `${localSecondsMatch[1]}T${localSecondsMatch[2]}`;
 	}
 	if (DATE_ONLY_PATTERN.test(trimmed)) {
 		return `${trimmed}T00:00`;
@@ -67,13 +106,16 @@ export function formatFestivalRegistrationWindow(
 		FestivalSummary,
 		"registrationOpensAt" | "registrationClosesAt"
 	>,
-	timezone = "UTC",
+	timezone: string | null = "UTC",
 	now = new Date(),
 ): string {
 	const opensAt = festival.registrationOpensAt?.trim() ?? "";
 	const closesAt = festival.registrationClosesAt?.trim() ?? "";
 	if (!opensAt || !closesAt) {
 		return "Registration window not set (Closed)";
+	}
+	if (!timezone) {
+		return "Loading registration window...";
 	}
 	const open = isFestivalRegistrationOpen(festival, now, timezone);
 	const opensFormatted = formatRegistrationWindowTimestamp(opensAt, timezone);

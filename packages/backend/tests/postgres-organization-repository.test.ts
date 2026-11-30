@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
-import { AppError } from "@festival/common";
+import { AppError, isFestivalRegistrationOpen } from "@festival/common";
 import { sql } from "bun";
 import { PostgresOrganizationRepository } from "../src/repo/postgres-organization-repository.js";
 
@@ -977,6 +977,43 @@ describe("PostgresOrganizationRepository", () => {
 					"2027-05-01T23:59:59.999Z",
 				],
 			);
+		});
+
+		it("normalizes Postgres timestamptz strings to canonical UTC ISO for window eligibility", async () => {
+			unsafeSpy.mockResolvedValueOnce([
+				{
+					id: "fest-1",
+					organization_id: "org-1",
+					code: "SPRING",
+					short_name: "spring-27",
+					is_primary: true,
+					name: "PAFE Spring Festival",
+					start_date: "2027-03-30",
+					end_date: "2027-04-03",
+					registration_opens_at: "2027-01-12 20:00:00+00",
+					registration_closes_at: "2027-02-16 23:59:00-08",
+					created_at: "2027-01-01 00:00:00+00",
+				},
+			]);
+
+			const result = await repo.updateFestivalRegistrationWindow(
+				"org-1",
+				"fest-1",
+				{
+					registrationOpensAt: "2027-01-12T20:00:00.000Z",
+					registrationClosesAt: "2027-02-17T07:59:00.000Z",
+				},
+			);
+
+			expect(result.registrationOpensAt).toBe("2027-01-12T20:00:00.000Z");
+			expect(result.registrationClosesAt).toBe("2027-02-17T07:59:00.000Z");
+			expect(
+				isFestivalRegistrationOpen(
+					result,
+					new Date("2027-01-12T20:00:00.000Z"),
+					"America/Los_Angeles",
+				),
+			).toBe(true);
 		});
 
 		it("throws when festival is not found", async () => {

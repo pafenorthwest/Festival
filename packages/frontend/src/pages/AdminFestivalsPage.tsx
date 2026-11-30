@@ -17,7 +17,10 @@ import {
 	updateFestivalRegistrationWindow,
 } from "../lib/api.js";
 import { buildFestivalAdminClassesPath } from "../lib/routes.js";
-import { formatFestivalRegistrationWindow } from "./adminFestivalsHelpers.js";
+import {
+	formatFestivalRegistrationWindow,
+	resolveAppOrganizationTimezone,
+} from "./adminFestivalsHelpers.js";
 
 export { updateFestivalRegistrationWindow };
 
@@ -45,7 +48,8 @@ export function AdminFestivalsPage(props: AdminFestivalsPageProps) {
 	const [editingWindowSlug, setEditingWindowSlug] = createSignal<string | null>(
 		null,
 	);
-	const orgTimezone = () => props.app.organization()?.timezone ?? "UTC";
+	const currentSlug = () => (props.app.route() as { slug: string }).slug;
+	const orgTimezone = () => resolveAppOrganizationTimezone(props.app);
 
 	createEffect(() => {
 		const route = props.app.route();
@@ -197,7 +201,6 @@ export function AdminFestivalsPage(props: AdminFestivalsPageProps) {
 
 	const currentSubtypes = () =>
 		classSubtypesByFestival()[selectedFestivalSlug()] ?? [];
-	const currentSlug = () => (props.app.route() as { slug: string }).slug;
 
 	return (
 		<Show
@@ -238,6 +241,7 @@ export function AdminFestivalsPage(props: AdminFestivalsPageProps) {
 									<Button
 										type="button"
 										variant="secondary"
+										disabled={!orgTimezone()}
 										onClick={() => setEditingWindowSlug(festival.shortName)}
 									>
 										Registration window
@@ -322,6 +326,7 @@ export function AdminFestivalsPage(props: AdminFestivalsPageProps) {
 					showNameValidation={catalog.shouldShowFestivalNameValidation()}
 					nameValidationMessage={catalog.festivalNameValidationMessage()}
 					isBusy={props.app.isBusy()}
+					timezone={orgTimezone()}
 					onUpdateDraft={catalog.setFestivalDraft}
 					onTouchName={() => catalog.setFestivalNameTouched(true)}
 					onSubmit={catalog.handleCreateFestival}

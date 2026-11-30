@@ -89,12 +89,13 @@ async function createFestivalValidated(
 
 	const org =
 		(await tenants.findOrganizationById(organization.id)) ?? organization;
+	const timezone = org.timezone?.trim() || "UTC";
 	const winCheck = validateFestivalRegistrationWindow(
 		{
 			registrationOpensAt: input.registrationOpensAt,
 			registrationClosesAt: input.registrationClosesAt,
 		},
-		org.timezone,
+		timezone,
 	);
 	if (winCheck.errors.length > 0) {
 		throw new AppError(
@@ -131,7 +132,10 @@ async function updateFestivalWindowValidated(
 ): Promise<FestivalRecord> {
 	const org =
 		(await tenants.findOrganizationById(organization.id)) ?? organization;
-	const winCheck = validateFestivalRegistrationWindow(input, org.timezone);
+	const winCheck = validateFestivalRegistrationWindow(
+		input,
+		org.timezone?.trim() || "UTC",
+	);
 	if (winCheck.errors.length > 0) {
 		throw new AppError(
 			winCheck.errors[0] ?? "Registration window is invalid.",

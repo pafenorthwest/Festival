@@ -1,5 +1,5 @@
 import type { FestivalSummary } from "@festival/common";
-import { createSignal, Show } from "solid-js";
+import { createEffect, createSignal, Show } from "solid-js";
 import type { FestivalDraft } from "../app/appTypes.js";
 import { updateFestivalRegistrationWindow } from "../lib/api.js";
 import {
@@ -11,7 +11,7 @@ import { Button } from "./Button.js";
 export interface FestivalRegistrationWindowEditorProps {
 	festival: FestivalSummary;
 	slug: string;
-	timezone: string;
+	timezone: string | null;
 	getIdToken: () => Promise<string | null>;
 	onSaved: (updated: FestivalSummary) => void;
 	onCancel: () => void;
@@ -21,25 +21,56 @@ export function FestivalRegistrationWindowEditor(
 	props: FestivalRegistrationWindowEditorProps,
 ) {
 	const [opensDraft, setOpensDraft] = createSignal(
-		toRegistrationWindowInputValue(
-			props.festival.registrationOpensAt,
-			props.timezone,
-		),
+		props.timezone
+			? toRegistrationWindowInputValue(
+					props.festival.registrationOpensAt,
+					props.timezone,
+				)
+			: "",
 	);
 	const [closesDraft, setClosesDraft] = createSignal(
-		toRegistrationWindowInputValue(
-			props.festival.registrationClosesAt,
-			props.timezone,
-		),
+		props.timezone
+			? toRegistrationWindowInputValue(
+					props.festival.registrationClosesAt,
+					props.timezone,
+				)
+			: "",
 	);
+	const [opensDirty, setOpensDirty] = createSignal(false);
+	const [closesDirty, setClosesDirty] = createSignal(false);
 	const [error, setError] = createSignal("");
 	const [isSaving, setIsSaving] = createSignal(false);
 
+	let lastFestivalKey = props.festival.shortName;
+	createEffect(() => {
+		const festivalKey = props.festival.shortName;
+		const tz = props.timezone;
+		const storedOpens = props.festival.registrationOpensAt;
+		const storedCloses = props.festival.registrationClosesAt;
+		if (festivalKey !== lastFestivalKey) {
+			lastFestivalKey = festivalKey;
+			setOpensDirty(false);
+			setClosesDirty(false);
+		}
+		if (!tz) return;
+		if (!opensDirty()) {
+			setOpensDraft(toRegistrationWindowInputValue(storedOpens, tz));
+		}
+		if (!closesDirty()) {
+			setClosesDraft(toRegistrationWindowInputValue(storedCloses, tz));
+		}
+	});
+
 	async function handleSave(clear = false) {
+		const tz = props.timezone;
+		if (!tz) {
+			setError("Organization timezone is still loading. Please try again.");
+			return;
+		}
 		const check = buildRegistrationWindowPayload(
 			clear ? null : opensDraft(),
 			clear ? null : closesDraft(),
-			props.timezone,
+			tz,
 			clear ? undefined : props.festival,
 		);
 		if (!check.isValid) {
@@ -57,6 +88,8 @@ export function FestivalRegistrationWindowEditor(
 				props.festival.shortName,
 				check.payload,
 			);
+			setOpensDirty(false);
+			setClosesDirty(false);
 			props.onSaved(response.festival);
 		} catch (reason) {
 			setError(
@@ -71,13 +104,19 @@ export function FestivalRegistrationWindowEditor(
 
 	return (
 		<div class="festival-window-editor">
+			<p class="muted">
+				Organization timezone: {props.timezone ?? "Loading..."}
+			</p>
 			<label class="field">
 				<span>Registration opens at</span>
 				<input
 					type="datetime-local"
 					value={opensDraft()}
-					onInput={(e) => setOpensDraft(e.currentTarget.value)}
-					disabled={isSaving()}
+					onInput={(e) => {
+						setOpensDirty(true);
+						setOpensDraft(e.currentTarget.value);
+					}}
+					disabled={isSaving() || !props.timezone}
 				/>
 			</label>
 			<label class="field">
@@ -85,14 +124,17 @@ export function FestivalRegistrationWindowEditor(
 				<input
 					type="datetime-local"
 					value={closesDraft()}
-					onInput={(e) => setClosesDraft(e.currentTarget.value)}
-					disabled={isSaving()}
+					onInput={(e) => {
+						setClosesDirty(true);
+						setClosesDraft(e.currentTarget.value);
+					}}
+					disabled={isSaving() || !props.timezone}
 				/>
 			</label>
 			<div class="festival-subtype-edit-actions">
 				<Button
 					type="button"
-					disabled={isSaving()}
+					disabled={isSaving() || !props.timezone}
 					onClick={() => void handleSave(false)}
 				>
 					Save registration window
@@ -100,7 +142,7 @@ export function FestivalRegistrationWindowEditor(
 				<Button
 					type="button"
 					variant="secondary"
-					disabled={isSaving()}
+					disabled={isSaving() || !props.timezone}
 					onClick={() => void handleSave(true)}
 				>
 					Clear window
@@ -129,6 +171,7 @@ export interface CreateFestivalFormProps {
 	showNameValidation: boolean;
 	nameValidationMessage: string;
 	isBusy: boolean;
+	timezone?: string | null;
 	onUpdateDraft: (updater: (current: FestivalDraft) => FestivalDraft) => void;
 	onTouchName: () => void;
 	onSubmit: () => void;
@@ -224,6 +267,11 @@ export function CreateFestivalForm(props: CreateFestivalFormProps) {
 					}
 				/>
 			</label>
+			<Show when={props.timezone !== undefined}>
+				<p class="muted">
+					Registration window timezone: {props.timezone ?? "Loading..."}
+				</p>
+			</Show>
 			<Button type="button" onClick={props.onSubmit} disabled={props.isBusy}>
 				Create festival
 			</Button>
