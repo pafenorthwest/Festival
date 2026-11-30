@@ -90,7 +90,6 @@ export function setupLeaveAndRedirectGuards(params: {
 	options: ReturnType<typeof useRegistrationOptions>;
 	activeDraft: () => boolean;
 	confirmDiscard: () => boolean;
-	clearForm: () => void;
 	isAdding: () => boolean;
 	isSubmittingCheckout: () => boolean;
 	isHandingOff: () => boolean;
@@ -100,12 +99,6 @@ export function setupLeaveAndRedirectGuards(params: {
 	useBeforeLeave((event) => {
 		if (params.isSubmittingCheckout()) {
 			event.preventDefault();
-			return;
-		}
-		if (!params.confirmDiscard()) event.preventDefault();
-		else {
-			params.setAllowLeave(false);
-			params.clearForm();
 		}
 	});
 	const beforeUnload = (event: BeforeUnloadEvent) => {

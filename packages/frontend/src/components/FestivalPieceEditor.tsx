@@ -26,6 +26,12 @@ export interface FestivalPieceEditorProps {
 	readOnly?: boolean;
 	idPrefix?: string;
 	initialIndex?: number;
+	draft?: RepertoirePieceDraft | null;
+	activeIndex?: number | null;
+	onDraftChange?: (
+		draft: RepertoirePieceDraft | null,
+		activeIndex: number | null,
+	) => void;
 }
 
 function emptyDraft(): RepertoirePieceDraft {
@@ -34,15 +40,18 @@ function emptyDraft(): RepertoirePieceDraft {
 
 export function FestivalPieceEditor(props: FestivalPieceEditorProps) {
 	const initialIndex =
-		props.initialIndex ??
-		(props.pieces.length < props.maxPieces ? props.pieces.length : null);
+		props.activeIndex !== undefined
+			? props.activeIndex
+			: (props.initialIndex ??
+				(props.pieces.length < props.maxPieces ? props.pieces.length : null));
 	const [activeIndex, setActiveIndex] = createSignal<number | null>(
 		initialIndex,
 	);
 	const [draft, setDraft] = createSignal<RepertoirePieceDraft>(
-		initialIndex !== null && props.pieces[initialIndex]
-			? repertoirePieceToDraft(props.pieces[initialIndex])
-			: emptyDraft(),
+		props.draft ??
+			(initialIndex !== null && props.pieces[initialIndex]
+				? repertoirePieceToDraft(props.pieces[initialIndex])
+				: emptyDraft()),
 	);
 	const [error, setError] = createSignal("");
 	const [draftRevision, setDraftRevision] = createSignal(1);
@@ -64,19 +73,25 @@ export function FestivalPieceEditor(props: FestivalPieceEditorProps) {
 	}
 	function openPiece(index: number) {
 		if (isDirty() && !window.confirm("Discard changes to this piece?")) return;
+		const piece = props.pieces[index];
 		setActiveIndex(index);
-		resetDraft(props.pieces[index]);
+		resetDraft(piece);
+		props.onDraftChange?.(piece ? draft() : null, index);
 	}
 	function update<K extends keyof RepertoirePieceDraft>(
 		field: K,
 		value: RepertoirePieceDraft[K],
 	) {
-		setDraft((current) => ({ ...current, [field]: value }));
+		const next = { ...draft(), [field]: value };
+		setDraft(next);
 		setError("");
+		props.onDraftChange?.(next, activeIndex());
 	}
 	function chooseCatalogWork(work: CanonicalWork) {
-		setDraft((current) => applyCatalogWorkSelection(current, work.id, [work]));
+		const next = applyCatalogWorkSelection(draft(), work.id, [work]);
+		setDraft(next);
 		setError("");
+		props.onDraftChange?.(next, activeIndex());
 	}
 	function savePiece(event: Event) {
 		event.preventDefault();
@@ -103,12 +118,20 @@ export function FestivalPieceEditor(props: FestivalPieceEditorProps) {
 			return;
 		}
 		props.onChange(next);
-		setActiveIndex(next.length < props.maxPieces ? next.length : null);
+		const nextIndex = next.length < props.maxPieces ? next.length : null;
+		setActiveIndex(nextIndex);
 		resetDraft();
 		props.onDirtyChange?.(false);
+		props.onDraftChange?.(null, nextIndex);
 	}
 	function discardPiece() {
-		resetDraft(existing());
+		const piece = existing();
+		resetDraft(piece);
+		props.onDraftChange?.(piece ? draft() : null, activeIndex());
+	}
+	function clearPiece() {
+		resetDraft();
+		props.onDraftChange?.(null, activeIndex());
 	}
 	return (
 		<section class="parent-piece-editor">
@@ -152,6 +175,7 @@ export function FestivalPieceEditor(props: FestivalPieceEditorProps) {
 												);
 												setActiveIndex(null);
 												resetDraft();
+												props.onDraftChange?.(null, null);
 											}}
 										>
 											Remove piece {index() + 1}
@@ -287,7 +311,10 @@ export function FestivalPieceEditor(props: FestivalPieceEditorProps) {
 						<Button type="submit" variant="secondary">
 							Save piece
 						</Button>
-						<Show when={isDirty()}>
+						<Button type="button" variant="secondary" onClick={clearPiece}>
+							Clear
+						</Button>
+						<Show when={existing() && isDirty()}>
 							<Button type="button" variant="secondary" onClick={discardPiece}>
 								Discard piece changes
 							</Button>

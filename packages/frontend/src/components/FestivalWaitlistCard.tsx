@@ -3,8 +3,9 @@ import type {
 	JoinWaitlistInput,
 	WithdrawWaitlistInput,
 } from "@festival/common";
-import { createEffect, createSignal, Show } from "solid-js";
+import { createEffect, createSignal, on, Show } from "solid-js";
 import { joinClassWaitlist, withdrawClassWaitlist } from "../lib/api.js";
+import type { WaitlistFormDraft } from "../lib/parent-registration-state.js";
 import { Button } from "./Button.js";
 import { CHECKBOX_HELP_TEXT, HelpTooltip } from "./HelpTooltip.js";
 
@@ -27,6 +28,8 @@ export interface FestivalWaitlistCardProps {
 	profile?: FestivalWaitlistCardProfile | null;
 	initialProfile?: FestivalWaitlistCardProfile | null;
 	existingEntry?: CustomerWaitlistEntryDto | null;
+	draft?: WaitlistFormDraft | null;
+	onDraftChange?: (draft: WaitlistFormDraft | null) => void;
 	isSubmitting?: boolean;
 	error?: string | null;
 	successMessage?: string | null;
@@ -41,18 +44,33 @@ export interface FestivalWaitlistCardProps {
 
 export function FestivalWaitlistCard(props: FestivalWaitlistCardProps) {
 	const effectiveProfile = () => props.initialProfile ?? props.profile;
-	const [name, setName] = createSignal(effectiveProfile()?.name ?? "");
-	const [email, setEmail] = createSignal(effectiveProfile()?.email ?? "");
-	const [phone, setPhone] = createSignal(effectiveProfile()?.phone ?? "");
-	const [consent, setConsent] = createSignal(false);
+	const [name, setName] = createSignal(
+		props.draft?.name ?? effectiveProfile()?.name ?? "",
+	);
+	const [email, setEmail] = createSignal(
+		props.draft?.email ?? effectiveProfile()?.email ?? "",
+	);
+	const [phone, setPhone] = createSignal(
+		props.draft?.phone ?? effectiveProfile()?.phone ?? "",
+	);
+	const [consent, setConsent] = createSignal(props.draft?.consent ?? false);
 	const [localError, setLocalError] = createSignal("");
 	const [localSuccess, setLocalSuccess] = createSignal("");
 	const [withdrawing, setWithdrawing] = createSignal(false);
 	const [internalSubmitting, setInternalSubmitting] = createSignal(false);
 
+	function syncDraft(patch?: Partial<WaitlistFormDraft>) {
+		props.onDraftChange?.({
+			name: patch?.name ?? name(),
+			email: patch?.email ?? email(),
+			phone: patch?.phone ?? phone(),
+			consent: patch?.consent ?? consent(),
+		});
+	}
+
 	createEffect(() => {
 		const p = effectiveProfile();
-		if (p) {
+		if (p && !props.draft) {
 			if (p.name && !name()) setName(p.name);
 			if (p.email && !email()) setEmail(p.email);
 			if (p.phone && !phone()) setPhone(p.phone);
@@ -61,15 +79,23 @@ export function FestivalWaitlistCard(props: FestivalWaitlistCardProps) {
 
 	const targetClassId = () => props.classId ?? props.festivalClassId ?? "";
 
-	createEffect(() => {
-		void props.childId;
-		void targetClassId();
-		void props.existingEntry?.id;
-		void props.existingEntry?.status;
-		setLocalError("");
-		setLocalSuccess("");
-		setConsent(false);
-	});
+	createEffect(
+		on(
+			() =>
+				[
+					props.childId,
+					targetClassId(),
+					props.existingEntry?.id,
+					props.existingEntry?.status,
+				] as const,
+			() => {
+				setLocalError("");
+				setLocalSuccess("");
+				setConsent(false);
+			},
+			{ defer: true },
+		),
+	);
 
 	const isJoined = () =>
 		Boolean(props.existingEntry && props.existingEntry.status !== "withdrawn");
@@ -122,6 +148,7 @@ export function FestivalWaitlistCard(props: FestivalWaitlistCardProps) {
 					await props.onEntryChanged(res.entry);
 				}
 			}
+			props.onDraftChange?.(null);
 			setLocalSuccess("You have been added to the waitlist.");
 		} catch (err) {
 			setLocalError(
@@ -246,7 +273,11 @@ export function FestivalWaitlistCard(props: FestivalWaitlistCardProps) {
 								type="text"
 								required
 								value={name()}
-								onInput={(e) => setName(e.currentTarget.value)}
+								onInput={(e) => {
+									const value = e.currentTarget.value;
+									setName(value);
+									syncDraft({ name: value });
+								}}
 								placeholder="Full name"
 							/>
 						</label>
@@ -256,7 +287,11 @@ export function FestivalWaitlistCard(props: FestivalWaitlistCardProps) {
 								type="email"
 								required
 								value={email()}
-								onInput={(e) => setEmail(e.currentTarget.value)}
+								onInput={(e) => {
+									const value = e.currentTarget.value;
+									setEmail(value);
+									syncDraft({ email: value });
+								}}
 								placeholder="name@example.com"
 							/>
 						</label>
@@ -266,7 +301,11 @@ export function FestivalWaitlistCard(props: FestivalWaitlistCardProps) {
 								type="tel"
 								required
 								value={phone()}
-								onInput={(e) => setPhone(e.currentTarget.value)}
+								onInput={(e) => {
+									const value = e.currentTarget.value;
+									setPhone(value);
+									syncDraft({ phone: value });
+								}}
 								placeholder="e.g. 555-123-4567"
 							/>
 						</label>
@@ -279,7 +318,11 @@ export function FestivalWaitlistCard(props: FestivalWaitlistCardProps) {
 									type="checkbox"
 									required
 									checked={consent()}
-									onChange={(e) => setConsent(e.currentTarget.checked)}
+									onChange={(e) => {
+										const checked = e.currentTarget.checked;
+										setConsent(checked);
+										syncDraft({ consent: checked });
+									}}
 								/>
 								<span>
 									I consent to festival staff accessing my contact information

@@ -390,6 +390,9 @@ export function FestivalRegistrationClassView(props: RegistrationViewProps) {
 							<FestivalPieceEditor
 								pieces={state.pieces()}
 								onChange={state.setPieces}
+								draft={state.pieceDraft()}
+								activeIndex={state.activePieceIndex()}
+								onDraftChange={state.updatePieceDraft}
 								maxPieces={normalizeMaxPieces(cls.maximumPerformancePieces)}
 								performanceMinutes={cls.performanceMinutes}
 								catalogScope={
@@ -444,6 +447,10 @@ export function FestivalRegistrationWaitlistPanel(
 						childName={target.childName}
 						isAuthenticated={state.authenticated()}
 						csrfToken={state.getCsrf()}
+						draft={state.waitlistDraft(target.childId, target.classId)}
+						onDraftChange={(d) =>
+							state.setWaitlistDraft(target.childId, target.classId, d)
+						}
 						initialProfile={{
 							name: state.sessionProfile()?.name ?? "",
 							email: state.sessionProfile()?.email ?? "",

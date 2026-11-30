@@ -1,5 +1,5 @@
 import type { RepertoirePiece } from "@festival/common";
-import { createSignal, onCleanup } from "solid-js";
+import { createMemo, createSignal, onCleanup } from "solid-js";
 import type { FestivalAppController } from "../../app/useFestivalAppController.js";
 import { readSafeResource } from "../../lib/readSafeResource.js";
 import { buildFestivalRegistrationPath } from "../../lib/routes.js";
@@ -8,6 +8,7 @@ import {
 	findById,
 	isInstrumentSelectionValid,
 	isRegistrationSelectionValid,
+	type RepertoirePieceDraft,
 } from "../../pages/festivalRegistrationHelpers.js";
 import {
 	useRegistrationOptions,
@@ -43,53 +44,6 @@ export interface FestivalClassRegistrationPageProps {
 	classId?: string;
 }
 
-function createLocalSignals() {
-	const [selectedWaitlistTarget, setWaitlistTarget] =
-		createSignal<WaitlistTarget | null>(null);
-	const [selectedAccompanistId, setSelectedAccompanistId] = createSignal("");
-	const [selectedInstrumentId, setSelectedInstrumentId] = createSignal("");
-	const [pieces, setPieces] = createSignal<RepertoirePiece[]>([]);
-	const [pieceDirty, setPieceDirty] = createSignal(false);
-	const [isSubmittingCheckout, setIsSubmittingCheckout] = createSignal(false);
-	const [isAdding, setIsAdding] = createSignal(false);
-	const [checkoutError, setCheckoutError] = createSignal<string | null>(null);
-	const [discoveredRestart, setDiscoveredRestart] = createSignal<string | null>(
-		null,
-	);
-	const [capacityChanged, setCapacityChanged] = createSignal(false);
-	const [birthdayDraft, setBirthdayDraft] = createSignal("");
-	const [isRefreshingSnapshot, setIsRefreshingSnapshot] = createSignal(false);
-	const [snapshotError, setSnapshotError] = createSignal<string | null>(null);
-	return {
-		selectedWaitlistTarget,
-		setWaitlistTarget,
-		selectedAccompanistId,
-		setSelectedAccompanistId,
-		selectedInstrumentId,
-		setSelectedInstrumentId,
-		pieces,
-		setPieces,
-		pieceDirty,
-		setPieceDirty,
-		isSubmittingCheckout,
-		setIsSubmittingCheckout,
-		isAdding,
-		setIsAdding,
-		checkoutError,
-		setCheckoutError,
-		discoveredRestart,
-		setDiscoveredRestart,
-		capacityChanged,
-		setCapacityChanged,
-		birthdayDraft,
-		setBirthdayDraft,
-		isRefreshingSnapshot,
-		setIsRefreshingSnapshot,
-		snapshotError,
-		setSnapshotError,
-	};
-}
-
 export function useFestivalRegistrationPage(
 	props: FestivalClassRegistrationPageProps,
 ) {
@@ -105,26 +59,41 @@ export function useFestivalRegistrationPage(
 		props.slug,
 		props.festivalSlug,
 	);
-	const cart = workspace.cart;
-	const selectedChildId = workspace.childId;
-	const setSelectedChildId = workspace.setChildId;
-	const selectedDivisionId = workspace.divisionId;
-	const setSelectedDivisionId = workspace.setDivisionId;
-	const selectedTeacherId = workspace.teacherId;
-	const setSelectedTeacherId = workspace.setTeacherId;
+	const {
+		cart,
+		childId: selectedChildId,
+		setChildId: setSelectedChildId,
+		divisionId: selectedDivisionId,
+		setDivisionId: setSelectedDivisionId,
+		teacherId: selectedTeacherId,
+		setTeacherId: setSelectedTeacherId,
+	} = workspace;
 	const view = () => props.view ?? "workspace";
 	const registerPath = () =>
 		buildFestivalRegistrationPath(props.slug, props.festivalSlug);
-	const authenticated = () => customerIdentity.customerSession().authenticated;
-	const getCsrf = () => {
+	const authenticated = createMemo(
+		() => customerIdentity.customerSession().authenticated,
+	);
+	const getCsrf = createMemo(() => {
 		const session = customerIdentity.customerSession();
 		return session.authenticated ? session.csrfToken : "";
-	};
+	});
 	const { festival, divisions, retryDivisions, purchased } =
 		createRegistrationResources(props.slug, props.festivalSlug, authenticated);
-	const signals = createLocalSignals();
+	const [selectedWaitlistTarget, setWaitlistTarget] =
+		createSignal<WaitlistTarget | null>(null);
+	const [pieceDirty, setPieceDirty] = createSignal(false);
+	const [isSubmittingCheckout, setIsSubmittingCheckout] = createSignal(false);
+	const [isAdding, setIsAdding] = createSignal(false);
+	const [checkoutError, setCheckoutError] = createSignal<string | null>(null);
+	const [discoveredRestart, setDiscoveredRestart] = createSignal<string | null>(
+		null,
+	);
+	const [capacityChanged, setCapacityChanged] = createSignal(false);
+	const [isRefreshingSnapshot, setIsRefreshingSnapshot] = createSignal(false);
+	const [snapshotError, setSnapshotError] = createSignal<string | null>(null);
 	const waitlistTarget = () => {
-		const target = signals.selectedWaitlistTarget();
+		const target = selectedWaitlistTarget();
 		if (
 			target?.lineId &&
 			!cart.items().some((item) => item.lineId === target.lineId)
@@ -135,10 +104,44 @@ export function useFestivalRegistrationPage(
 	};
 	const selectedClassId = () =>
 		props.classId ?? waitlistTarget()?.classId ?? "";
+	const currentClassDraft = createMemo(() => {
+		const childId = selectedChildId();
+		const divisionId = selectedDivisionId();
+		const teacherId = selectedTeacherId();
+		const classId = selectedClassId();
+		if (!childId || !divisionId || !teacherId || !classId) return null;
+		return workspace.classDraft({ childId, divisionId, teacherId, classId });
+	});
+	const selectedAccompanistId = () =>
+		currentClassDraft()?.accompanistId() ?? "";
+	const setSelectedAccompanistId = (id: string) =>
+		currentClassDraft()?.setAccompanistId(id);
+	const selectedInstrumentId = () => currentClassDraft()?.instrumentId() ?? "";
+	const setSelectedInstrumentId = (id: string) =>
+		currentClassDraft()?.setInstrumentId(id);
+	const pieces = () => currentClassDraft()?.pieces() ?? [];
+	const setPieces = (next: RepertoirePiece[]) =>
+		currentClassDraft()?.setPieces(next);
+	const pieceDraft = () => currentClassDraft()?.pieceDraft() ?? null;
+	const activePieceIndex = () => currentClassDraft()?.activePieceIndex();
+	const updatePieceDraft = (
+		draft: RepertoirePieceDraft | null,
+		activeIndex: number | null,
+	) => {
+		const cd = currentClassDraft();
+		if (!cd) return;
+		cd.setPieceDraft(draft);
+		cd.setActivePieceIndex(activeIndex);
+	};
+	const birthdayDraft = () =>
+		selectedChildId() ? workspace.birthdayDraft(selectedChildId()) : "";
+	const setBirthdayDraft = (value: string) => {
+		if (selectedChildId()) workspace.setBirthdayDraft(selectedChildId(), value);
+	};
 	const checkoutRestartReference = createCheckoutRestartRef(
 		cart,
 		props.festivalSlug,
-		signals.discoveredRestart,
+		discoveredRestart,
 	);
 
 	let allowLeave = false;
@@ -148,16 +151,15 @@ export function useFestivalRegistrationPage(
 	let disposed = false;
 	onCleanup(() => {
 		disposed = true;
-		if (completeHandoff) {
+		if (completeHandoff)
 			window.removeEventListener("pagehide", completeHandoff);
-		}
 	});
 	setupRestartDiscoveryEffect({
 		view,
 		authenticated: () => authenticated() && !isRegistrationBlocked(),
 		slug: props.slug,
 		festivalSlug: props.festivalSlug,
-		setDiscoveredRestart: signals.setDiscoveredRestart,
+		setDiscoveredRestart,
 	});
 
 	const options = useRegistrationOptions({
@@ -175,10 +177,10 @@ export function useFestivalRegistrationPage(
 	const selectedClass = () => findById(eligibleClasses(), selectedClassId());
 	const selectedTeacher = () => findById(teachers(), selectedTeacherId());
 	const selectedAccompanist = () =>
-		findById(accompanists(), signals.selectedAccompanistId());
+		findById(accompanists(), selectedAccompanistId());
 	const instruments = () => readSafeResource(divisions)?.instruments ?? [];
 	const selectedInstrument = () =>
-		findById(instruments(), signals.selectedInstrumentId());
+		findById(instruments(), selectedInstrumentId());
 	const selectedDivisionName = () =>
 		findById(readSafeResource(divisions)?.divisions, selectedDivisionId())
 			?.displayName ?? "Division";
@@ -205,34 +207,34 @@ export function useFestivalRegistrationPage(
 			selectedClassId: () => waitlistTarget()?.classId ?? "",
 			selectedChildId: () => waitlistTarget()?.childId ?? "",
 		});
-	const closeWaitlist = () => signals.setWaitlistTarget(null);
+	const closeWaitlist = () => setWaitlistTarget(null);
 	const selectHandlers = createRegistrationSelectHandlers(
 		setSelectedChildId,
 		setSelectedDivisionId,
 		setSelectedTeacherId,
 		closeWaitlist,
-		signals.setSelectedAccompanistId,
-		signals.setSelectedInstrumentId,
+		setSelectedAccompanistId,
+		setSelectedInstrumentId,
 	);
 	const activeDraft = () =>
 		view() === "class" &&
 		!allowLeave &&
-		(signals.pieceDirty() ||
-			signals.pieces().length > 0 ||
-			Boolean(
-				signals.selectedAccompanistId() || signals.selectedInstrumentId(),
-			));
+		(pieceDirty() ||
+			pieces().length > 0 ||
+			Boolean(selectedAccompanistId() || selectedInstrumentId()));
 	const confirmDiscard = () =>
 		!activeDraft() || window.confirm("Discard changes to this registration?");
 	const clearForm = () => {
+		const draft = currentClassDraft();
 		formRevision++;
 		resetClassFormSelection({
 			setSelectedClassId: closeWaitlist,
-			setPieces: signals.setPieces,
-			setSelectedAccompanistId: signals.setSelectedAccompanistId,
-			setSelectedInstrumentId: signals.setSelectedInstrumentId,
+			setPieces,
+			setSelectedAccompanistId,
+			setSelectedInstrumentId,
 		});
-		signals.setPieceDirty(false);
+		draft?.clear();
+		setPieceDirty(false);
 	};
 
 	setupLeaveAndRedirectGuards({
@@ -244,14 +246,13 @@ export function useFestivalRegistrationPage(
 		options,
 		activeDraft,
 		confirmDiscard,
-		clearForm,
-		isAdding: signals.isAdding,
-		isSubmittingCheckout: signals.isSubmittingCheckout,
+		isAdding,
+		isSubmittingCheckout,
 		isHandingOff: () => handingOff,
 		setAllowLeave: (val) => {
 			allowLeave = val;
 		},
-		setCheckoutError: signals.setCheckoutError,
+		setCheckoutError,
 	});
 
 	const isPurchased = (classId: string) =>
@@ -274,7 +275,7 @@ export function useFestivalRegistrationPage(
 	const openWaitlist = (classId: string) => {
 		if (!confirmDiscard()) return;
 		clearForm();
-		signals.setWaitlistTarget({
+		setWaitlistTarget({
 			classId,
 			className: findById(eligibleClasses(), classId)?.displayName ?? "Class",
 			childId: selectedChildId(),
@@ -282,23 +283,18 @@ export function useFestivalRegistrationPage(
 		});
 	};
 	const canJoinCartWaitlist = (item: RegistrationCartItem) =>
-		canJoinCartWaitlistItem(
-			item,
-			signals.isSubmittingCheckout(),
-			cart,
-			eligibility,
-		);
+		canJoinCartWaitlistItem(item, isSubmittingCheckout(), cart, eligibility);
 	const openCartWaitlist = (item: RegistrationCartItem) => {
-		if (canJoinCartWaitlist(item)) signals.setWaitlistTarget(item);
+		if (canJoinCartWaitlist(item)) setWaitlistTarget(item);
 	};
 	const handleRefreshSnapshot = createSnapshotHandler({
 		slug: props.slug,
 		getCsrf,
 		selectedChildId,
-		birthdayDraft: signals.birthdayDraft,
-		setBirthdayDraft: signals.setBirthdayDraft,
-		setIsRefreshingSnapshot: signals.setIsRefreshingSnapshot,
-		setSnapshotError: signals.setSnapshotError,
+		birthdayDraft,
+		setBirthdayDraft,
+		setIsRefreshingSnapshot,
+		setSnapshotError,
 		loadChildren,
 	});
 	const localSelectionValid = () =>
@@ -308,15 +304,15 @@ export function useFestivalRegistrationPage(
 			selectedDivisionId(),
 			selectedTeacherId(),
 			selectedClassId(),
-			signals.pieces(),
+			pieces(),
 		) &&
-		isInstrumentSelectionValid(instruments(), signals.selectedInstrumentId()) &&
+		isInstrumentSelectionValid(instruments(), selectedInstrumentId()) &&
 		Boolean(selectedTeacher()) &&
 		!options.teachersLoading() &&
 		!options.classesLoading() &&
 		!divisions.loading &&
 		!divisions.error &&
-		(!signals.selectedAccompanistId() || Boolean(selectedAccompanist()));
+		(!selectedAccompanistId() || Boolean(selectedAccompanist()));
 
 	const handleAddToCart = createAddToCartHandler({
 		slug: props.slug,
@@ -333,14 +329,14 @@ export function useFestivalRegistrationPage(
 		selectedClass,
 		selectedAccompanist,
 		selectedInstrument,
-		pieces: signals.pieces,
-		pieceDirty: signals.pieceDirty,
-		isAdding: signals.isAdding,
-		setIsAdding: signals.setIsAdding,
+		pieces,
+		pieceDirty,
+		isAdding,
+		setIsAdding,
 		localSelectionValid,
 		isPurchased,
-		setCheckoutError: signals.setCheckoutError,
-		setCapacityChanged: signals.setCapacityChanged,
+		setCheckoutError,
+		setCapacityChanged,
 		getFormRevision: () => formRevision,
 		isDisposed: () => disposed,
 		isRegistrationBlocked,
@@ -356,10 +352,10 @@ export function useFestivalRegistrationPage(
 		refreshCustomerSession: customerIdentity.refreshCustomerSession,
 		cart,
 		eligibility,
-		isSubmittingCheckout: signals.isSubmittingCheckout,
-		setIsSubmittingCheckout: signals.setIsSubmittingCheckout,
-		setCheckoutError: signals.setCheckoutError,
-		setDiscoveredRestart: signals.setDiscoveredRestart,
+		isSubmittingCheckout,
+		setIsSubmittingCheckout,
+		setCheckoutError,
+		setDiscoveredRestart,
 		checkoutRestartReference,
 		isDisposed: () => disposed,
 		setHandingOff: (val) => {
@@ -398,22 +394,16 @@ export function useFestivalRegistrationPage(
 				pendingCheckout.ownerSlug() !== props.slug
 			)
 				return;
+			const submissionMatched =
+				Boolean(submission) &&
+				cart.checkoutSubmission() === submission &&
+				result.submissionMatched === true;
 			if (result.resolved) {
-				if (
-					submission &&
-					cart.checkoutSubmission() === submission &&
-					result.submissionMatched === true
-				) {
-					cart.completeCheckout(submission);
-				}
+				if (submission && submissionMatched) cart.completeCheckout(submission);
 				return;
 			}
 			if (pendingCheckout.checkout()?.recoveryReference !== reference) return;
-			if (
-				submission &&
-				cart.checkoutSubmission() === submission &&
-				result.submissionMatched === true
-			) {
+			if (submission && submissionMatched) {
 				pendingCheckout.markHandoff(
 					`${props.festivalSlug}:${submission.idempotencyKey}`,
 					() => cart.completeCheckout(submission),
@@ -432,20 +422,25 @@ export function useFestivalRegistrationPage(
 		selectedChildId,
 		selectedDivisionId,
 		selectedTeacherId,
-		selectedAccompanistId: signals.selectedAccompanistId,
-		selectedInstrumentId: signals.selectedInstrumentId,
-		pieces: signals.pieces,
-		setPieces: signals.setPieces,
-		pieceDirty: signals.pieceDirty,
-		setPieceDirty: signals.setPieceDirty,
-		isSubmittingCheckout: signals.isSubmittingCheckout,
-		isAdding: signals.isAdding,
-		checkoutError: signals.checkoutError,
-		capacityChanged: signals.capacityChanged,
-		birthdayDraft: signals.birthdayDraft,
-		setBirthdayDraft: signals.setBirthdayDraft,
-		isRefreshingSnapshot: signals.isRefreshingSnapshot,
-		snapshotError: signals.snapshotError,
+		selectedAccompanistId,
+		selectedInstrumentId,
+		pieces,
+		setPieces,
+		pieceDraft,
+		activePieceIndex,
+		updatePieceDraft,
+		pieceDirty,
+		setPieceDirty,
+		isSubmittingCheckout,
+		isAdding,
+		checkoutError,
+		capacityChanged,
+		birthdayDraft,
+		setBirthdayDraft,
+		waitlistDraft: workspace.waitlistDraft,
+		setWaitlistDraft: workspace.setWaitlistDraft,
+		isRefreshingSnapshot,
+		snapshotError,
 		options,
 		children,
 		teachers,
