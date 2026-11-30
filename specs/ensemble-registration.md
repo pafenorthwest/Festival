@@ -6,7 +6,7 @@ An ensemble is one class registration for a named performing group. One parent o
 
 **Common registration fields.** Use the organization, festival, catalog class, division, subclass, musical pieces, playing time, teacher, accompanist, owning parent, and primary performer. Use the shared teacher and accompanist fields and state-specific edit permissions from [the class registration lifecycle](https://github.com/pafenorthwest/Festival/pull/482). Ensemble appears alongside the other subclasses. Each Ensemble catalog class belongs to one division.
 
-**Draft and registration identity.** Save the Ensemble group with its own stable group ID, join code, and roster before checkout. Direct checkout uses the saved group ID. An eligible waitlist submission or verified full payment for a direct purchase creates and links the shared registration. A waitlisted group keeps its registration ID through a purchase offer and payment. The shared registration uses the four states defined by the class registration lifecycle. Only Ensemble has a saved server-side draft. Other registration types keep the in-progress form in the browser until waitlist submission or verified payment.
+**Draft and registration identity.** When the owner saves the group, create the shared registration in Draft and link the group ID, join code, and roster to it. The server allows Draft only when the selected class’s subclass has the persisted Collaborative checkbox enabled in the festival admin’s Class subtypes builder. Ensemble is the only launch use case. Other registration types keep the in-progress form in the browser until waitlist submission or verified payment.
 
 **Group size.** The administrator configures the minimum and maximum performer counts for each Ensemble class. The defaults are three and six. Count the primary performer and each additional student once, including when siblings share the same parent account.
 
@@ -24,21 +24,23 @@ The parent selects their student, division, and teacher. Festival shows Ensemble
 
 **Create an ensemble.** Enter the musical pieces and playing time. On the final form, enter a Performing Group name or use the default. Generate the default from the primary performer’s name and the configured minimum group size, such as Ava Chen Trio for a minimum of three. Use Duo, Trio, Quartet, Quintet, or Sextet for sizes two through six. For other minimums, use the primary performer’s name followed by Ensemble.
 
-**Share the code.** The final form issues a random six-digit code that works immediately. Active codes are unique within each organization and festival. Rate-limit join attempts. Code rotation is outside v1 scope. The owner can share the code with other parents and use it to add another child from their own account. Keep the code and roster if checkout is unfinished so the owner can resume later. Joins stay open on the waitlist and after a purchase offer. Pause joins while a valid Shopify checkout is open. After payment, joins resume until registration closes. Withdrawal or discarding a draft closes its code immediately.
+**Share the code.** Saving the Draft from the final form issues a random six-digit code that works immediately. Active codes are unique within each organization and festival. Rate-limit join attempts. Code rotation is outside v1 scope. The owner can share the code with other parents and use it to add another child from their own account. Keep the code and roster if checkout is unfinished so the owner can resume later. Joins stay open on the waitlist and after a purchase offer. Pause joins while a valid Shopify checkout is open. After payment, joins resume until registration closes. Withdrawal or discarding a draft closes its code immediately.
 
 **Join an ensemble.** Enter the code and select a student from the signed-in parent or guardian account. Festival finds the group within the current organization and festival and checks any independently applicable age limits. Accept an otherwise eligible join to a draft, waitlist entry, or offer even if it changes the ensemble’s bracket. Reject a paid join that would change the ensemble’s applicable bracket or leave the group outside its registered class’s age band. The roster accepts each student once and enforces the configured maximum. Joining adds a member link to the existing group.
 
 **Household visibility.** In the join flow and roster view, a joining household sees the group name, total roster count, and its own children’s entries. Keep other households’ student names, parent contact information, and payment information private.
 
-**Correct a class mismatch.** Recalculate the applicable bracket after each roster change. If the draft’s selected class no longer matches, show eligible catalog classes or explain that none is available. The owner selects and confirms a specific class. Ambiguous class choices are handled through catalog administration. Keep checkout blocked until the new class’s size limits, price, and availability pass validation. Preserve the group, code, roster, and repertoire. If a roster change makes a waitlist entry or offer ineligible for its class, retain the entry or offer and its class, and block checkout pending registrar review.
+**Correct a class mismatch.** Recalculate the applicable bracket after each roster change. If the draft’s selected class no longer matches, show eligible catalog classes or explain that none is available. The owner selects and confirms a specific class with Collaborative enabled on its subclass. Ambiguous class choices are handled through catalog administration. Keep checkout blocked until the new class’s size limits, price, and availability pass validation. Preserve the registration ID, group, code, roster, and repertoire. If a roster change makes a waitlist entry or offer ineligible for its class, retain the entry or offer and its class, and block checkout pending registrar review.
 
-## Checkout and payment
+## Waitlist, checkout, and payment
+
+Eligible waitlist submission advances the Draft to Waitlist. Direct checkout carries the Draft’s registration ID through the cart and Shopify checkout. Verified full payment advances the existing Draft or purchase offer to Registered. These transitions and any purchase offer preserve the original registration ID. A valid Shopify checkout blocks waitlist submission and discard of the Draft under the shared lifecycle.
 
 The owner can add the group to the cart while gathering members. An ensemble below its minimum blocks checkout for the whole cart. Show “Checkout blocked” beside the checkout button and identify each incomplete ensemble on its cart line, with the current and required counts, for example “2 of 3 performers joined.” Show an age-bracket mismatch and its next action on the affected cart line. The server checks both group size and age-bracket eligibility against the current roster before starting Shopify checkout.
 
 The owner can choose Remove from cart on a blocked ensemble. Keep the saved group, its join code, and roster so the owner can return later. Recheck the remaining cart and let eligible classes proceed once all checkout blockers are cleared.
 
-The owner can discard a draft and start over once any active checkout is no longer valid. Clear the draft and its cart line, deactivate its code, and end its roster memberships. After the shared registration exists, use the class withdrawal workflow to close the group and preserve registration and payment history.
+The owner can discard a Draft and start over when there is no valid checkout. Clear the Draft and its cart line, deactivate its code, and end its roster memberships. Once the registration is waitlisted, offered, or registered, use the class withdrawal workflow to close the group and preserve registration and payment history.
 
 ## Roster changes and scheduling
 
@@ -54,7 +56,8 @@ Roster export, assignment import, and publication each check the current roster 
 
 ## Acceptance criteria
 
-- The code works as soon as it is issued and the roster survives unfinished checkout. Discarding a draft clears its cart line and closes its code. Eligible waitlist submission or verified direct payment links the saved group to a shared registration. An offer and its payment preserve the original registration ID.
+- The server creates a Draft only for a class with Collaborative enabled on its subclass. The registration keeps its ID through a Draft class correction, eligible waitlist submission, any purchase offer, and verified full payment for either a direct purchase or an offer.
+- The code works as soon as it is issued and the roster survives unfinished checkout. A valid checkout blocks Draft waitlist submission and discard. An allowed discard clears the Draft’s cart line and closes its code.
 - Codes are unique per organization and festival while active, and join attempts are rate-limited. A joining household sees the group name, total count, and its own children. Paid joins remain open until registration closes, while withdrawal closes the code immediately.
 - The roster counts each student once and enforces the configured maximum. A mixed cart shows which ensemble blocks checkout and how many performers are needed. Reaching the minimum clears the size blocker; a separate age-band blocker remains until resolved. Removing the line clears that ensemble’s cart blockers. Removing it leaves the saved group and roster intact.
 - The owner pays once. Only the student’s parent or guardian, the owning parent, or an authorized admin can remove an additional performer.
@@ -70,7 +73,7 @@ Roster export, assignment import, and publication each check the current roster 
 
 Both phases target the January 12, 2027 registration opening.
 
-1. **[Schema and data representation](https://github.com/pafenorthwest/Festival/issues/494).** Define the Ensemble class size settings and defaults, stable group identity, link to the shared registration, join code, and roster relationships. Use one owning parent and one primary performer, and reuse the existing festival-age snapshots for roster members.
+1. **[Schema and data representation](https://github.com/pafenorthwest/Festival/issues/494).** Define the Ensemble class size settings and defaults, and link the stable group identity, join code, and roster to the shared registration from Draft onward. Reuse the persisted Collaborative flag and Draft state from the shared lifecycle. Use one owning parent and one primary performer, and reuse the existing festival-age snapshots for roster members.
 2. **[Backend API and frontend](https://github.com/pafenorthwest/Festival/issues/493).** Implement create and join, roster changes and ownership checks, cart and checkout behavior, the admin readiness report, and the frontend flows. Apply the shared registration and payment lifecycle. Hand the ready registered ensemble to scheduling as one entry while retaining member visibility through authorized relationships.
 
 ## Related work
