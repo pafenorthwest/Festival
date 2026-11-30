@@ -121,6 +121,9 @@ export function createInMemoryClassExecutionsRepo(
 		get carts() {
 			return getStore().carts;
 		},
+		get cartStorefrontBindings() {
+			return getStore().cartStorefrontBindings;
+		},
 		get intents() {
 			return getStore().intents;
 		},

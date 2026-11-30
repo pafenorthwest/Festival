@@ -247,6 +247,7 @@ CREATE TABLE orgs.checkout_carts (
     status text NOT NULL,
     expires_at timestamp with time zone NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
+    storefront_binding jsonb,
     CONSTRAINT checkout_carts_status_check CHECK ((status = ANY (ARRAY['ready'::text, 'checkout_started'::text, 'expired'::text, 'superseded'::text])))
 );
 

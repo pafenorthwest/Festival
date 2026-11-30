@@ -27,6 +27,7 @@ export interface MembershipCheckoutStorefront
 		shopifyVariantGid: string;
 		buyerAccessToken: string;
 		correlationId: string;
+		expectedStorefrontBinding?: ClassCheckoutStorefrontBinding;
 	}): Promise<{ shopifyCartId: string }>;
 }
 

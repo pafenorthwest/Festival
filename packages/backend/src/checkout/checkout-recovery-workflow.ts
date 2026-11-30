@@ -13,16 +13,17 @@ import type { PublicMembershipProductService } from "../shopify/public-membershi
 import {
 	assertRecoveryRequestPending,
 	assertSourceIntentValid,
+	buildRecoveryCheckoutIntentInput,
 	type CheckoutRecoveryAuditLogger,
 	type CreateRecoveryParams,
 	type CreateRecoveryResult,
 	calculateExpiry,
 	generateRecoveryToken,
-	getOrCreateRecoveryCheckoutIntent,
 	type InvalidateIntentParams,
 	type RecoveryReviewDto,
 	type RecoveryReviewOffering,
 	type ResumeCustomerCheckoutParams,
+	requireRecoveryCheckoutIntent,
 	resolveOrganizationSlug,
 	resolveRecoveryCheckoutUrl,
 	resolveRecoveryCustomerId,
@@ -120,7 +121,13 @@ async function validateRecoveryOffering(
 			organizationId,
 			TEACHER_MEMBERSHIP_ENTITLEMENT_CLASS,
 		);
-	if (!offRecord || offRecord.id !== intent.offeringId || !offRecord.isActive) {
+	if (
+		!offRecord ||
+		offRecord.id !== intent.offeringId ||
+		!offRecord.isActive ||
+		offRecord.shopifyProductGid !== intent.shopifyProductGid ||
+		offRecord.shopifyVariantGid !== intent.shopifyVariantGid
+	) {
 		throw new AppError("Membership selection is unavailable.", 409);
 	}
 	if (deps.listings) {
@@ -351,6 +358,42 @@ export async function loadRecoveryReviewDto(
 	};
 }
 
+async function finalizeRecoveryCompletion(
+	deps: CheckoutRecoveryWorkflowDeps,
+	input: {
+		checkoutRepository: CheckoutRepository;
+		organizationId: string;
+		customerId: string;
+		sessionId: string;
+		tokenHash: string;
+		recoveryRequestId: string;
+		intentId: string;
+	},
+): Promise<void> {
+	const nowIso = deps.now().toISOString();
+	await deps.recoveryRepository.completeRecoveryCheckout(
+		{
+			tokenHash: input.tokenHash,
+			organizationId: input.organizationId,
+			customerId: input.customerId,
+			sessionId: input.sessionId,
+			recoveryRequestId: input.recoveryRequestId,
+			intentId: input.intentId,
+			nowIso,
+		},
+		input.checkoutRepository,
+	);
+	await deps.auditLogger.log({
+		action: "resume_checkout",
+		actorUid: input.customerId,
+		organizationId: input.organizationId,
+		targetCustomerId: input.customerId,
+		intentId: input.intentId,
+		tokenHash: input.tokenHash,
+		occurredAtIso: nowIso,
+	});
+}
+
 export async function resumeCustomerCheckoutWorkflow(
 	deps: CheckoutRecoveryWorkflowDeps,
 	params: ResumeCustomerCheckoutParams,
@@ -368,8 +411,7 @@ export async function resumeCustomerCheckoutWorkflow(
 		await deps.organizationRepository.getShopifyIntegration(ctx.org.id);
 	if (!storefrontIntegration) throw retryableCheckoutError();
 	await deps.checkoutRepository.markFailed(ctx.sourceIntent.id);
-	const outcome = await getOrCreateRecoveryCheckoutIntent({
-		checkoutRepository: deps.checkoutRepository,
+	const intentInput = buildRecoveryCheckoutIntentInput({
 		organizationId: ctx.org.id,
 		customerId: params.customerId,
 		sessionId: params.session.sessionId,
@@ -379,7 +421,10 @@ export async function resumeCustomerCheckoutWorkflow(
 		offering: ctx.offering,
 		now: deps.now(),
 	});
-	const checkoutUrl = await resolveRecoveryCheckoutUrl({
+	const outcome = requireRecoveryCheckoutIntent(
+		await deps.checkoutRepository.createIntent(intentInput),
+	);
+	const { checkoutUrl, intentId } = await resolveRecoveryCheckoutUrl({
 		storefront: deps.storefront,
 		checkoutRepository: deps.checkoutRepository,
 		organizationRepository: deps.organizationRepository,
@@ -387,29 +432,17 @@ export async function resumeCustomerCheckoutWorkflow(
 		customerId: params.customerId,
 		session: params.session,
 		outcome,
+		intentInput,
 		storefrontIntegration,
 	});
-	const nowIso = deps.now().toISOString();
-	await deps.recoveryRepository.completeRecoveryCheckout(
-		{
-			tokenHash: ctx.tokenHash,
-			organizationId: ctx.org.id,
-			customerId: params.customerId,
-			sessionId: params.session.sessionId,
-			recoveryRequestId: ctx.recoveryRequest.id,
-			intentId: outcome.intent.id,
-			nowIso,
-		},
-		deps.checkoutRepository,
-	);
-	await deps.auditLogger.log({
-		action: "resume_checkout",
-		actorUid: params.customerId,
+	await finalizeRecoveryCompletion(deps, {
+		checkoutRepository: deps.checkoutRepository,
 		organizationId: ctx.org.id,
-		targetCustomerId: params.customerId,
-		intentId: outcome.intent.id,
+		customerId: params.customerId,
+		sessionId: params.session.sessionId,
 		tokenHash: ctx.tokenHash,
-		occurredAtIso: nowIso,
+		recoveryRequestId: ctx.recoveryRequest.id,
+		intentId,
 	});
 	return { checkoutUrl };
 }

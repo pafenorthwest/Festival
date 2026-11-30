@@ -8,7 +8,6 @@ import type {
 	CheckoutCartRecord,
 	CheckoutIntentRecord,
 	CheckoutIntentType,
-	CheckoutRepository,
 	ClassCheckoutClaim,
 	CompleteRecoveryCheckoutParams,
 	CreateCheckoutIntentInput,
@@ -43,8 +42,19 @@ import {
 	markInMemoryCheckoutStarted,
 	markInMemoryFailed,
 } from "./in-memory-checkout-query-helpers.js";
+import {
+	beginInMemoryRecoveryCartReplacement,
+	retireInMemoryFailedRecoveryIntent,
+} from "./in-memory-recovery-cart-helpers.js";
+import type {
+	BeginRecoveryCartReplacementInput,
+	CheckoutCartStorefrontBinding,
+	RecoveryCartCheckoutRepository,
+	RetireFailedRecoveryIntentInput,
+} from "./recovery-cart-binding.js";
 
 export * from "../domains/class-checkout/checkout-types.js";
+export type { CheckoutCartStorefrontBinding } from "./recovery-cart-binding.js";
 
 type AttachInMemoryCartInput = Omit<
 	CheckoutCartRecord,
@@ -53,6 +63,7 @@ type AttachInMemoryCartInput = Omit<
 	intentId: string;
 	capacityCheck?: () => Promise<AppError | null>;
 	executionClaim?: ClassCheckoutClaim;
+	storefrontBinding?: CheckoutCartStorefrontBinding;
 };
 
 type InsertInMemoryMetadataParams = {
@@ -68,9 +79,15 @@ type InsertInMemoryMetadataParams = {
 	registrationSnapshot?: ClassRegistrationSnapshot | null;
 };
 
-export class InMemoryCheckoutRepository implements CheckoutRepository {
+export class InMemoryCheckoutRepository
+	implements RecoveryCartCheckoutRepository
+{
 	readonly classExecutions: InMemoryClassCheckoutExecutionRepository;
 	private readonly carts = new Map<string, CheckoutCartRecord>();
+	private readonly cartStorefrontBindings = new Map<
+		string,
+		CheckoutCartStorefrontBinding
+	>();
 	private readonly intents = new Map<string, CheckoutIntentRecord>();
 	private readonly registrationMetadata = new Map<
 		string,
@@ -89,6 +106,7 @@ export class InMemoryCheckoutRepository implements CheckoutRepository {
 	private store(): InMemoryCheckoutStore {
 		return {
 			carts: this.carts,
+			cartStorefrontBindings: this.cartStorefrontBindings,
 			intents: this.intents,
 			registrationMetadata: this.registrationMetadata,
 			classExecutions: this.classExecutions,
@@ -249,6 +267,36 @@ export class InMemoryCheckoutRepository implements CheckoutRepository {
 			organizationId,
 			customerId,
 			nowIso,
+		);
+	}
+
+	async getCartStorefrontBinding(
+		cartReference: string,
+		organizationId: string,
+	): Promise<CheckoutCartStorefrontBinding | null> {
+		const cart = this.carts.get(cartReference);
+		if (!cart || cart.organizationId !== organizationId) return null;
+		const binding = this.cartStorefrontBindings.get(cartReference);
+		return binding ? { ...binding } : null;
+	}
+
+	async beginRecoveryCartReplacement(input: BeginRecoveryCartReplacementInput) {
+		return withInMemoryCheckoutAdmissionLock(
+			input.organizationId,
+			input.customerId,
+			async () => beginInMemoryRecoveryCartReplacement(this.store(), input),
+		);
+	}
+
+	async retireFailedRecoveryIntent(
+		input: RetireFailedRecoveryIntentInput,
+	): Promise<void> {
+		await withInMemoryCheckoutAdmissionLock(
+			input.organizationId,
+			input.customerId,
+			async () => {
+				retireInMemoryFailedRecoveryIntent(this.store(), input);
+			},
 		);
 	}
 

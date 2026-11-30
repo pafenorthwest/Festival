@@ -14,9 +14,16 @@ import type {
 import type {
 	CheckoutIntentOutcome,
 	CheckoutRepository,
+	CreateCheckoutIntentInput,
 } from "./checkout-repository.js";
 import { retryableCheckoutError } from "./membership-checkout-helpers.js";
 import type { MembershipCheckoutStorefront } from "./membership-checkout-service.js";
+import {
+	type CheckoutCartStorefrontBinding,
+	isSameStorefrontShop,
+	type RecoveryCartCheckoutRepository,
+	toCartStorefrontBinding,
+} from "./recovery-cart-binding.js";
 
 export const DEFAULT_EXPIRY_HOURS = 24;
 
@@ -113,10 +120,7 @@ export interface RecoveryReviewOffering {
 	id: string;
 	name: string;
 	available: boolean;
-	price: {
-		amount: string;
-		currencyCode: string;
-	};
+	price: { amount: string; currencyCode: string };
 }
 
 export interface RecoveryReviewDto {
@@ -128,10 +132,7 @@ export interface RecoveryReviewDto {
 	};
 	sourceIntent: RecoverableCheckoutIntentRecord;
 	offering: RecoveryReviewOffering | null;
-	division: {
-		id: string;
-		displayName: string;
-	} | null;
+	division: { id: string; displayName: string } | null;
 }
 
 export interface CustomerRecoveryCheckoutSession {
@@ -248,12 +249,10 @@ type RecoveryCheckoutIntent = Extract<
 	{ kind: "created" | "ready" }
 >;
 
-function requireRecoveryCheckoutIntent(
+export function requireRecoveryCheckoutIntent(
 	outcome: CheckoutIntentOutcome,
 ): RecoveryCheckoutIntent {
-	if (outcome.kind === "created" || outcome.kind === "ready") {
-		return outcome;
-	}
+	if (outcome.kind === "created" || outcome.kind === "ready") return outcome;
 	if (outcome.kind === "in_progress") {
 		throw new AppError(
 			"Checkout is already in progress.",
@@ -278,8 +277,7 @@ function requireRecoveryCheckoutIntent(
 	);
 }
 
-export async function getOrCreateRecoveryCheckoutIntent(params: {
-	checkoutRepository: CheckoutRepository;
+export interface BuildRecoveryCheckoutIntentParams {
 	organizationId: string;
 	customerId: string;
 	sessionId: string;
@@ -288,11 +286,15 @@ export async function getOrCreateRecoveryCheckoutIntent(params: {
 	division: { id: string; displayName: string } | null;
 	offering: RecoveryReviewOffering | null;
 	now: Date;
-}): Promise<RecoveryCheckoutIntent> {
+}
+
+export function buildRecoveryCheckoutIntentInput(
+	params: BuildRecoveryCheckoutIntentParams,
+): CreateCheckoutIntentInput {
 	const expiresAtIso = new Date(
 		params.now.getTime() + 30 * 60_000,
 	).toISOString();
-	const outcome = await params.checkoutRepository.createIntent({
+	return {
 		organizationId: params.organizationId,
 		customerId: params.customerId,
 		sessionId: params.sessionId,
@@ -312,34 +314,68 @@ export async function getOrCreateRecoveryCheckoutIntent(params: {
 		currencyCode:
 			params.offering?.price.currencyCode ?? params.sourceIntent.currencyCode,
 		expiresAtIso,
-	});
-	return requireRecoveryCheckoutIntent(outcome);
+	};
 }
 
-export async function resolveRecoveryCheckoutUrl(params: {
-	storefront: MembershipCheckoutStorefront;
-	checkoutRepository: CheckoutRepository;
-	organizationRepository: OrganizationRepository;
+async function resolveActiveRecoveryOutcome(params: {
+	checkoutRepository: RecoveryCartCheckoutRepository;
 	organizationId: string;
 	customerId: string;
-	session: CustomerRecoveryCheckoutSession;
+	sessionId: string;
 	outcome: RecoveryCheckoutIntent;
+	intentInput: CreateCheckoutIntentInput;
+	storefrontIntegration: ShopifyIntegrationRecord;
+}): Promise<RecoveryCheckoutIntent> {
+	const { outcome, checkoutRepository, storefrontIntegration } = params;
+	if (
+		outcome.kind !== "ready" ||
+		!checkoutRepository.getCartStorefrontBinding ||
+		!checkoutRepository.beginRecoveryCartReplacement
+	) {
+		return outcome;
+	}
+	const cartBinding = await checkoutRepository.getCartStorefrontBinding(
+		outcome.cart.reference,
+		params.organizationId,
+	);
+	if (isSameStorefrontShop(cartBinding, storefrontIntegration)) {
+		return outcome;
+	}
+	const replaced = await checkoutRepository.beginRecoveryCartReplacement({
+		organizationId: params.organizationId,
+		customerId: params.customerId,
+		sessionId: params.sessionId,
+		staleIntentId: outcome.intent.id,
+		staleCartReference: outcome.cart.reference,
+		createInput: params.intentInput,
+	});
+	const activeOutcome = requireRecoveryCheckoutIntent(replaced);
+	if (activeOutcome.kind === "ready") {
+		const recheckedBinding = await checkoutRepository.getCartStorefrontBinding(
+			activeOutcome.cart.reference,
+			params.organizationId,
+		);
+		if (!isSameStorefrontShop(recheckedBinding, storefrontIntegration)) {
+			throw retryableCheckoutError();
+		}
+	}
+	return activeOutcome;
+}
+
+async function lookupRecoveryCheckoutUrl(params: {
+	storefront: MembershipCheckoutStorefront;
+	organizationRepository: OrganizationRepository;
+	organizationId: string;
+	shopifyCartId: string;
 	storefrontIntegration: ShopifyIntegrationRecord;
 }): Promise<string> {
-	const { outcome, storefrontIntegration } = params;
-	const cart =
-		outcome.kind === "ready"
-			? outcome.cart
-			: await attachRecoveryCart(params, outcome.intent);
-	if (cart.integrationVersion !== params.session.integrationVersion) {
-		throw retryableCheckoutError();
-	}
+	const { storefrontIntegration } = params;
 	try {
 		const checkout = await params.storefront.checkout({
 			organizationId: params.organizationId,
-			shopifyCartId: cart.shopifyCartId,
+			shopifyCartId: params.shopifyCartId,
 			expectedStorefrontBinding: {
-				shopDomain: storefrontIntegration.storeDomain,
+				shopDomain: storefrontIntegration.storeDomain.toLowerCase(),
 				integrationVersion: storefrontIntegration.integrationVersion,
 			},
 			includeShopPrimaryDomain: true,
@@ -352,7 +388,8 @@ export async function resolveRecoveryCheckoutUrl(params: {
 			!integration ||
 			integration.integrationVersion !==
 				storefrontIntegration.integrationVersion ||
-			integration.storeDomain !== storefrontIntegration.storeDomain
+			integration.storeDomain.toLowerCase() !==
+				storefrontIntegration.storeDomain.toLowerCase()
 		) {
 			throw retryableCheckoutError();
 		}
@@ -367,6 +404,48 @@ export async function resolveRecoveryCheckoutUrl(params: {
 	}
 }
 
+export async function resolveRecoveryCheckoutUrl(params: {
+	storefront: MembershipCheckoutStorefront;
+	checkoutRepository: CheckoutRepository;
+	organizationRepository: OrganizationRepository;
+	organizationId: string;
+	customerId: string;
+	session: CustomerRecoveryCheckoutSession;
+	outcome: RecoveryCheckoutIntent;
+	intentInput: CreateCheckoutIntentInput;
+	storefrontIntegration: ShopifyIntegrationRecord;
+}): Promise<{ checkoutUrl: string; intentId: string }> {
+	const targetBinding = toCartStorefrontBinding(params.storefrontIntegration);
+	const activeOutcome = await resolveActiveRecoveryOutcome({
+		checkoutRepository:
+			params.checkoutRepository as RecoveryCartCheckoutRepository,
+		organizationId: params.organizationId,
+		customerId: params.customerId,
+		sessionId: params.session.sessionId,
+		outcome: params.outcome,
+		intentInput: params.intentInput,
+		storefrontIntegration: params.storefrontIntegration,
+	});
+	const intent = activeOutcome.intent;
+	let cart: Extract<RecoveryCheckoutIntent, { kind: "ready" }>["cart"];
+	if (activeOutcome.kind === "ready") {
+		cart = activeOutcome.cart;
+		if (cart.integrationVersion !== params.session.integrationVersion) {
+			throw retryableCheckoutError();
+		}
+	} else {
+		cart = await attachRecoveryCart(params, intent, targetBinding);
+	}
+	const checkoutUrl = await lookupRecoveryCheckoutUrl({
+		storefront: params.storefront,
+		organizationRepository: params.organizationRepository,
+		organizationId: params.organizationId,
+		shopifyCartId: cart.shopifyCartId,
+		storefrontIntegration: params.storefrontIntegration,
+	});
+	return { checkoutUrl, intentId: intent.id };
+}
+
 async function attachRecoveryCart(
 	params: {
 		storefront: MembershipCheckoutStorefront;
@@ -376,15 +455,21 @@ async function attachRecoveryCart(
 		session: CustomerRecoveryCheckoutSession;
 	},
 	intent: RecoveryCheckoutIntent["intent"],
+	targetBinding: CheckoutCartStorefrontBinding,
 ) {
+	const repo = params.checkoutRepository as RecoveryCartCheckoutRepository;
 	try {
 		const upstream = await params.storefront.createCart({
 			organizationId: params.organizationId,
 			shopifyVariantGid: intent.shopifyVariantGid,
 			buyerAccessToken: params.session.buyerAccessToken,
 			correlationId: intent.correlationId,
+			expectedStorefrontBinding: {
+				shopDomain: targetBinding.shopDomain,
+				integrationVersion: targetBinding.integrationVersion,
+			},
 		});
-		return await params.checkoutRepository.attachCart({
+		return await repo.attachCart({
 			intentId: intent.id,
 			shopifyCartId: upstream.shopifyCartId,
 			organizationId: params.organizationId,
@@ -392,9 +477,19 @@ async function attachRecoveryCart(
 			sessionId: params.session.sessionId,
 			integrationVersion: params.session.integrationVersion,
 			expiresAtIso: intent.expiresAtIso,
+			storefrontBinding: targetBinding,
 		});
 	} catch (error) {
-		await params.checkoutRepository.markFailed(intent.id);
+		if (repo.retireFailedRecoveryIntent) {
+			await repo.retireFailedRecoveryIntent({
+				organizationId: params.organizationId,
+				customerId: params.customerId,
+				intentId: intent.id,
+				idempotencyKey: intent.idempotencyKey,
+			});
+		} else {
+			await params.checkoutRepository.markFailed(intent.id);
+		}
 		if (error instanceof AppError) throw error;
 		throw retryableCheckoutError();
 	}

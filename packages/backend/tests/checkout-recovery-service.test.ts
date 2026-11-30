@@ -1,6 +1,9 @@
 import { describe, expect, it, spyOn } from "bun:test";
 import { createHash, randomUUID } from "node:crypto";
-import { TEACHER_MEMBERSHIP_ENTITLEMENT_CLASS } from "@festival/common";
+import {
+	EMPTY_SHOPIFY_CAPABILITIES,
+	TEACHER_MEMBERSHIP_ENTITLEMENT_CLASS,
+} from "@festival/common";
 import { InMemoryCheckoutRecoveryRepository } from "../src/checkout/checkout-recovery-repository.js";
 import {
 	assertSourceIntentValid,
@@ -19,7 +22,10 @@ import { InMemoryOrganizationRepository } from "../src/repo/in-memory-organizati
 
 const recoveryNow = () => new Date("2026-09-27T12:00:00.000Z");
 
-async function setupServiceTest(shopPrimaryDomainUrl?: string) {
+async function setupServiceTest(
+	shopPrimaryDomainUrl?: string,
+	customStorefront?: MembershipCheckoutStorefront,
+) {
 	const orgRepo = new InMemoryOrganizationRepository();
 	const recoveryRepo = new InMemoryCheckoutRecoveryRepository();
 	const checkoutRepo = new InMemoryCheckoutRepository(recoveryNow);
@@ -54,7 +60,7 @@ async function setupServiceTest(shopPrimaryDomainUrl?: string) {
 	});
 
 	const storefrontCalls: Array<Record<string, unknown>> = [];
-	const storefront: MembershipCheckoutStorefront = {
+	const storefront: MembershipCheckoutStorefront = customStorefront ?? {
 		async createCart(input) {
 			storefrontCalls.push({ action: "createCart", ...input });
 			return { shopifyCartId: "gid://shopify/Cart/100" };
@@ -91,8 +97,11 @@ async function setupServiceTest(shopPrimaryDomainUrl?: string) {
 	};
 }
 
-async function setupMembershipRecovery(shopPrimaryDomainUrl?: string) {
-	const ctx = await setupServiceTest(shopPrimaryDomainUrl);
+async function setupMembershipRecovery(
+	shopPrimaryDomainUrl?: string,
+	customStorefront?: MembershipCheckoutStorefront,
+) {
+	const ctx = await setupServiceTest(shopPrimaryDomainUrl, customStorefront);
 	const rawToken = "test-token-resume-member";
 	const tokenHash = createHash("sha256").update(rawToken).digest("hex");
 	const customerId = "cust-1";
@@ -464,8 +473,8 @@ describe("CheckoutRecoveryService - Issue #259 class_entry recovery guardrails",
 				const result = await checkout(input);
 				await ctx.orgRepo.upsertShopifyIntegration({
 					organizationId: ctx.org.id,
-					storeDomain: "renamed.myshopify.com",
-					clientId: "client-id",
+					storeDomain: "store.myshopify.com",
+					clientId: "client-id-rotated",
 					encryptedClientSecret: "updated-secret",
 				});
 				return result;
@@ -502,7 +511,7 @@ describe("CheckoutRecoveryService - Issue #259 class_entry recovery guardrails",
 				{
 					shopifyCartId: "gid://shopify/Cart/100",
 					expectedStorefrontBinding: {
-						shopDomain: "renamed.myshopify.com",
+						shopDomain: "store.myshopify.com",
 						integrationVersion: 2,
 					},
 				},
@@ -517,6 +526,76 @@ describe("CheckoutRecoveryService - Issue #259 class_entry recovery guardrails",
 				intent: { status: "checkout_started" },
 				cart: { status: "checkout_started" },
 			});
+		});
+
+		it("reuses the attached cart across a verified shop rename preserving verifiedShopGid", async () => {
+			const primaryDomainUrl = "https://primary.example.com";
+			const ctx = await setupMembershipRecovery(primaryDomainUrl);
+			await ctx.orgRepo.updateShopifyVerification({
+				organizationId: ctx.org.id,
+				verificationStatus: "ok",
+				lastTestedAtIso: "2026-09-27T12:00:00.000Z",
+				verifiedAtIso: "2026-09-27T12:00:00.000Z",
+				verifiedShopGid: "gid://shopify/Shop/1",
+				verifiedShopDomain: "store.myshopify.com",
+				grantedScopes: [],
+				capabilities: { ...EMPTY_SHOPIFY_CAPABILITIES },
+			});
+			const checkout = ctx.storefront.checkout.bind(ctx.storefront);
+			const checkoutSpy = spyOn(
+				ctx.storefront,
+				"checkout",
+			).mockImplementationOnce(async (input) => {
+				const result = await checkout(input);
+				await ctx.orgRepo.upsertShopifyIntegration({
+					organizationId: ctx.org.id,
+					storeDomain: "renamed.myshopify.com",
+					clientId: "client-id",
+					encryptedClientSecret: "updated-secret",
+				});
+				await ctx.orgRepo.updateShopifyVerification({
+					organizationId: ctx.org.id,
+					verificationStatus: "ok",
+					lastTestedAtIso: "2026-09-27T12:05:00.000Z",
+					verifiedAtIso: "2026-09-27T12:05:00.000Z",
+					verifiedShopGid: "gid://shopify/Shop/1",
+					verifiedShopDomain: "renamed.myshopify.com",
+					grantedScopes: [],
+					capabilities: { ...EMPTY_SHOPIFY_CAPABILITIES },
+				});
+				return result;
+			});
+
+			await expect(ctx.resume()).rejects.toMatchObject({
+				status: 503,
+				code: "checkout_retryable_upstream",
+			});
+			await expect(ctx.resume()).resolves.toEqual({
+				checkoutUrl: `${primaryDomainUrl}/checkout/c100`,
+			});
+
+			expect(checkoutSpy.mock.calls.map(([input]) => input)).toMatchObject([
+				{
+					shopifyCartId: "gid://shopify/Cart/100",
+					expectedStorefrontBinding: {
+						shopDomain: "store.myshopify.com",
+						integrationVersion: 1,
+					},
+				},
+				{
+					shopifyCartId: "gid://shopify/Cart/100",
+					expectedStorefrontBinding: {
+						shopDomain: "renamed.myshopify.com",
+						integrationVersion: 2,
+					},
+				},
+			]);
+			expect(ctx.storefrontCalls.map(({ action }) => action)).toEqual([
+				"createCart",
+				"checkout",
+				"checkout",
+			]);
+			expect(await ctx.getRequest()).toMatchObject({ status: "consumed" });
 		});
 
 		it("allows one concurrent retry to complete recovery after finalization failed", async () => {
@@ -582,5 +661,276 @@ describe("CheckoutRecoveryService - Issue #259 class_entry recovery guardrails",
 				{ action: "resume_checkout", intentId: ready.intent.id },
 			]);
 		});
+	});
+});
+
+interface ShopAwareCall {
+	action: "createCart" | "checkout";
+	shopDomain: string;
+	integrationVersion?: number;
+	shopifyCartId: string;
+}
+
+function createShopAwareStorefront() {
+	let cartSeq = 0;
+	const cartShops = new Map<string, string>();
+	const calls: ShopAwareCall[] = [];
+	const crossShopAttempts: Array<{
+		shopifyCartId: string;
+		ownerShop?: string;
+		targetShop?: string;
+	}> = [];
+	const storefront: MembershipCheckoutStorefront = {
+		async createCart(input) {
+			const shopDomain =
+				input.expectedStorefrontBinding?.shopDomain ?? "store.myshopify.com";
+			cartSeq += 1;
+			const shopifyCartId = `gid://shopify/Cart/${cartSeq * 100}`;
+			cartShops.set(shopifyCartId, shopDomain);
+			calls.push({
+				action: "createCart",
+				shopDomain,
+				integrationVersion: input.expectedStorefrontBinding?.integrationVersion,
+				shopifyCartId,
+			});
+			return { shopifyCartId };
+		},
+		async checkout(input) {
+			const targetShop = input.expectedStorefrontBinding?.shopDomain;
+			const ownerShop = cartShops.get(input.shopifyCartId);
+			calls.push({
+				action: "checkout",
+				shopDomain: targetShop ?? "unknown",
+				integrationVersion: input.expectedStorefrontBinding?.integrationVersion,
+				shopifyCartId: input.shopifyCartId,
+			});
+			if (!ownerShop || ownerShop !== targetShop) {
+				crossShopAttempts.push({
+					shopifyCartId: input.shopifyCartId,
+					ownerShop,
+					targetShop,
+				});
+				throw new Error(
+					`Cart ${input.shopifyCartId} belongs to ${ownerShop}, not ${targetShop}.`,
+				);
+			}
+			const shortId = input.shopifyCartId.split("/").pop();
+			return { checkoutUrl: `https://${ownerShop}/checkout/c${shortId}` };
+		},
+	};
+	return { storefront, calls, crossShopAttempts };
+}
+
+async function setupShopSwitchRecovery() {
+	const mock = createShopAwareStorefront();
+	const ctx = await setupMembershipRecovery(undefined, mock.storefront);
+	const failOnce = spyOn(ctx.storefront, "checkout").mockRejectedValueOnce(
+		new Error("Shop A checkout failed"),
+	);
+	await expect(ctx.resume()).rejects.toMatchObject({
+		status: 503,
+		code: "checkout_retryable_upstream",
+	});
+	failOnce.mockRestore();
+	const prior = await ctx.getReplacement();
+	if (prior?.kind !== "ready") {
+		throw new Error("expected attached Shop A cart");
+	}
+	await ctx.orgRepo.upsertShopifyIntegration({
+		organizationId: ctx.org.id,
+		storeDomain: "shop-b.myshopify.com",
+		clientId: "shop-b-client",
+		encryptedClientSecret: "shop-b-secret",
+	});
+	return { ...ctx, ...mock, prior };
+}
+
+describe("CheckoutRecoveryService - Issue #453 Shopify shop switch", () => {
+	it("supersedes Shop A cart/intent and creates a Shop B replacement cart without sending Shop A cart to Shop B", async () => {
+		const ctx = await setupShopSwitchRecovery();
+		await expect(ctx.resume()).resolves.toEqual({
+			checkoutUrl: "https://shop-b.myshopify.com/checkout/c200",
+		});
+
+		expect(ctx.crossShopAttempts).toHaveLength(0);
+		expect(
+			ctx.calls.some(
+				(call) =>
+					call.action === "checkout" &&
+					call.shopDomain === "shop-b.myshopify.com" &&
+					call.shopifyCartId === "gid://shopify/Cart/100",
+			),
+		).toBe(false);
+		expect(
+			await ctx.checkoutRepo.findIntentById(ctx.org.id, ctx.prior.intent.id),
+		).toMatchObject({ status: "superseded" });
+		const cartsMap = (
+			ctx.checkoutRepo as unknown as {
+				carts: Map<string, { status: string }>;
+			}
+		).carts;
+		expect(cartsMap.get(ctx.prior.cart.reference)).toMatchObject({
+			status: "superseded",
+		});
+
+		const nextReplacement = await ctx.getReplacement();
+		expect(nextReplacement).toMatchObject({
+			kind: "ready",
+			intent: { status: "checkout_started" },
+			cart: {
+				shopifyCartId: "gid://shopify/Cart/200",
+				status: "checkout_started",
+			},
+		});
+		if (nextReplacement?.kind !== "ready") {
+			throw new Error("expected Shop B replacement");
+		}
+		expect(nextReplacement.intent.id).not.toBe(ctx.prior.intent.id);
+		expect(await ctx.getRequest()).toMatchObject({ status: "consumed" });
+		expect(ctx.auditLogger.events).toMatchObject([
+			{ action: "resume_checkout", intentId: nextReplacement.intent.id },
+		]);
+	});
+
+	it("fails with 409, keeps recovery link pending, and skips createCart when offering is retired on Shop B", async () => {
+		const ctx = await setupShopSwitchRecovery();
+		await ctx.orgRepo.updateMembershipProductRecord({
+			organizationId: ctx.org.id,
+			productId: ctx.offering.id,
+			isActive: false,
+		});
+
+		await expect(ctx.resume()).rejects.toMatchObject({ status: 409 });
+		expect(await ctx.getRequest()).toMatchObject({
+			status: "pending",
+			consumedAtIso: null,
+		});
+		expect(
+			ctx.calls.filter((call) => call.action === "createCart"),
+		).toHaveLength(1);
+		expect(ctx.crossShopAttempts).toHaveLength(0);
+	});
+
+	it("retires unattached intent on transient Shop B createCart failure so subsequent retry completes recovery", async () => {
+		const ctx = await setupShopSwitchRecovery();
+		spyOn(ctx.storefront, "createCart").mockRejectedValueOnce(
+			new Error("Shop B transient 503"),
+		);
+
+		await expect(ctx.resume()).rejects.toMatchObject({
+			status: 503,
+			code: "checkout_retryable_upstream",
+		});
+		expect(await ctx.getRequest()).toMatchObject({
+			status: "pending",
+			consumedAtIso: null,
+		});
+		expect(await ctx.getReplacement()).toBeNull();
+		expect(
+			await ctx.checkoutRepo.findIntentById(ctx.org.id, ctx.prior.intent.id),
+		).toMatchObject({ status: "superseded" });
+
+		await expect(ctx.resume()).resolves.toEqual({
+			checkoutUrl: "https://shop-b.myshopify.com/checkout/c200",
+		});
+		expect(await ctx.getRequest()).toMatchObject({ status: "consumed" });
+		const completed = await ctx.getReplacement();
+		if (completed?.kind !== "ready") {
+			throw new Error("expected completed Shop B replacement");
+		}
+		expect(completed.cart.shopifyCartId).toBe("gid://shopify/Cart/200");
+		expect(ctx.auditLogger.events).toMatchObject([
+			{ action: "resume_checkout", intentId: completed.intent.id },
+		]);
+	});
+
+	it("deduplicates concurrent retries racing during createCart on Shop B", async () => {
+		const ctx = await setupShopSwitchRecovery();
+		const realCreateCart = ctx.storefront.createCart.bind(ctx.storefront);
+		const enteredCreateCart = Promise.withResolvers<void>();
+		const releaseCreateCart = Promise.withResolvers<void>();
+		spyOn(ctx.storefront, "createCart").mockImplementationOnce(
+			async (input) => {
+				enteredCreateCart.resolve();
+				await releaseCreateCart.promise;
+				return realCreateCart(input);
+			},
+		);
+
+		const retry1 = ctx.resume().finally(() => releaseCreateCart.resolve());
+		await enteredCreateCart.promise;
+		const retry2 = ctx.resume();
+
+		await expect(retry2).rejects.toMatchObject({
+			status: 409,
+			code: "checkout_in_progress",
+		});
+		releaseCreateCart.resolve();
+		await expect(retry1).resolves.toEqual({
+			checkoutUrl: "https://shop-b.myshopify.com/checkout/c200",
+		});
+
+		expect(
+			ctx.calls.filter(
+				(call) =>
+					call.action === "createCart" &&
+					call.shopDomain === "shop-b.myshopify.com",
+			),
+		).toHaveLength(1);
+		expect(ctx.crossShopAttempts).toHaveLength(0);
+		expect(await ctx.getRequest()).toMatchObject({ status: "consumed" });
+	});
+
+	it("deduplicates concurrent retries racing during checkout on Shop B after replacement cart attachment", async () => {
+		const ctx = await setupShopSwitchRecovery();
+		const realCheckout = ctx.storefront.checkout.bind(ctx.storefront);
+		const markStarted = spyOn(ctx.checkoutRepo, "markRecoveryCheckoutStarted");
+		const firstEntered = Promise.withResolvers<void>();
+		const bothEntered = Promise.withResolvers<void>();
+		let shopBCheckouts = 0;
+		spyOn(ctx.storefront, "checkout").mockImplementation(async (input) => {
+			shopBCheckouts += 1;
+			if (shopBCheckouts === 1) firstEntered.resolve();
+			if (shopBCheckouts === 2) bothEntered.resolve();
+			await bothEntered.promise;
+			return realCheckout(input);
+		});
+
+		const retry1 = ctx.resume().finally(() => {
+			firstEntered.resolve();
+			bothEntered.resolve();
+		});
+		await firstEntered.promise;
+		const retry2 = ctx.resume().finally(() => bothEntered.resolve());
+
+		const results = await Promise.allSettled([retry1, retry2]);
+		expect(results).toContainEqual({
+			status: "fulfilled",
+			value: { checkoutUrl: "https://shop-b.myshopify.com/checkout/c200" },
+		});
+		expect(results).toContainEqual({
+			status: "rejected",
+			reason: expect.objectContaining({ status: 409 }),
+		});
+
+		expect(
+			ctx.calls.filter(
+				(call) =>
+					call.action === "createCart" &&
+					call.shopDomain === "shop-b.myshopify.com",
+			),
+		).toHaveLength(1);
+		expect(
+			ctx.calls.filter(
+				(call) =>
+					call.action === "checkout" &&
+					call.shopDomain === "shop-b.myshopify.com" &&
+					call.shopifyCartId === "gid://shopify/Cart/200",
+			),
+		).toHaveLength(2);
+		expect(ctx.crossShopAttempts).toHaveLength(0);
+		expect(markStarted).toHaveBeenCalledTimes(1);
+		expect(await ctx.getRequest()).toMatchObject({ status: "consumed" });
+		expect(ctx.auditLogger.events).toHaveLength(1);
 	});
 });

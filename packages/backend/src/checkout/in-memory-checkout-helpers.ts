@@ -19,9 +19,11 @@ import {
 	repertoireItemsFromLegacyPieces,
 } from "../domains/class-checkout/index.js";
 import type { InMemoryClassCheckoutExecutionRepository } from "./class-checkout-execution.js";
+import type { CheckoutCartStorefrontBinding } from "./recovery-cart-binding.js";
 
 export interface InMemoryCheckoutStore {
 	carts: Map<string, CheckoutCartRecord>;
+	cartStorefrontBindings: Map<string, CheckoutCartStorefrontBinding>;
 	intents: Map<string, CheckoutIntentRecord>;
 	registrationMetadata: Map<string, ClassRegistrationMetadata>;
 	classExecutions: InMemoryClassCheckoutExecutionRepository;
@@ -143,9 +145,11 @@ export async function attachInMemoryCart(
 		intentId: string;
 		capacityCheck?: () => Promise<AppError | null>;
 		executionClaim?: ClassCheckoutClaim;
+		storefrontBinding?: CheckoutCartStorefrontBinding;
 	},
 ): Promise<CheckoutCartRecord> {
-	const { capacityCheck, executionClaim, ...cartInput } = input;
+	const { capacityCheck, executionClaim, storefrontBinding, ...cartInput } =
+		input;
 	if (executionClaim) {
 		const execution = await store.classExecutions.get(
 			input.organizationId,
@@ -187,6 +191,11 @@ export async function attachInMemoryCart(
 		createdAtIso: store.now().toISOString(),
 	};
 	store.carts.set(value.reference, value);
+	if (storefrontBinding) {
+		store.cartStorefrontBindings.set(value.reference, {
+			...storefrontBinding,
+		});
+	}
 	intent.cartReference = value.reference;
 	intent.status = "ready";
 	return { ...value };
