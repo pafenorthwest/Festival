@@ -42,7 +42,7 @@ class Orders implements ShopifyPaidOrderReader {
 		return { value: [...this.listed] };
 	}
 
-	async readOrderCustomerProfileByGid() {
+	async readOrderCustomerProfileByGid(_context: unknown, _orderGid: string) {
 		this.profileReads += 1;
 		if (this.profileFailure) throw new Error("Shopify profile read failed.");
 		return { value: this.profile };
@@ -423,6 +423,7 @@ describe("Class Order Projection and Entitlements", () => {
 			action: "abandon",
 		});
 		expect(abandoned?.state).toBe("rejected");
+		f.orders.profile = { name: "Checkout Name" };
 		const order = paidClassOrder(f.intent.correlationId);
 		f.orders.values.set(order.id, order);
 		const received = await delivery(
@@ -445,6 +446,11 @@ describe("Class Order Projection and Entitlements", () => {
 			(await f.checkout.classExecutions.get(f.organization.id, f.intent.id))
 				?.state,
 		).toBe("rejected");
+		// Finalization can downgrade an order to needs_review. The projection
+		// caller discards that result and imports the contact details anyway.
+		expect(
+			await f.customers.getCustomer(f.organization.id, f.customer.id),
+		).not.toMatchObject({ name: { value: "Checkout Name" } });
 	});
 
 	it("fences a live checkout worker when admitted payment completes", async () => {
@@ -917,6 +923,104 @@ describe("Class Order Projection and Entitlements", () => {
 		expect(f.commerce.reconciliationRuns).toMatchObject([
 			{ status: "completed", discoveredCount: 1, processedCount: 1 },
 		]);
+	});
+
+	it("recovers a later paid registration when an earlier profile import keeps failing", async () => {
+		const f = await fixture();
+		const firstOrder = paidClassOrder(f.intent.correlationId);
+		const sessionId = "second-parent-session";
+		const { customer: secondCustomer } =
+			await f.customers.createCustomerSession({
+				sessionId,
+				organizationId: f.organization.id,
+				shopifyCustomerGid: "gid://shopify/Customer/501",
+				encryptedTokens: "opaque",
+				csrfToken: "csrf",
+				integrationVersion: 1,
+				createdAtIso: NOW.toISOString(),
+				lastSeenAtIso: NOW.toISOString(),
+				expiresAtIso: f.intent.expiresAtIso,
+			});
+		const secondChild = await f.customers.createChild({
+			organizationId: f.organization.id,
+			parentCustomerId: secondCustomer.id,
+			displayName: "Bob Violinist",
+		});
+		const secondLineId = "22222222-2222-4222-8222-222222222222";
+		const secondCreated = await f.checkout.createIntent({
+			organizationId: f.organization.id,
+			customerId: secondCustomer.id,
+			sessionId,
+			idempotencyKey: "class-checkout-after-profile-error",
+			intentType: "class_entry",
+			festivalClassId: f.classConfig.id,
+			childId: secondChild.id,
+			shopifyProductGid: f.classConfig.shopifyProductGid,
+			shopifyVariantGid: f.classConfig.shopifyVariantGid,
+			amount: f.classConfig.price,
+			currencyCode: "USD",
+			expiresAtIso: f.intent.expiresAtIso,
+			lines: [
+				{
+					id: secondLineId,
+					lineType: "class_entry",
+					lineIndex: 0,
+					festivalClassId: f.classConfig.id,
+					childId: secondChild.id,
+					shopifyProductGid: f.classConfig.shopifyProductGid,
+					shopifyVariantGid: f.classConfig.shopifyVariantGid,
+					amount: f.classConfig.price,
+					currencyCode: "USD",
+				},
+			],
+		});
+		if (secondCreated.kind !== "created") {
+			throw new Error("Expected second checkout intent to be created.");
+		}
+
+		const secondOrder = paidClassOrder(secondCreated.intent.correlationId, {
+			orderGid: "gid://shopify/Order/1001",
+			orderLineGid: "gid://shopify/LineItem/2001",
+			customerGid: secondCustomer.shopifyCustomerGid,
+			intentLineId: secondLineId,
+		});
+		f.orders.values.set(firstOrder.id, firstOrder);
+		f.orders.values.set(secondOrder.id, secondOrder);
+		f.orders.listed.push(secondOrder);
+		const profileRead = spyOn(f.orders, "readOrderCustomerProfileByGid");
+		profileRead.mockImplementation(async (_context, orderGid) => {
+			if (orderGid === firstOrder.id) {
+				throw new ShopifyAdminApiError("Access denied for customer phone.");
+			}
+			return { value: null };
+		});
+
+		const received = await delivery(
+			f.commerce,
+			f.organization.id,
+			"webhook-class-persistent-profile-failure",
+			firstOrder.id,
+		);
+		await f.service.processDelivery(received.id);
+		expect(
+			await f.commerce.listClassEntitlements({
+				organizationId: f.organization.id,
+			}),
+		).toMatchObject([{ shopifyOrderGid: firstOrder.id, status: "confirmed" }]);
+
+		// A profile failure reopens the processed delivery. Reconciliation
+		// aborts on its retry before discovering the later paid order.
+		await f.service.reconcile(f.organization.id).catch(() => undefined);
+		expect(
+			await f.commerce.listClassEntitlements({
+				organizationId: f.organization.id,
+			}),
+		).toContainEqual(
+			expect.objectContaining({
+				shopifyOrderGid: secondOrder.id,
+				status: "confirmed",
+			}),
+		);
 	});
 
 	it("idempotently processes duplicate webhook deliveries without duplicate entitlements", async () => {

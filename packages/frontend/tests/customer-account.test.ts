@@ -917,3 +917,120 @@ describe("CustomerAccountContactPage profile reload on return", () => {
 		}
 	});
 });
+
+it("keeps an unsaved contact draft out of the next authenticated account", async () => {
+	const { FestivalShellProvider } = (await import(
+		"@solid-dom/app/FestivalShellContext.tsx"
+	)) as typeof import("../src/app/FestivalShellContext.js");
+	const { CustomerIdentityProvider } = (await import(
+		"@solid-dom/domains/customer/CustomerIdentityContext.tsx"
+	)) as typeof import("../src/domains/customer/CustomerIdentityContext.js");
+	const g = globalThis as { window?: unknown; document?: unknown };
+	const prevWin = g.window;
+	const prevDoc = g.document;
+	const prevFetch = globalThis.fetch;
+	const { win, docRoot, mount } = createEnv("", []);
+	const doc = Object.assign(new EventTarget(), { visibilityState: "visible" });
+	const shell = {
+		route: () => ({ kind: "org-customer-account-contact", slug: "pafe" }),
+		parentRegistration: { bindSession() {} },
+	} as unknown as Parameters<typeof FestivalShellProvider>[0]["value"];
+
+	let account = "first";
+	const profilesRead: string[] = [];
+	const saves: { csrf: string | null; name: string }[] = [];
+	const mockFetch = (async (input, init) => {
+		const url = String(input);
+		if (url.endsWith("/customer/session")) {
+			return Response.json({
+				session: { authenticated: true, csrfToken: `csrf-${account}` },
+			});
+		}
+		if (url.endsWith("/customer/pending-checkout")) {
+			return Response.json({ checkout: null });
+		}
+		if (url.endsWith("/customer/profile")) {
+			if (init?.method === "POST") {
+				const { name } = JSON.parse(String(init.body)) as { name: string };
+				saves.push({
+					csrf: new Headers(init.headers).get("X-CSRF-Token"),
+					name,
+				});
+			} else {
+				profilesRead.push(account);
+			}
+			return Response.json({
+				profile: {
+					name: `${account} customer`,
+					email: `${account}@example.com`,
+					phone: "+12065550101",
+					mailingAddress: {
+						line1: "456 Billing Ave",
+						city: "Seattle",
+						region: "WA",
+						postalCode: "98101",
+						countryCode: "US",
+					},
+				},
+			});
+		}
+		throw new Error(`Unexpected URL: ${url}`);
+	}) as typeof fetch;
+	g.window = Object.assign(win, { fetch: mockFetch });
+	g.document = doc;
+	globalThis.fetch = mockFetch;
+
+	const dispose = solidDom.render(
+		() =>
+			solidDom.createComponent(FestivalShellProvider, {
+				value: shell,
+				get children() {
+					return solidDom.createComponent(CustomerIdentityProvider, {
+						get children() {
+							return solidDom.createComponent(ContactPage, { slug: "pafe" });
+						},
+					});
+				},
+			}),
+		mount,
+	);
+	try {
+		await flushUi();
+		const nameInput = () => {
+			const [input] = queryAll(docRoot, "input");
+			if (!input) throw new Error("Missing name input");
+			return input;
+		};
+		expect(nameInput().props.value).toBe("first customer");
+		const inputEvent = new Event("input");
+		Object.defineProperty(inputEvent, "currentTarget", {
+			value: { value: "First account private draft" },
+		});
+		(nameInput().props.onInput as (event: Event) => void)(inputEvent);
+		expect(nameInput().props.value).toBe("First account private draft");
+
+		// Focus reloads the session and installs the new CSRF token. The dirty
+		// guard drops the new profile response and leaves the old draft in place.
+		account = "second";
+		win.dispatchEvent(new Event("focus"));
+		await flushUi();
+		expect(profilesRead).toContain("second");
+
+		const nameBeforeSave = nameInput().props.value;
+		const [form] = queryAll(docRoot, "form");
+		if (form) fireDom(form, "onSubmit");
+		await flushUi();
+		const firstAccountSaves = saves.filter(
+			(save) => save.name === "First account private draft",
+		);
+		expect({ nameBeforeSave, firstAccountSaves }).toEqual({
+			nameBeforeSave: "second customer",
+			firstAccountSaves: [],
+		});
+	} finally {
+		dispose();
+		g.window = prevWin;
+		g.document = prevDoc;
+		globalThis.fetch = prevFetch;
+	}
+});

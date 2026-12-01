@@ -1190,7 +1190,16 @@ describe("ShopifyAdminApiClient", () => {
 		expect(profileQuery).toContain("shippingAddress");
 	});
 
-	it("maps digital order email, phone, and billingAddress when shippingAddress and customer fields are blank", async () => {
+	// The mapper checks saved customer fields first, so a valid saved email
+	// or phone masks a different value from the checkout order.
+	it.each([
+		{ description: "blank", email: null, phone: null },
+		{
+			description: "different from checkout",
+			email: "saved.parent@example.com",
+			phone: "+12065550199",
+		},
+	])("maps digital checkout contact when saved customer fields are $description", async (savedCustomer) => {
 		let profileQuery = "";
 		const client = new ShopifyAdminApiClient({
 			fetch: async (input, init) => {
@@ -1221,8 +1230,8 @@ describe("ShopifyAdminApiClient", () => {
 							customer: {
 								firstName: null,
 								lastName: null,
-								email: null,
-								phone: null,
+								email: savedCustomer.email,
+								phone: savedCustomer.phone,
 								defaultAddress: null,
 							},
 						},
