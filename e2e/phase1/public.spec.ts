@@ -36,6 +36,84 @@ async function openAndAssertTooltip(
 }
 
 test.describe("Phase 1 public journeys", () => {
+	test("Theme switch restores high contrast before first paint and persists both settings", async ({
+		page,
+	}) => {
+		test.skip(isExternalTarget(), "Requires the local production build");
+		await page.goto("/");
+		const toggle = page.getByRole("switch", { name: "High contrast" });
+		const root = page.locator("html");
+		await expect(toggle).toHaveAttribute("aria-checked", "false");
+		await expect(root).not.toHaveClass(/\bhigh-contrast\b/);
+		await toggle.click();
+		await expect(toggle).toHaveAttribute("aria-checked", "true");
+		await expect(root).toHaveClass(/\bhigh-contrast\b/);
+
+		const appModule = await page
+			.locator('script[type="module"][src]')
+			.evaluate((script: HTMLScriptElement) => script.src);
+		const releaseModule = Promise.withResolvers<void>();
+		await page.route(appModule, async (route) => {
+			await releaseModule.promise;
+			await route.continue();
+		});
+		try {
+			await page.reload({ waitUntil: "commit" });
+			await page.waitForFunction(
+				() => performance.getEntriesByName("first-paint", "paint").length > 0,
+			);
+			await expect(page.locator("#app")).toBeEmpty();
+			await expect(root).toHaveClass(/\bhigh-contrast\b/);
+			await expect(root).toHaveCSS("background-color", "rgb(0, 0, 0)");
+		} finally {
+			releaseModule.resolve();
+		}
+		await expect(toggle).toHaveAttribute("aria-checked", "true");
+		await page.unroute(appModule);
+
+		await toggle.click();
+		await expect(toggle).toHaveAttribute("aria-checked", "false");
+		await expect(root).not.toHaveClass(/\bhigh-contrast\b/);
+		await page.reload();
+		await expect(toggle).toHaveAttribute("aria-checked", "false");
+		await expect(root).not.toHaveClass(/\bhigh-contrast\b/);
+	});
+
+	test("Theme switch still works for the current page when localStorage throws", async ({
+		page,
+	}) => {
+		test.skip(isExternalTarget(), "Requires the local production build");
+		await page.goto("/");
+		const toggle = page.getByRole("switch", { name: "High contrast" });
+		const root = page.locator("html");
+		await toggle.click();
+		await expect(toggle).toHaveAttribute("aria-checked", "true");
+
+		await page.addInitScript(() => {
+			Object.defineProperty(window, "localStorage", {
+				get() {
+					throw new DOMException("Storage is blocked", "SecurityError");
+				},
+			});
+		});
+		await page.reload();
+		await expect(toggle).toHaveAttribute("aria-checked", "false");
+		await expect(root).not.toHaveClass(/\bhigh-contrast\b/);
+
+		await toggle.click();
+		await expect(toggle).toHaveAttribute("aria-checked", "true");
+		await expect(root).toHaveClass(/\bhigh-contrast\b/);
+		await toggle.click();
+		await expect(toggle).toHaveAttribute("aria-checked", "false");
+		await expect(root).not.toHaveClass(/\bhigh-contrast\b/);
+
+		await toggle.click();
+		await expect(toggle).toHaveAttribute("aria-checked", "true");
+		await page.reload();
+		await expect(toggle).toHaveAttribute("aria-checked", "false");
+		await expect(root).not.toHaveClass(/\bhigh-contrast\b/);
+	});
+
 	test("HomePage organizations, SignInModal, and Privacy Policy", async ({
 		page,
 	}) => {

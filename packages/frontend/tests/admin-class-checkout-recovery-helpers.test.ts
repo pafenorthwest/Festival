@@ -107,6 +107,11 @@ describe("resolve actions", () => {
 		).toBe(true);
 	});
 
+	it("points operators to the cart clearing action after abandoning an attached cart", () => {
+		const [abandon] = availableResolveActions({ checkpoint: "attached" });
+		expect(abandon?.description).toContain("Expired class carts → Clear cart");
+	});
+
 	it("lists only events that recorded a cart", () => {
 		const r = recovery({
 			events: [

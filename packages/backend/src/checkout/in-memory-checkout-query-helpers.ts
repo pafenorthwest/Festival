@@ -1,14 +1,18 @@
-import type {
-	CheckoutCartRecord,
-	CheckoutIntentOutcome,
-	CheckoutIntentRecord,
-	CheckoutIntentType,
-	ClassCheckoutReplayState,
-	InMemoryClassCheckoutRestartLookup,
+import {
+	ABANDONED_CART_INTENT_STATUSES,
+	type CheckoutCartRecord,
+	type CheckoutIntentOutcome,
+	type CheckoutIntentRecord,
+	type CheckoutIntentType,
+	type ClassCheckoutExecution,
+	type ClassCheckoutReplayState,
+	type InMemoryClassCheckoutRestartLookup,
+	isAbandonedCartCleared,
 } from "../domains/class-checkout/index.js";
 import { InMemoryClassCheckoutExecutionRepository } from "./class-checkout-execution.js";
 import {
 	computeInMemoryIntentOutcome,
+	hasUnresolvedIssuedClassIntent,
 	type InMemoryCheckoutStore,
 } from "./in-memory-checkout-helpers.js";
 
@@ -113,6 +117,47 @@ export function findInMemoryIntentById(
 	return { ...intent };
 }
 
+function findAbandonedCart(
+	store: InMemoryCheckoutStore,
+	execution: ClassCheckoutExecution,
+) {
+	const intent = store.intents.get(execution.intentId);
+	const cart = intent?.cartReference
+		? store.carts.get(intent.cartReference)
+		: undefined;
+	const nowIso = store.now().toISOString();
+	if (
+		!intent ||
+		!cart ||
+		intent.organizationId !== execution.organizationId ||
+		intent.customerId !== execution.customerId ||
+		intent.intentType !== "class_entry" ||
+		!ABANDONED_CART_INTENT_STATUSES.some(
+			(status) => status === intent.status,
+		) ||
+		intent.expiresAtIso > nowIso ||
+		cart.organizationId !== intent.organizationId ||
+		cart.customerId !== intent.customerId ||
+		cart.shopifyCartId !== execution.shopifyCartId ||
+		cart.expiresAtIso > nowIso ||
+		store.hasPaymentEvidence(intent) ||
+		[...store.intents.values()].some(
+			(other) =>
+				other.id !== intent.id && other.cartReference === cart.reference,
+		)
+	)
+		return null;
+	return {
+		expiresAtIso: intent.expiresAtIso,
+		customerId: intent.customerId,
+		correlationId: intent.correlationId,
+		clear() {
+			intent.status = "superseded";
+			cart.status = "superseded";
+		},
+	};
+}
+
 export function createInMemoryClassExecutionsRepo(
 	getStore: () => InMemoryCheckoutStore,
 	now: () => Date,
@@ -163,15 +208,17 @@ export function createInMemoryClassExecutionsRepo(
 				? (getStore().intents.get(intentId)?.expiresAtIso ?? null)
 				: null,
 		buildInMemoryRestartLookup(lazyStore),
-		(org, intentId) => {
-			const intent = getStore().intents.get(intentId);
+		(execution) => {
+			const intent = getStore().intents.get(execution.intentId);
 			return (
 				!!intent &&
-				intent.organizationId === org &&
+				intent.organizationId === execution.organizationId &&
 				intent.status !== "approved" &&
+				!isAbandonedCartCleared(intent.status, execution) &&
 				(Boolean(intent.cartReference) || intent.status === "needs_review")
 			);
 		},
+		(execution) => findAbandonedCart(lazyStore, execution),
 	);
 }
 
@@ -303,14 +350,7 @@ export async function hasInMemoryProcessingIntent(
 ): Promise<boolean> {
 	if (
 		intentType === "class_entry" &&
-		([...store.intents.values()].some(
-			(intent) =>
-				intent.organizationId === organizationId &&
-				intent.customerId === customerId &&
-				intent.intentType === "class_entry" &&
-				intent.status !== "approved" &&
-				!!intent.cartReference,
-		) ||
+		(hasUnresolvedIssuedClassIntent(store, organizationId, customerId) ||
 			(await store.classExecutions.findBlocking(organizationId, customerId)))
 	) {
 		return true;

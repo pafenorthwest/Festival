@@ -3,7 +3,10 @@ import {
 	findBlockingRowTx,
 	prepareExecutionTx,
 } from "./checkout-execution-queries.js";
-import type { ClassCheckoutExecutionRepository } from "./checkout-execution-types.js";
+import {
+	ABANDONED_CART_CLEARED,
+	type ClassCheckoutExecutionRepository,
+} from "./checkout-execution-types.js";
 import {
 	buildReplayStateRow,
 	type CheckoutCartRow,
@@ -476,11 +479,19 @@ export async function hasUnresolvedIssuedClassIntentQuery(
 	customerId: string,
 ): Promise<boolean> {
 	const rows = (await runner.unsafe(
-		`SELECT 1 FROM ${schema}.checkout_intents
-		WHERE organization_id = $1 AND customer_id = $2
-			AND intent_type = 'class_entry' AND status <> 'approved'
-			AND cart_reference IS NOT NULL LIMIT 1`,
-		[organizationId, customerId],
+		`SELECT 1 FROM ${schema}.checkout_intents i
+		WHERE i.organization_id = $1 AND i.customer_id = $2
+			AND i.intent_type = 'class_entry' AND i.status <> 'approved'
+			AND i.cart_reference IS NOT NULL
+			AND NOT (
+				i.status = 'superseded' AND EXISTS (
+					SELECT 1 FROM ${schema}.class_checkout_executions e
+					WHERE e.organization_id = i.organization_id AND e.intent_id = i.id
+						AND e.state = 'rejected' AND e.result_code = $3
+				)
+			)
+		LIMIT 1`,
+		[organizationId, customerId, ABANDONED_CART_CLEARED],
 	)) as unknown[];
 	return rows.length > 0;
 }

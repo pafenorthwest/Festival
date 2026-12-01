@@ -1,0 +1,415 @@
+/* Dark High Contrast follows VS Code's black canvas, cyan borders, and amber focus. */
+html.high-contrast {
+	--bullet-panel: #0d1520;
+	--bullet-ink: #fff;
+	--bullet-soft-ink: #d4d4d4;
+	--bullet-panel-border: #6fc3df;
+	--bullet-account-card-fill: var(--bullet-panel);
+	--bullet-field-border: var(--bullet-panel-border);
+	--bullet-accent: #6fc3df;
+	--bullet-accent-strong: #9cdcfe;
+	--bullet-gold: #ffb454;
+	--bullet-error: #ff9a91;
+	--bullet-field-error: var(--bullet-error);
+	--bullet-success: #8de7ad;
+	--bullet-shadow: none;
+	--high-contrast-subtle-fill: #182633;
+	--high-contrast-muted-border: #929da8;
+	--high-contrast-warning-fill: #271900;
+	--high-contrast-error-fill: #270e0c;
+	--high-contrast-success-fill: #0a2215;
+	--bullet-status-neutral-fill: var(--high-contrast-subtle-fill);
+	--bullet-status-neutral-ink: var(--bullet-soft-ink);
+	--bullet-status-success-fill: var(--high-contrast-success-fill);
+	--bullet-status-success-ink: var(--bullet-success);
+	--bullet-status-waitlist-fill: var(--bullet-status-warning-fill);
+	--bullet-status-waitlist-ink: var(--bullet-status-warning-ink);
+	--bullet-status-warning-fill: var(--high-contrast-warning-fill);
+	--bullet-status-warning-ink: var(--bullet-gold);
+	--registration-audit-fill: var(--high-contrast-success-fill);
+	--registration-audit-border: var(--bullet-success);
+	--registration-audit-ink: var(--bullet-success);
+	--registration-audit-divider: var(--bullet-panel-border);
+	--registration-cart-card-fill: var(--bullet-paper);
+	--registration-warning-fill: var(--high-contrast-warning-fill);
+	--registration-warning-border: var(--bullet-gold);
+	--registration-warning-ink: var(--bullet-gold);
+}
+
+html.high-contrast body {
+	background: var(--bullet-paper);
+}
+
+html.high-contrast ::selection {
+	background: var(--bullet-accent-strong);
+	color: var(--bullet-paper);
+}
+
+:where(html.high-contrast) button {
+	background: var(--bullet-panel);
+	color: var(--bullet-ink);
+	box-shadow: inset 0 0 0 1px var(--bullet-panel-border);
+}
+
+html.high-contrast :is(a, button).compact-header-button,
+html.high-contrast .parent-shell :is(.button, .parent-header-button),
+html.high-contrast .customer-account-navigation button.compact-header-button {
+	background: var(--bullet-panel);
+	color: var(--bullet-ink);
+	border-color: var(--bullet-panel-border);
+}
+
+html.high-contrast button.home-primary-action {
+	background: var(--bullet-panel);
+	box-shadow: none;
+}
+
+html.high-contrast .parent-shell .parent-header-button {
+	box-shadow: none;
+}
+
+html.high-contrast
+	.parent-side-navigation
+	.organization-side-navigation-toggle {
+	box-shadow: inset 0 0 0 1px var(--bullet-panel-border);
+}
+
+html.high-contrast button.link-button {
+	color: var(--bullet-accent-strong);
+	text-decoration: underline;
+}
+
+html.high-contrast .concerto-title-suggestions > button:hover,
+html.high-contrast
+	:is(
+		.catalog-suggestion-button:is(:hover, :focus),
+		.help-tooltip-trigger:hover,
+		.parent-shell .registration-edit-info:hover
+	) {
+	background: transparent;
+}
+
+html.high-contrast .help-tooltip-trigger:hover:not(:focus-visible) {
+	color: var(--bullet-soft-ink);
+}
+
+html.high-contrast
+	:is(
+		.organization-side-navigation a,
+		.parent-shell .parent-side-navigation .org-nav-link
+	):is(:hover, :focus-visible) {
+	background: transparent;
+}
+
+html.high-contrast
+	:is(
+		.organization-side-navigation a,
+		.parent-shell .parent-side-navigation .org-nav-link
+	):is(.active, [aria-current="page"]),
+html.high-contrast .concerto-title-suggestions > button[aria-selected="true"] {
+	background: var(--high-contrast-subtle-fill);
+}
+
+html.high-contrast
+	:is(button:disabled, .parent-shell .button[aria-disabled="true"]) {
+	background: var(--bullet-paper);
+	border-color: var(--high-contrast-muted-border);
+	color: var(--bullet-soft-ink);
+	box-shadow: inset 0 0 0 1px var(--high-contrast-muted-border);
+}
+
+html.high-contrast
+	:is(
+		.shell.home-shell,
+		.masthead.home-masthead,
+		.parent-shell .parent-header
+	) {
+	background: var(--bullet-paper);
+}
+
+html.high-contrast .shell.home-shell {
+	--home-divider: var(--bullet-panel-border);
+	--home-muted: var(--bullet-soft-ink);
+}
+
+html.high-contrast
+	:is(
+		.home-organization-tile,
+		.home-join,
+		.invite-list li,
+		.membership-product-card,
+		.membership-purchase-status,
+		.organization-choice,
+		.admin-workflow-card,
+		.shopify-verified-settings,
+		.welcome-box,
+		.admin-user-row,
+		.festival-row,
+		.entitlement-summary-card,
+		.entitlement-report-table button,
+		.entitlement-report-revoke-dialog,
+		.division-row,
+		.music-review-raw-card,
+		.music-review-fields-card,
+		.catalog-suggestions-dropdown,
+		.music-review-subpanel,
+		.availability-festival-banner,
+		.availability-subject-section,
+		.directory-error .secondary-button,
+		.concerto-title-popup,
+		.parent-shell .parent-side-navigation,
+		.parent-shell .parent-note,
+		.parent-shell .piece-summary,
+		.parent-shell .parent-piece-summary
+	) {
+	background: var(--bullet-panel);
+	border-color: var(--bullet-panel-border);
+}
+
+html.high-contrast .customer-membership-card {
+	border-left-color: var(--bullet-panel-border);
+}
+
+html.high-contrast .home-organization-tile {
+	color: var(--bullet-ink);
+}
+
+html.high-contrast .home-organization-tile:hover {
+	border-color: var(--bullet-accent-strong);
+	text-decoration: none;
+}
+
+html.high-contrast .listing-table-row:not(:last-child)::after,
+html.high-contrast
+	:is(
+		.listing-table-header,
+		.badge-neutral,
+		.directory-profile-role,
+		.directory-division-tag,
+		code
+	) {
+	background: var(--high-contrast-subtle-fill);
+}
+
+html.high-contrast
+	:is(
+		.festival-subtypes-card,
+		.catalog-suggestion-item,
+		.admin-membership-card-actions,
+		.home-sell img,
+		.listing-table-row,
+		.directory-profile-color-indicator
+	) {
+	border-color: var(--bullet-panel-border);
+}
+
+html.high-contrast
+	:is(
+		input:not([type="radio"], [type="checkbox"], [type="color"]),
+		select,
+		textarea
+	) {
+	background: var(--bullet-paper);
+	border: 1px solid var(--bullet-field-border);
+	color: var(--bullet-ink);
+}
+
+html.high-contrast
+	input:read-only:not([type="radio"], [type="checkbox"], [type="color"]) {
+	background: var(--bullet-panel);
+	color: var(--bullet-soft-ink);
+}
+
+html.high-contrast :is(input, textarea)::placeholder {
+	color: var(--bullet-soft-ink);
+	opacity: 1;
+}
+
+html.high-contrast :is(input, select, textarea)[aria-invalid="true"] {
+	border-color: var(--bullet-field-error);
+	box-shadow: none;
+}
+
+html.high-contrast :is(input[type="radio"], input[type="checkbox"]) {
+	accent-color: var(--bullet-accent-strong);
+}
+
+html.high-contrast
+	:is(
+		.help-tooltip-bubble,
+		.parent-shell .registration-edit-tooltip,
+		.parent-side-navigation
+			.org-nav-link:is(:hover, :focus-visible)
+			.parent-navigation-tooltip
+	) {
+	background: var(--bullet-panel);
+	box-shadow: inset 0 0 0 1px var(--bullet-panel-border);
+}
+
+html.high-contrast
+	:is(
+		.parent-brand-mark,
+		.parent-shell .eyebrow,
+		.parent-shell .parent-eyebrow,
+		.metric-pending .metric-value
+	) {
+	color: var(--bullet-gold);
+}
+
+html.high-contrast .parent-shell .registration-group > summary::after,
+html.high-contrast
+	.parent-shell
+	:is(.muted, .registration-edit-info, .parent-side-summary dt) {
+	color: var(--bullet-soft-ink);
+}
+
+html.high-contrast
+	:is(
+		.parent-cart-count,
+		.badge-processing,
+		.customer-membership-processing .customer-membership-badge,
+		.entitlement-report-table
+			button.entitlement-report-edit-toggle[aria-pressed="true"],
+		.entitlement-report-pages button.entitlement-report-page-current
+	) {
+	background: var(--bullet-accent);
+	color: var(--bullet-paper);
+}
+
+html.high-contrast
+	:is(
+		.customer-membership-expired .customer-membership-badge,
+		.shopify-status-unknown,
+		.shopify-status-not-ready,
+		.division-status-inactive,
+		.badge-inactive,
+		.parent-shell :is(.parent-status, .badge, .parent-badge)
+	) {
+	background: var(--bullet-status-neutral-fill);
+	color: var(--bullet-status-neutral-ink);
+	box-shadow: inset 0 0 0 1px var(--high-contrast-muted-border);
+}
+
+html.high-contrast
+	:is(
+		.status-banner,
+		.badge-active,
+		.shopify-status-ok,
+		.division-status-active,
+		.customer-membership-active .customer-membership-badge,
+		.parent-shell
+			:is(.status-available, .badge-success, .parent-status-available),
+		.shopify-diagnostic-passed,
+		.admin-membership-item,
+		button.availability-hour-slot.is-available
+	) {
+	background: var(--bullet-status-success-fill);
+	color: var(--bullet-status-success-ink);
+	border-color: var(--bullet-success);
+	box-shadow: inset 0 0 0 1px var(--bullet-success);
+}
+
+html.high-contrast
+	:is(
+		.error-banner,
+		.badge-rejected,
+		.shopify-status-failed,
+		.customer-membership-rejected .customer-membership-badge,
+		.music-review-flag-card,
+		.membership-unavailable,
+		.shopify-diagnostic-failed,
+		.shopify-diagnostic-error,
+		.icon-button,
+		button.button-danger:enabled
+	) {
+	background: var(--high-contrast-error-fill);
+	color: var(--bullet-error);
+	border-color: var(--bullet-error);
+	box-shadow: inset 0 0 0 1px var(--bullet-error);
+}
+
+html.high-contrast
+	:is(
+		.badge-review,
+		.badge-warning,
+		.customer-membership-review .customer-membership-badge,
+		.shopify-warning-banner,
+		.membership-prerequisite,
+		.division-history-note,
+		.parent-shell
+			:is(
+				.status-waitlist,
+				.status-warning,
+				.parent-status-waitlist,
+				.parent-status-warning,
+				.parent-warning
+			)
+	) {
+	background: var(--bullet-status-warning-fill);
+	color: var(--bullet-status-warning-ink);
+	border-color: var(--bullet-gold);
+	box-shadow: inset 0 0 0 1px var(--bullet-gold);
+}
+
+html.high-contrast button.availability-hour-slot.is-unavailable {
+	border-color: var(--high-contrast-muted-border);
+	background: var(--bullet-paper);
+}
+
+html.high-contrast .entitlement-report-switch-track {
+	background: var(--bullet-panel);
+	box-shadow: inset 0 0 0 1px var(--bullet-panel-border);
+}
+
+html.high-contrast
+	.entitlement-report-directory-switch[aria-checked="true"]
+	.entitlement-report-switch-track {
+	background: var(--bullet-success);
+}
+
+html.high-contrast
+	.entitlement-report-directory-switch[aria-checked="true"]
+	.entitlement-report-switch-track::before {
+	background: var(--bullet-paper);
+}
+
+html.high-contrast .org-landing .org-festival-banner[data-season] {
+	--festival-banner-accent: var(--bullet-accent);
+	--festival-banner-fill: var(--bullet-panel);
+	--festival-banner-hover: var(--festival-banner-fill);
+	--festival-banner-text: var(--bullet-ink);
+	--festival-banner-border: var(--bullet-panel-border);
+	--festival-banner-image: none;
+}
+
+html.high-contrast
+	.parent-shell
+	:is(.festival-home-banner, .customer-membership-acquire-actions .button) {
+	--role-accent: var(--bullet-accent);
+	--role-fill: var(--bullet-panel);
+	--role-hover: var(--role-fill);
+	--role-text: var(--bullet-ink);
+	--role-border: var(--bullet-panel-border);
+}
+
+html.high-contrast .role-banner {
+	background: var(--bullet-panel);
+	color: var(--bullet-ink);
+	box-shadow: inset 0 0 0 1px var(--bullet-panel-border);
+}
+
+html.high-contrast .modal-backdrop,
+html.high-contrast .entitlement-report-revoke-dialog::backdrop {
+	background: rgb(0 0 0 / 75%);
+}
+
+html.high-contrast
+	:is(
+		:focus-visible,
+		.parent-shell :focus-visible,
+		.org-landing .org-festival-banner:focus-visible,
+		.entitlement-report-table :is(button, select):focus-visible
+	) {
+	outline: 2px solid var(--bullet-gold);
+	outline-offset: 2px;
+}

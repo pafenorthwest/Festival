@@ -4,14 +4,15 @@ import {
 	type ClassRegistrationSnapshot,
 	type RepertoirePiece,
 } from "@festival/common";
-import type {
-	CheckoutCartRecord,
-	CheckoutIntentRecord,
-	CheckoutIntentType,
-	CheckoutRepository,
-	ClassCheckoutClaim,
-	CompleteRecoveryCheckoutParams,
-	CreateCheckoutIntentInput,
+import {
+	type CheckoutCartRecord,
+	type CheckoutIntentRecord,
+	type CheckoutIntentType,
+	type CheckoutRepository,
+	type ClassCheckoutClaim,
+	type CompleteRecoveryCheckoutParams,
+	type CreateCheckoutIntentInput,
+	isAbandonedCartCleared,
 } from "../domains/class-checkout/index.js";
 import { PENDING_CLASS_CHECKOUT_LIMIT } from "../domains/class-checkout/pending-checkout-queries.js";
 import type { PendingClassCheckoutCandidates } from "../domains/class-checkout/pending-checkout-types.js";
@@ -130,6 +131,7 @@ export class InMemoryCheckoutRepository implements CheckoutRepository {
 				organizationId,
 				intent.id,
 			);
+			if (isAbandonedCartCleared(intent.status, execution)) continue;
 			if (
 				intent.status === "superseded" &&
 				!intent.cartReference &&

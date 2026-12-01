@@ -45,7 +45,7 @@ export function CascadingRemovalModal(props: CascadingRemovalModalProps) {
 					<div
 						class="panel flow-panel cascading-removal-warning"
 						role="alert"
-						style="background: #fff3cd; border: 1px solid #ffeeba; color: #856404; padding: 0.75rem; margin-bottom: 0.75rem; border-radius: 4px;"
+						style="background: var(--registration-warning-fill, #fff3cd); border: 1px solid var(--registration-warning-border, #ffeeba); color: var(--registration-warning-ink, #856404); padding: 0.75rem; margin-bottom: 0.75rem; border-radius: 4px;"
 					>
 						<strong>Warning: </strong>
 						The following{" "}

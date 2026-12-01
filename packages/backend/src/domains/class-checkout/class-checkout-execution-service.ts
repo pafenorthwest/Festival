@@ -1,6 +1,9 @@
-import type {
-	ClassCheckoutRestartDto,
-	EvaluatePurchaseEligibilityResponse,
+import {
+	type AdminClearAbandonedClassCartInput,
+	type AdminClearAbandonedClassCartResponse,
+	AppError,
+	type ClassCheckoutRestartDto,
+	type EvaluatePurchaseEligibilityResponse,
 } from "@festival/common";
 import {
 	type ClassCheckoutFailureLogger,
@@ -107,6 +110,53 @@ export class ClassCheckoutExecutionService {
 
 	async listRecoveries(input: { organizationId: string; customerId?: string }) {
 		return listRecoveriesOp(this.recoveryDeps(), input);
+	}
+
+	async listAbandonedCarts(input: {
+		organizationId: string;
+		customerId?: string;
+		recoveryReference?: string;
+	}) {
+		const executions = this.deps.checkout.classExecutions;
+		if (!executions?.listAbandonedCarts) {
+			throw new AppError("Abandoned cart lookup is unavailable.", 503);
+		}
+		return executions.listAbandonedCarts(input);
+	}
+
+	async clearAbandonedCart({
+		confirmNoPayment,
+		...input
+	}: AdminClearAbandonedClassCartInput & {
+		organizationId: string;
+		recoveryReference: string;
+		actorId: string;
+	}): Promise<AdminClearAbandonedClassCartResponse> {
+		if (confirmNoPayment !== true) {
+			throw new AppError(
+				"Confirm that no payment needs to be refunded before clearing this cart.",
+				400,
+			);
+		}
+		const executions = this.deps.checkout.classExecutions;
+		if (!executions?.clearAbandonedCart) {
+			throw new AppError("Abandoned cart clearing is unavailable.", 503);
+		}
+		const cleared = await executions.clearAbandonedCart(input);
+		if (!cleared) {
+			throw new AppError(
+				"This cart can no longer be cleared. Refresh the lookup and check the cart's payment status.",
+				409,
+				"abandoned_cart_clear_conflict",
+			);
+		}
+		this.deps.eventBus?.emit({
+			type: "CheckoutIntentResolved",
+			organizationId: input.organizationId,
+			customerId: cleared.customerId,
+			checkoutIntentId: cleared.intentId,
+		});
+		return { cleared: true };
 	}
 
 	async reapExpiredRecoveries(input: {

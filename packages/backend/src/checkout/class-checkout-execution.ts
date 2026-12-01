@@ -1,12 +1,16 @@
 import { randomUUID } from "node:crypto";
 import {
+	ABANDONED_CART_CLEARED,
+	type AdminAbandonedClassCartMatch,
 	type ClassCheckoutClaim,
 	type ClassCheckoutEvidence,
 	type ClassCheckoutExecution,
 	type ClassCheckoutExecutionEvent,
 	type ClassCheckoutExecutionRepository,
+	type ClearAbandonedClassCartInput,
 	type FindUnissuedInvalidCartRestartInput,
 	type InMemoryClassCheckoutRestartLookup,
+	type ListAbandonedClassCartsInput,
 	lateEvidenceId,
 	type PrepareClassCheckoutExecution,
 	type ResolveClassCheckoutExecution,
@@ -64,9 +68,16 @@ export class InMemoryClassCheckoutExecutionRepository
 		) => string | null = () => null,
 		private readonly restartLookup?: InMemoryClassCheckoutRestartLookup,
 		private readonly hasUnresolvedIssuedOutcome: (
-			organizationId: string,
-			intentId: string,
+			execution: ClassCheckoutExecution,
 		) => boolean = () => false,
+		private readonly findAbandonedCart?: (
+			execution: ClassCheckoutExecution,
+		) => {
+			expiresAtIso: string;
+			customerId: string;
+			correlationId: string;
+			clear: () => void;
+		} | null,
 	) {}
 
 	private store(): InMemoryExecutionStore {
@@ -87,7 +98,7 @@ export class InMemoryClassCheckoutExecutionRepository
 
 	private blocks(value: ClassCheckoutExecution): boolean {
 		if (
-			this.hasUnresolvedIssuedOutcome(value.organizationId, value.intentId) &&
+			this.hasUnresolvedIssuedOutcome(value) &&
 			value.checkpoint !== "prepared"
 		)
 			return true;
@@ -229,6 +240,92 @@ export class InMemoryClassCheckoutExecutionRepository
 					value.organizationId === org &&
 					(!customer || value.customerId === customer) &&
 					value.state === "recovery_required",
+			),
+		);
+	}
+
+	private clearableCart(value: ClassCheckoutExecution) {
+		if (
+			value.checkpoint !== "attached" ||
+			!value.shopifyCartId ||
+			value.state === "running" ||
+			value.leaseOwner !== null ||
+			value.leaseExpiresAtIso !== null ||
+			value.resultCode === ABANDONED_CART_CLEARED ||
+			this.history.some(
+				(event) =>
+					event.organizationId === value.organizationId &&
+					event.intentId === value.intentId &&
+					(event.eventType === "paid_order_observed" ||
+						Boolean(event.evidence.shopifyOrderGid)),
+			)
+		)
+			return null;
+		return this.findAbandonedCart?.(value) ?? null;
+	}
+
+	async listAbandonedCarts(input: ListAbandonedClassCartsInput) {
+		if (Boolean(input.customerId) === Boolean(input.recoveryReference))
+			return [];
+		const carts: AdminAbandonedClassCartMatch[] = [];
+		for (const value of this.records.values()) {
+			if (
+				value.organizationId !== input.organizationId ||
+				(input.customerId && value.customerId !== input.customerId) ||
+				(input.recoveryReference &&
+					value.recoveryReference !== input.recoveryReference)
+			)
+				continue;
+			const cart = this.clearableCart(value);
+			if (cart) {
+				carts.push({
+					recoveryReference: value.recoveryReference,
+					generation: value.generation,
+					expiresAtIso: cart.expiresAtIso,
+					customerId: cart.customerId,
+					correlationId: cart.correlationId,
+				});
+			}
+		}
+		return carts
+			.sort(
+				(a, b) =>
+					b.expiresAtIso.localeCompare(a.expiresAtIso) ||
+					a.recoveryReference.localeCompare(b.recoveryReference),
+			)
+			.slice(0, 50);
+	}
+
+	async clearAbandonedCart(input: ClearAbandonedClassCartInput) {
+		const existing = [...this.records.values()].find(
+			(execution) =>
+				execution.organizationId === input.organizationId &&
+				execution.recoveryReference === input.recoveryReference,
+		);
+		if (!existing) return null;
+		return withInMemoryCapacityLock(() =>
+			withInMemoryCheckoutAdmissionLock(
+				existing.organizationId,
+				existing.customerId,
+				async () => {
+					const value = this.records.get(
+						execKey(existing.organizationId, existing.intentId),
+					);
+					if (!value || value.generation !== input.expectedGeneration)
+						return null;
+					const cart = this.clearableCart(value);
+					if (!cart) return null;
+					cart.clear();
+					value.state = "rejected";
+					value.resultCode = ABANDONED_CART_CLEARED;
+					value.generation += 1;
+					value.updatedAtIso = this.now().toISOString();
+					this.event(value, ABANDONED_CART_CLEARED, {
+						actorId: input.actorId,
+						resolution: ABANDONED_CART_CLEARED,
+					});
+					return { intentId: value.intentId, customerId: value.customerId };
+				},
 			),
 		);
 	}

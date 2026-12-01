@@ -5,6 +5,7 @@ import {
 	initializePostgresSchema,
 	postgresSchemaName,
 } from "../../infra/s11-infra.js";
+import { advisoryLockExecutionTx } from "../class-checkout/index.js";
 import {
 	CLASS_ENTITLEMENT_COLUMNS,
 	classEntitlementFromRow,
@@ -106,19 +107,32 @@ export class PostgresOrderProjectionRepository
 	async upsertOrderProjection(
 		input: ShopifyOrderProjectionInput,
 	): Promise<ShopifyOrderProjection> {
-		const rows = (await sql.unsafe(
-			`INSERT INTO ${this.schema}.shopify_order_projections (organization_id, shopify_order_gid, shopify_customer_gid, correlation_id, fully_paid_at, currency_code, created_at, updated_at) VALUES ($1,$2,$3,$4,$5::timestamptz,$6,$7::timestamptz,$7::timestamptz) ON CONFLICT (organization_id, shopify_order_gid) DO UPDATE SET shopify_customer_gid = EXCLUDED.shopify_customer_gid, correlation_id = EXCLUDED.correlation_id, fully_paid_at = COALESCE(${this.schema}.shopify_order_projections.fully_paid_at, EXCLUDED.fully_paid_at), currency_code = EXCLUDED.currency_code, updated_at = EXCLUDED.updated_at RETURNING organization_id, shopify_order_gid, shopify_customer_gid, correlation_id, fully_paid_at::text, currency_code, created_at::text, updated_at::text`,
-			[
-				input.organizationId,
-				input.shopifyOrderGid,
-				input.shopifyCustomerGid ?? null,
-				input.correlationId ?? null,
-				input.fullyPaidAtIso ?? null,
-				input.currencyCode ?? null,
-				input.updatedAtIso,
-			],
-		)) as Array<Record<string, unknown>>;
-		return orderProjectionFromRow(rows[0]);
+		return sql.begin(async (tx) => {
+			if (input.correlationId) {
+				const [intent] = (await tx.unsafe(
+					`SELECT id FROM ${this.schema}.checkout_intents
+					WHERE organization_id = $1 AND correlation_id = $2 AND intent_type = 'class_entry'`,
+					[input.organizationId, input.correlationId],
+				)) as Array<{ id: string }>;
+				if (intent) {
+					// Serialize the first recorded order evidence with abandoned-cart clearing.
+					await advisoryLockExecutionTx(tx, input.organizationId, intent.id);
+				}
+			}
+			const rows = (await tx.unsafe(
+				`INSERT INTO ${this.schema}.shopify_order_projections (organization_id, shopify_order_gid, shopify_customer_gid, correlation_id, fully_paid_at, currency_code, created_at, updated_at) VALUES ($1,$2,$3,$4,$5::timestamptz,$6,$7::timestamptz,$7::timestamptz) ON CONFLICT (organization_id, shopify_order_gid) DO UPDATE SET shopify_customer_gid = EXCLUDED.shopify_customer_gid, correlation_id = EXCLUDED.correlation_id, fully_paid_at = COALESCE(${this.schema}.shopify_order_projections.fully_paid_at, EXCLUDED.fully_paid_at), currency_code = EXCLUDED.currency_code, updated_at = EXCLUDED.updated_at RETURNING organization_id, shopify_order_gid, shopify_customer_gid, correlation_id, fully_paid_at::text, currency_code, created_at::text, updated_at::text`,
+				[
+					input.organizationId,
+					input.shopifyOrderGid,
+					input.shopifyCustomerGid ?? null,
+					input.correlationId ?? null,
+					input.fullyPaidAtIso ?? null,
+					input.currencyCode ?? null,
+					input.updatedAtIso,
+				],
+			)) as Array<Record<string, unknown>>;
+			return orderProjectionFromRow(rows[0]);
+		});
 	}
 
 	async listOrderProjectionsByGids(

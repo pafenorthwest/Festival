@@ -4,6 +4,8 @@ import App from "./App.js";
 import { AppRoutes } from "./app/AppRoutes.js";
 import "./styles.css";
 import "./parent-registration.css";
+import "./theme-toggle.css";
+import "./high-contrast.css";
 
 const root = document.getElementById("app");
 

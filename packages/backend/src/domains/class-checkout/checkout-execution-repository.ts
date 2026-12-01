@@ -4,6 +4,10 @@ import {
 	postgresSchemaName,
 } from "../../infra/s11-infra.js";
 import {
+	clearAbandonedCartTx,
+	listAbandonedCartsQuery,
+} from "./abandoned-cart-queries.js";
+import {
 	lateEvidenceId,
 	rowToExecution,
 	rowToExecutionEvent,
@@ -34,7 +38,9 @@ import type {
 	ClassCheckoutExecution,
 	ClassCheckoutExecutionEvent,
 	ClassCheckoutExecutionRepository,
+	ClearAbandonedClassCartInput,
 	FindUnissuedInvalidCartRestartInput,
+	ListAbandonedClassCartsInput,
 	PrepareClassCheckoutExecution,
 	ResolveClassCheckoutExecution,
 	RestartUnissuedInvalidCartInput,
@@ -173,6 +179,14 @@ export class PostgresClassCheckoutExecutionRepository
 			organizationId,
 			customerId,
 		);
+	}
+
+	async listAbandonedCarts(input: ListAbandonedClassCartsInput) {
+		return listAbandonedCartsQuery(sql, this.schema, input);
+	}
+
+	async clearAbandonedCart(input: ClearAbandonedClassCartInput) {
+		return sql.begin((tx) => clearAbandonedCartTx(tx, this.schema, input));
 	}
 
 	async reapExpired(

@@ -80,6 +80,30 @@ export interface AdminClassCheckoutRecoverySweepResponse {
 	recoveredCount: number;
 }
 
+export interface AdminAbandonedClassCart {
+	recoveryReference: string;
+	generation: number;
+	expiresAtIso: string;
+	customerId: string;
+	customerName: string | null;
+	customerEmail: string | null;
+	/** Value of the Shopify checkout attribute festival_checkout_intent_id. */
+	correlationId: string;
+}
+
+export interface AdminAbandonedClassCartListResponse {
+	carts: AdminAbandonedClassCart[];
+}
+
+export interface AdminClearAbandonedClassCartInput {
+	expectedGeneration: number;
+	confirmNoPayment: true;
+}
+
+export interface AdminClearAbandonedClassCartResponse {
+	cleared: true;
+}
+
 export interface AdminResolveClassCheckoutRecoveryInput {
 	expectedGeneration: number;
 	reason: string;

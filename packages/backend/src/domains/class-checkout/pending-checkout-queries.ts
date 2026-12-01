@@ -1,4 +1,7 @@
-import type { ClassCheckoutExecutionRepository } from "./checkout-execution-types.js";
+import {
+	ABANDONED_CART_CLEARED,
+	type ClassCheckoutExecutionRepository,
+} from "./checkout-execution-types.js";
 import {
 	findIntentByIdQuery,
 	loadCartByReference,
@@ -23,6 +26,10 @@ export async function listPendingClassCheckoutsQuery(
 			ON e.organization_id = i.organization_id AND e.intent_id = i.id
 		WHERE i.organization_id = $1 AND i.customer_id = $2
 			AND i.intent_type = 'class_entry' AND i.status <> 'approved'
+				AND NOT (
+					i.status = 'superseded' AND e.state IS NOT DISTINCT FROM 'rejected'
+					AND e.result_code IS NOT DISTINCT FROM $4
+				)
 			AND NOT (
 				i.status = 'superseded' AND i.cart_reference IS NULL
 				AND e.checkpoint <> 'attached'
@@ -37,7 +44,12 @@ export async function listPendingClassCheckoutsQuery(
 			)
 		ORDER BY i.created_at DESC, i.id
 		LIMIT $3`,
-		[organizationId, customerId, PENDING_CLASS_CHECKOUT_LIMIT + 1],
+		[
+			organizationId,
+			customerId,
+			PENDING_CLASS_CHECKOUT_LIMIT + 1,
+			ABANDONED_CART_CLEARED,
+		],
 	)) as Array<{ id: string }>;
 	const candidates: PendingClassCheckoutCandidates["candidates"] = [];
 	for (const row of rows.slice(0, PENDING_CLASS_CHECKOUT_LIMIT)) {

@@ -4,7 +4,10 @@ import {
 	type ClassCheckoutLineItemInput,
 	type RepertoirePiece,
 } from "@festival/common";
-import type { ClassCheckoutExecution } from "./checkout-execution-types.js";
+import {
+	ABANDONED_CART_CLEARED,
+	type ClassCheckoutExecution,
+} from "./checkout-execution-types.js";
 import type { CheckoutIntentStatus } from "./checkout-types.js";
 
 export interface StartClassCheckoutInput {
@@ -115,6 +118,17 @@ export function resolvedCheckoutStatus(
 		)
 	) {
 		return undefined;
+	}
+	if (
+		intentStatus === "superseded" &&
+		record.resultCode === ABANDONED_CART_CLEARED
+	) {
+		return {
+			...status,
+			status: "resolved",
+			retryAllowed: false,
+			reasonCode: "checkout_abandoned",
+		};
 	}
 	return {
 		...status,

@@ -1,12 +1,14 @@
-import { createEffect, For, on, onCleanup, Show } from "solid-js";
+import { createEffect, on, onCleanup, Show } from "solid-js";
 import type { FestivalAppController } from "../app/useFestivalAppController.js";
 import { AccessDeniedPanel } from "../components/AccessDeniedPanel.js";
 import { AdminClassCheckoutRecoveries } from "../components/AdminClassCheckoutRecoveries.js";
 import { Button } from "../components/Button.js";
-import type {
-	AdminCheckoutIntent,
-	AdminCustomerSearchResult,
-} from "../lib/api.js";
+import {
+	CheckoutRecoveryCustomerResults,
+	CheckoutRecoveryIntentList,
+} from "../components/CheckoutRecoveryCustomerLists.js";
+import { HelpTooltip } from "../components/HelpTooltip.js";
+import type { AdminCustomerSearchResult } from "../lib/api.js";
 import {
 	getAdminCustomerCheckoutIntents,
 	invalidateAdminCheckoutIntent,
@@ -15,94 +17,12 @@ import {
 } from "../lib/api.js";
 import {
 	createCheckoutRecoveryPageSignals,
-	formatIntentDate,
-	formatIntentDiagnostic,
-	formatIntentType,
 	resolveRecoveryError,
 } from "./checkoutRecoveryPresentation.js";
 
 interface AdminCheckoutRecoveryPageProps {
 	app: FestivalAppController;
 	slug?: string;
-}
-
-function IntentRow(props: {
-	intent: AdminCheckoutIntent;
-	actionLoadingId: string | null;
-	confirming: boolean;
-	onPromptInvalidate: (id: string) => void;
-	onCancelInvalidate: () => void;
-	onConfirmInvalidate: (id: string) => void;
-	onAttemptRecovery: (id: string) => void;
-}) {
-	const busy = () => props.actionLoadingId === props.intent.id;
-	return (
-		<tr>
-			<td>{formatIntentDate(props.intent.createdAtIso)}</td>
-			<td>
-				<strong>{formatIntentType(props.intent)}</strong>
-				<Show when={props.intent.offeringId}>
-					<small> ({props.intent.offeringId})</small>
-				</Show>
-			</td>
-			<td>
-				{props.intent.divisionNameSnapshot ?? props.intent.divisionId ?? "—"}
-			</td>
-			<td>
-				{props.intent.amount} {props.intent.currencyCode}
-			</td>
-			<td>
-				<span class={`status-badge status-${props.intent.status}`}>
-					{props.intent.status}
-				</span>
-			</td>
-			<td>{formatIntentDiagnostic(props.intent)}</td>
-			<td class="action-cell">
-				<Show
-					when={props.confirming}
-					fallback={
-						<div class="action-buttons">
-							<Button
-								type="button"
-								class="button-secondary"
-								disabled={busy()}
-								onClick={() => props.onPromptInvalidate(props.intent.id)}
-							>
-								Invalidate
-							</Button>
-							<Button
-								type="button"
-								class="button-primary"
-								disabled={busy()}
-								onClick={() => props.onAttemptRecovery(props.intent.id)}
-							>
-								{busy() ? "Creating…" : "Attempt Recovery"}
-							</Button>
-						</div>
-					}
-				>
-					<div class="confirm-box">
-						<span>Confirm invalidate?</span>
-						<Button
-							type="button"
-							class="button-danger"
-							disabled={busy()}
-							onClick={() => props.onConfirmInvalidate(props.intent.id)}
-						>
-							Yes, Invalidate
-						</Button>
-						<Button
-							type="button"
-							class="button-secondary"
-							onClick={props.onCancelInvalidate}
-						>
-							Cancel
-						</Button>
-					</div>
-				</Show>
-			</td>
-		</tr>
-	);
 }
 
 export function AdminCheckoutRecoveryPage(
@@ -164,7 +84,8 @@ export function AdminCheckoutRecoveryPage(
 		}
 	}
 
-	async function loadCustomerIntents(customerId: string) {
+	async function loadCustomerIntents(customerId: string | undefined) {
+		if (!customerId) return;
 		const slug = orgSlug();
 		const requestId = ++latestIntentsRequest;
 		s.setIsLoadingIntents(true);
@@ -199,8 +120,7 @@ export function AdminCheckoutRecoveryPage(
 			await invalidateAdminCheckoutIntent(orgSlug(), intentId);
 			s.setConfirmInvalidateId(null);
 			s.setFeedbackMessage("Checkout intent invalidated successfully.");
-			const currentCust = selectedCustomer();
-			if (currentCust) await loadCustomerIntents(currentCust.customerId);
+			await loadCustomerIntents(selectedCustomer()?.customerId);
 		} catch (err) {
 			s.setErrorMessage(
 				resolveRecoveryError(err, "Failed to invalidate checkout intent."),
@@ -248,15 +168,17 @@ export function AdminCheckoutRecoveryPage(
 				<AccessDeniedPanel message="Only Admin members can access checkout recovery." />
 			}
 		>
-			<section class="panel flow-panel checkout-recovery-admin">
-				<header class="admin-page-header">
-					<div>
-						<h2>Checkout Recovery</h2>
-						<p>
-							Search customer sessions, review interrupted checkouts, and
-							generate recovery links.
-						</p>
-					</div>
+			<section
+				class="panel flow-panel checkout-recovery-admin"
+				aria-labelledby="checkout-recovery-customer-title"
+			>
+				<header class="help-heading-row">
+					<h2 id="checkout-recovery-customer-title">Find a customer</h2>
+					<HelpTooltip
+						id="checkout-recovery-customer-help"
+						label="About customer checkout recovery"
+						text="Find a customer to review their checkout intents and create a recovery link. Selecting a customer also brings up their expired class carts. You can check interrupted checkouts or look up a cart by reference without selecting a customer."
+					/>
 				</header>
 
 				<Show when={s.errorMessage()}>
@@ -271,127 +193,97 @@ export function AdminCheckoutRecoveryPage(
 				</Show>
 
 				<form class="customer-search-form" onSubmit={handleSearch}>
-					<label class="field">
-						<span>Search Customer (Name or Email)</span>
+					<div class="field">
+						<div class="field-help-header">
+							<label for="checkout-recovery-customer-search">
+								Name or email
+							</label>
+							<HelpTooltip
+								id="checkout-recovery-customer-search-help"
+								label="Help with customer search"
+								text="Enter at least two characters of the customer's name or email. Results include customers who consented to staff access."
+							/>
+						</div>
 						<input
+							id="checkout-recovery-customer-search"
 							type="search"
+							aria-describedby="checkout-recovery-customer-search-help"
 							placeholder="e.g. customer@example.com"
 							value={s.searchQuery()}
 							onInput={(e) => s.setSearchQuery(e.currentTarget.value)}
 						/>
-					</label>
-					<Button type="submit" disabled={s.isSearching()}>
-						{s.isSearching() ? "Searching…" : "Search"}
-					</Button>
+					</div>
+					<div class="checkout-recovery-actions">
+						<Button
+							type="submit"
+							title="Look up customers by name or email."
+							disabled={s.isSearching()}
+						>
+							{s.isSearching() ? "Searching…" : "Search"}
+						</Button>
+					</div>
 				</form>
 
-				<Show when={s.searchResults().length > 0}>
-					<div class="search-results-list">
-						<h3>Matching Customers</h3>
-						<For each={s.searchResults()}>
-							{(cust) => (
-								<button
-									type="button"
-									class={`customer-result-item ${
-										selectedCustomer()?.customerId === cust.customerId
-											? "is-selected"
-											: ""
-									}`}
-									onClick={() => handleSelectCustomer(cust)}
-								>
-									<strong>{cust.name ?? "Unnamed Customer"}</strong>
-									<span>{cust.email ?? "No email"}</span>
-									<small>{cust.phone ?? cust.customerId}</small>
-								</button>
-							)}
-						</For>
-					</div>
-				</Show>
+				<CheckoutRecoveryCustomerResults
+					customers={s.searchResults()}
+					selectedCustomerId={selectedCustomer()?.customerId}
+					onSelect={handleSelectCustomer}
+				/>
 
 				<Show when={s.recoveryUrl()}>
-					<div class="recovery-result-box panel">
-						<h3>Recovery Link Ready</h3>
-						<p>
-							Provide this link to the customer to resume their checkout
-							session:
-						</p>
-						<div class="recovery-url-row">
+					<section
+						class="flow-panel checkout-recovery-subsection"
+						aria-labelledby="checkout-recovery-link-title"
+					>
+						<div class="help-heading-row">
+							<h3 id="checkout-recovery-link-title">Recovery Link Ready</h3>
+							<HelpTooltip
+								id="checkout-recovery-link-help"
+								label="Help with the recovery link"
+								text="Share this link with the selected customer so they can resume their checkout."
+							/>
+						</div>
+						<div class="field">
 							<input
 								type="text"
 								readonly
 								value={s.recoveryUrl() ?? ""}
 								aria-label="Recovery Link"
+								aria-describedby="checkout-recovery-link-help"
 							/>
-							<Button type="button" onClick={handleCopyLink}>
+						</div>
+						<div class="checkout-recovery-actions">
+							<Button
+								type="button"
+								title="Copy the recovery link to the clipboard."
+								onClick={handleCopyLink}
+							>
 								{s.copyFeedback() ?? "Copy Link"}
 							</Button>
 						</div>
-					</div>
+					</section>
 				</Show>
 
-				<Show when={selectedCustomer()}>
-					<div class="customer-intents-section">
-						<h3>
-							Checkout Intents for{" "}
-							{selectedCustomer()?.name ?? selectedCustomer()?.email}
-						</h3>
-
-						<Show when={s.isLoadingIntents()}>
-							<p>Loading checkout intents…</p>
-						</Show>
-
-						<Show when={!s.isLoadingIntents() && s.intents().length === 0}>
-							<p class="muted">
-								No recoverable checkout intents found for this customer.
-							</p>
-						</Show>
-
-						<Show when={!s.isLoadingIntents() && s.intents().length > 0}>
-							<div class="table-container">
-								<table class="admin-table">
-									<thead>
-										<tr>
-											<th>Date</th>
-											<th>Type / Offering</th>
-											<th>Division</th>
-											<th>Amount</th>
-											<th>Status</th>
-											<th>Diagnostic State</th>
-											<th>Actions</th>
-										</tr>
-									</thead>
-									<tbody>
-										<For each={s.intents()}>
-											{(intent) => (
-												<IntentRow
-													intent={intent}
-													actionLoadingId={s.actionLoading()}
-													confirming={s.confirmInvalidateId() === intent.id}
-													onPromptInvalidate={s.setConfirmInvalidateId}
-													onCancelInvalidate={() =>
-														s.setConfirmInvalidateId(null)
-													}
-													onConfirmInvalidate={(id) =>
-														void handleInvalidate(id)
-													}
-													onAttemptRecovery={(id) =>
-														void handleAttemptRecovery(id)
-													}
-												/>
-											)}
-										</For>
-									</tbody>
-								</table>
-							</div>
-						</Show>
-					</div>
-				</Show>
-
-				<AdminClassCheckoutRecoveries
-					slug={orgSlug()}
+				<CheckoutRecoveryIntentList
 					customer={selectedCustomer()}
+					loading={s.isLoadingIntents()}
+					intents={s.intents()}
+					actionLoadingId={s.actionLoading()}
+					confirmInvalidateId={s.confirmInvalidateId()}
+					onPromptInvalidate={s.setConfirmInvalidateId}
+					onCancelInvalidate={() => s.setConfirmInvalidateId(null)}
+					onConfirmInvalidate={(id) => void handleInvalidate(id)}
+					onAttemptRecovery={(id) => void handleAttemptRecovery(id)}
 				/>
 			</section>
+
+			<AdminClassCheckoutRecoveries
+				slug={orgSlug()}
+				customer={selectedCustomer()}
+				onCartCleared={() =>
+					void loadCustomerIntents(selectedCustomer()?.customerId)
+				}
+			/>
 		</Show>
 	);
 }

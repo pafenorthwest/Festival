@@ -28,11 +28,12 @@ afterEach(() => {
 });
 
 function stubEmptyRecoveriesFetch(): void {
-	globalThis.fetch = (async () =>
-		new Response(JSON.stringify({ recoveries: [] }), {
-			status: 200,
-			headers: { "Content-Type": "application/json" },
-		})) as unknown as typeof fetch;
+	globalThis.fetch = (async (request) =>
+		Response.json(
+			String(request).includes("/abandoned-carts")
+				? { carts: [] }
+				: { recoveries: [] },
+		)) as typeof fetch;
 }
 
 interface Deferred<T> {
@@ -108,7 +109,10 @@ function submitSearch(root: DNode): void {
 
 function clickButtonContaining(root: DNode, label: string): void {
 	const btn = allEls(root).find(
-		(el) => el.tag === "button" && textOf(el).includes(label),
+		(el) =>
+			el.tag === "button" &&
+			(textOf(el).includes(label) ||
+				el.props["aria-label"] === `Select ${label}`),
 	);
 	expect(btn).toBeDefined();
 	(btn?.props.onClick as () => void)();

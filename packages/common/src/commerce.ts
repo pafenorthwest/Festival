@@ -172,6 +172,41 @@ export const AdminResolveClassCheckoutRecoveryPayloadSchema = v.object({
 	acknowledgeUnknown: v.optional(v.boolean()),
 });
 
+const ClassCheckoutRecoveryReferenceSchema = v.pipe(
+	v.string(),
+	v.trim(),
+	v.toUpperCase(),
+	v.regex(/^CCR-[0-9A-F]{12}$/, "Enter an exact checkout recovery reference."),
+);
+
+export const AdminAbandonedClassCartQuerySchema = v.pipe(
+	v.strictObject({
+		customerId: v.optional(nonEmptyText("Customer ID", 200)),
+		recoveryReference: v.optional(ClassCheckoutRecoveryReferenceSchema),
+	}),
+	v.check(
+		({ customerId, recoveryReference }) =>
+			Boolean(customerId) !== Boolean(recoveryReference),
+		"Enter a customer ID or an exact checkout recovery reference.",
+	),
+);
+
+export const AdminClearAbandonedClassCartParamsSchema = v.object({
+	recoveryReference: ClassCheckoutRecoveryReferenceSchema,
+});
+
+export const AdminClearAbandonedClassCartPayloadSchema = v.strictObject({
+	expectedGeneration: v.pipe(
+		v.number("Expected generation must be a number."),
+		v.safeInteger("Expected generation must be a safe integer."),
+		v.minValue(0, "Expected generation must be non-negative."),
+	),
+	confirmNoPayment: v.literal(
+		true,
+		"Confirm that no payment needs to be refunded before clearing this cart.",
+	),
+});
+
 export const AccompanistOfferingPayloadSchema = v.strictObject({
 	name: v.optional(v.string()),
 	description: v.optional(v.string()),

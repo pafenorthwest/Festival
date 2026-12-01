@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { sql } from "bun";
 import { PostgresCheckoutRepository } from "../src/checkout/postgres-checkout-repository.js";
+import { PostgresMembershipCommerceRepository } from "../src/commerce/postgres-membership-commerce-repository.js";
 import {
 	currentPostgresFixture,
 	resetPostgresFixture,
@@ -839,6 +840,322 @@ async function expiredAttachedFixture() {
 		`UPDATE ${f.schema}.checkout_intents SET status='checkout_started', cart_reference='admitted', expires_at=NOW()-INTERVAL '1 minute' WHERE id='intent'`,
 	);
 	return f;
+}
+
+postgresTest(
+	"clearing an expired unpaid cart releases new checkout and retains its audit history",
+	async () => {
+		const f = await expiredAttachedFixture();
+		const before = required(await f.repository.get("org", "intent"));
+		const events = await f.repository.events("org", "intent");
+		const lookup = {
+			organizationId: "org",
+			recoveryReference: before.recoveryReference,
+		};
+		const input = {
+			...lookup,
+			actorId: "operator",
+			expectedGeneration: before.generation,
+		};
+		const found = await f.repository.listAbandonedCarts(lookup);
+		expect(found).toEqual([
+			{
+				recoveryReference: before.recoveryReference,
+				generation: before.generation,
+				expiresAtIso: expect.any(String),
+				customerId: "customer",
+				correlationId: "correlation",
+			},
+		]);
+		expect(
+			await f.repository.listAbandonedCarts({
+				organizationId: "org",
+				customerId: "customer",
+			}),
+		).toEqual(found);
+		expect(
+			await f.repository.listAbandonedCarts({
+				...lookup,
+				organizationId: "other",
+			}),
+		).toEqual([]);
+		expect(
+			await f.repository.clearAbandonedCart({
+				...input,
+				organizationId: "other",
+			}),
+		).toBeNull();
+		expect(
+			await f.repository.clearAbandonedCart({
+				...input,
+				expectedGeneration: before.generation - 1,
+			}),
+		).toBeNull();
+		expect(await f.repository.get("org", "intent")).toEqual(before);
+		expect(await f.repository.events("org", "intent")).toEqual(events);
+
+		const outcomes = await Promise.all([
+			f.repository.clearAbandonedCart(input),
+			f.repository.clearAbandonedCart(input),
+		]);
+		expect(outcomes.filter(Boolean)).toEqual([
+			{ intentId: "intent", customerId: "customer" },
+		]);
+		expect(await f.repository.get("org", "intent")).toMatchObject({
+			state: "rejected",
+			checkpoint: "attached",
+			shopifyCartId: before.shopifyCartId,
+			resultCode: "abandoned_cart_cleared",
+			generation: before.generation + 1,
+		});
+		const history = await f.repository.events("org", "intent");
+		expect(history.slice(0, -1)).toEqual(events);
+		expect(history.at(-1)).toMatchObject({
+			eventType: "abandoned_cart_cleared",
+			evidence: { actorId: "operator", resolution: "abandoned_cart_cleared" },
+		});
+		expect(
+			await f.checkout.findIntentByCorrelation("org", "correlation"),
+		).toMatchObject({
+			id: "intent",
+			status: "superseded",
+			cartReference: "admitted",
+		});
+		expect(
+			(
+				await sql.unsafe(
+					`SELECT status FROM ${f.schema}.checkout_carts WHERE reference='admitted'`,
+				)
+			)[0],
+		).toEqual({ status: "superseded" });
+		expect(await f.repository.listAbandonedCarts(lookup)).toEqual([]);
+		expect(await f.repository.findBlocking("org", "customer")).toBeNull();
+		expect(
+			(await f.checkout.listPendingClassCheckouts("org", "customer"))
+				.candidates,
+		).toEqual([]);
+		expect(
+			await f.checkout.hasProcessingIntent(
+				"org",
+				"customer",
+				new Date().toISOString(),
+			),
+		).toBe(false);
+		expect(
+			(
+				await f.checkout.createIntent({
+					organizationId: "org",
+					customerId: "customer",
+					sessionId: "new-session",
+					idempotencyKey: "new-key",
+					intentType: "class_entry",
+					shopifyProductGid: "product",
+					shopifyVariantGid: "variant",
+					amount: "50.00",
+					currencyCode: "USD",
+					expiresAtIso: new Date(Date.now() + 3600000).toISOString(),
+				})
+			).kind,
+		).toBe("created");
+	},
+);
+
+postgresTest(
+	"a Shopify order projection queued first prevents clearing an expired cart",
+	async () => {
+		const f = await expiredAttachedFixture();
+		const before = required(await f.repository.get("org", "intent"));
+		const commerce = new PostgresMembershipCommerceRepository(f.schema);
+		const blocker = await sql.reserve();
+		let projection:
+			| ReturnType<typeof commerce.upsertOrderProjection>
+			| undefined;
+		let clear: ReturnType<typeof f.repository.clearAbandonedCart> | undefined;
+		try {
+			await blocker.unsafe("BEGIN");
+			await blocker.unsafe(
+				"SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+				["org:checkout:intent"],
+			);
+			const [{ pid }] = await blocker.unsafe("SELECT pg_backend_pid() AS pid");
+			const now = new Date().toISOString();
+			projection = commerce.upsertOrderProjection({
+				organizationId: "org",
+				shopifyOrderGid: "gid://shopify/Order/1",
+				correlationId: "correlation",
+				fullyPaidAtIso: now,
+				updatedAtIso: now,
+			});
+			void projection.catch(() => undefined);
+
+			// Queue the clear only after the projection is waiting for the shared lock.
+			let projectionWaiting = false;
+			const deadline = Date.now() + 2_000;
+			do {
+				const [waiting] = await sql.unsafe(
+					`SELECT 1 FROM pg_locks
+					WHERE locktype = 'advisory' AND NOT granted
+						AND $1::int = ANY(pg_blocking_pids(pid))`,
+					[pid],
+				);
+				projectionWaiting = Boolean(waiting);
+				if (!projectionWaiting) await Bun.sleep(5);
+			} while (!projectionWaiting && Date.now() < deadline);
+			expect(projectionWaiting).toBe(true);
+			clear = f.repository.clearAbandonedCart({
+				organizationId: "org",
+				recoveryReference: before.recoveryReference,
+				expectedGeneration: before.generation,
+				actorId: "operator",
+			});
+			void clear.catch(() => undefined);
+		} finally {
+			try {
+				await blocker.unsafe("ROLLBACK");
+			} finally {
+				blocker.release();
+				await Promise.allSettled([projection, clear]);
+			}
+		}
+		expect(await projection).toMatchObject({ correlationId: "correlation" });
+		expect(await clear).toBeNull();
+		expect(await f.repository.get("org", "intent")).toEqual(before);
+	},
+);
+
+postgresTest(
+	"late payment for a cleared cart goes to review and restores the pending checkout hold",
+	async () => {
+		const f = await expiredAttachedFixture();
+		const execution = required(await f.repository.get("org", "intent"));
+		expect(
+			await f.repository.clearAbandonedCart({
+				organizationId: "org",
+				recoveryReference: execution.recoveryReference,
+				expectedGeneration: execution.generation,
+				actorId: "operator",
+			}),
+		).not.toBeNull();
+		const commerce = new PostgresMembershipCommerceRepository(f.schema);
+		const now = new Date().toISOString();
+		const shopifyOrderGid = "gid://shopify/Order/1";
+		const shopifyOrderLineGid = "gid://shopify/LineItem/1";
+		await commerce.upsertOrderProjection({
+			organizationId: "org",
+			shopifyOrderGid,
+			correlationId: "correlation",
+			fullyPaidAtIso: now,
+			updatedAtIso: now,
+		});
+		expect(await f.checkout.hasProcessingIntent("org", "customer", now)).toBe(
+			false,
+		);
+		const delivery = await commerce.recordDelivery({
+			organizationId: "org",
+			shopDomain: "festival.myshopify.com",
+			webhookId: "late-payment",
+			topic: "orders/paid",
+			apiVersion: "2026-07",
+			shopifyOrderGid,
+			payloadSha256: "a".repeat(64),
+			receivedAtIso: now,
+		});
+		if (delivery.kind !== "accepted")
+			throw new Error("Expected accepted delivery");
+		const payment = await commerce.finalizeDecision({
+			deliveryId: delivery.delivery.id,
+			decision: {
+				organizationId: "org",
+				customerId: "customer",
+				checkoutIntentId: "intent",
+				shopifyOrderGid,
+				shopifyOrderLineGid,
+				status: "approved",
+				updatedAtIso: now,
+			},
+			projection: {
+				organizationId: "org",
+				shopifyOrderGid,
+				correlationId: "correlation",
+				fullyPaidAtIso: now,
+				updatedAtIso: now,
+			},
+			classEntitlement: {
+				organizationId: "org",
+				festivalId: "fest",
+				festivalClassId: "class",
+				parentCustomerId: "customer",
+				childId: "child",
+				checkoutIntentId: "intent",
+				shopifyOrderGid,
+				shopifyOrderLineGid,
+				paidAmountCents: 5000,
+				paidCurrencyCode: "USD",
+				status: "confirmed",
+				admittedCartReference: "admitted",
+				capacityAtAllocation: 1,
+				placedCountBeforeAllocation: 0,
+			},
+		});
+		expect(payment.decision.status).toBe("needs_review");
+		expect(payment.classEntitlement).toBeUndefined();
+		expect(
+			(await f.checkout.listPendingClassCheckouts("org", "customer"))
+				.candidates,
+		).toHaveLength(1);
+		expect(await f.checkout.hasProcessingIntent("org", "customer", now)).toBe(
+			true,
+		);
+	},
+);
+
+for (const blocker of [
+	"unexpired",
+	"payment",
+	"order",
+	"shared cart",
+] as const) {
+	postgresTest(`abandoned cart clearing refuses ${blocker}`, async () => {
+		const f = await expiredAttachedFixture();
+		if (blocker === "unexpired") {
+			await sql.unsafe(
+				`UPDATE ${f.schema}.checkout_carts SET expires_at = NOW() + INTERVAL '1 hour' WHERE reference = 'admitted'`,
+			);
+		}
+		if (blocker === "payment") {
+			await f.repository.observePayment({
+				...f.input,
+				shopifyOrderGid: "paid-order",
+				approved: false,
+			});
+		}
+		if (blocker === "order") {
+			await sql.unsafe(
+				`INSERT INTO ${f.schema}.shopify_order_projections (organization_id,shopify_order_gid,correlation_id,created_at,updated_at) VALUES ('org','unpaid-order','correlation',NOW(),NOW())`,
+			);
+		}
+		if (blocker === "shared cart") {
+			await sql.unsafe(
+				`INSERT INTO ${f.schema}.checkout_intents (id,correlation_id,organization_id,customer_id,session_id,idempotency_key,intent_type,shopify_product_gid,shopify_variant_gid,amount,currency_code,status,expires_at,cart_reference) VALUES ('other','other-correlation','org','customer','session','other-key','class_entry','product','variant','50.00','USD','expired',NOW()-INTERVAL '1 hour','admitted')`,
+			);
+		}
+		const before = required(await f.repository.get("org", "intent"));
+		const history = await f.repository.events("org", "intent");
+		const target = {
+			organizationId: "org",
+			recoveryReference: before.recoveryReference,
+		};
+		expect(await f.repository.listAbandonedCarts(target)).toEqual([]);
+		expect(
+			await f.repository.clearAbandonedCart({
+				...target,
+				expectedGeneration: before.generation,
+				actorId: "operator",
+			}),
+		).toBeNull();
+		expect(await f.repository.get("org", "intent")).toEqual(before);
+		expect(await f.repository.events("org", "intent")).toEqual(history);
+	});
 }
 
 for (const status of ["rejected", "needs_review", "superseded"] as const) {

@@ -82,7 +82,7 @@ export function MusicReviewRawColumn(props: MusicReviewRawColumnProps) {
 							<p>{props.item?.flagNotes}</p>
 						</Show>
 						<Show when={props.item?.flaggedBy}>
-							<span class="muted text-small">
+							<span class="text-small">
 								By reviewer: {props.item?.flaggedBy}
 							</span>
 						</Show>

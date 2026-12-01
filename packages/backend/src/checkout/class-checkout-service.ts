@@ -192,6 +192,18 @@ export class ClassCheckoutService {
 		return this.domain.listRecoveries(input);
 	}
 
+	listAbandonedCarts(
+		input: Parameters<ClassCheckoutExecutionService["listAbandonedCarts"]>[0],
+	) {
+		return this.domain.listAbandonedCarts(input);
+	}
+
+	clearAbandonedCart(
+		input: Parameters<ClassCheckoutExecutionService["clearAbandonedCart"]>[0],
+	) {
+		return this.domain.clearAbandonedCart(input);
+	}
+
 	reapExpiredRecoveries(input: { organizationId: string }): Promise<number> {
 		return this.domain.reapExpiredRecoveries(input);
 	}

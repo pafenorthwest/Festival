@@ -303,18 +303,20 @@ describe("checkout recovery UI components wiring", () => {
 
 	it("implements AdminCheckoutRecoveryPage with customer search and intent actions", async () => {
 		const adminPage = await read("../src/pages/AdminCheckoutRecoveryPage.tsx");
+		const lists = await read(
+			"../src/components/CheckoutRecoveryCustomerLists.tsx",
+		);
 		expect(adminPage).toContain("searchAdminCustomers");
 		expect(adminPage).toContain("getAdminCustomerCheckoutIntents");
 		expect(adminPage).toContain("invalidateAdminCheckoutIntent");
 		expect(adminPage).toContain("recoverAdminCheckoutIntent");
-		expect(adminPage).toContain("Date");
-		expect(adminPage).toContain("Type / Offering");
-		expect(adminPage).toContain("Division");
-		expect(adminPage).toContain("Amount");
-		expect(adminPage).toContain("Status");
-		expect(adminPage).toContain("Diagnostic State");
-		expect(adminPage).toContain("Invalidate");
-		expect(adminPage).toContain("Attempt Recovery");
+		for (const column of ["Date", "Offering", "Amount", "Status", "Actions"]) {
+			expect(lists).toContain(`role="columnheader">${column}<`);
+		}
+		expect(lists).toContain("divisionNameSnapshot");
+		expect(lists).toContain("formatIntentDiagnostic");
+		expect(lists).toContain("Invalidate");
+		expect(lists).toContain("Attempt Recovery");
 		expect(adminPage).toContain("navigator.clipboard.writeText");
 
 		const lineCount = adminPage.split("\n").length;

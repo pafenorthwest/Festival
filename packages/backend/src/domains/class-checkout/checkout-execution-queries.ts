@@ -6,14 +6,15 @@ import {
 	executionClaimMatches,
 	rowToExecution,
 } from "./checkout-execution-helpers.js";
-import type {
-	ClassCheckoutCheckpoint,
-	ClassCheckoutClaim,
-	ClassCheckoutEvidence,
-	ClassCheckoutExecution,
-	ClassCheckoutExecutionState,
-	PrepareClassCheckoutExecution,
-	TransitionClassCheckoutExecution,
+import {
+	ABANDONED_CART_CLEARED,
+	type ClassCheckoutCheckpoint,
+	type ClassCheckoutClaim,
+	type ClassCheckoutEvidence,
+	type ClassCheckoutExecution,
+	type ClassCheckoutExecutionState,
+	type PrepareClassCheckoutExecution,
+	type TransitionClassCheckoutExecution,
 } from "./checkout-execution-types.js";
 import type { SqlRunner } from "./registration-metadata-queries.js";
 
@@ -246,6 +247,10 @@ export async function findBlockingRowTx(
 		WHERE e.organization_id = $1
 			AND e.customer_id = $2
 			AND ($3::text IS NULL OR e.intent_id <> $3)
+			AND NOT (
+				i.status = 'superseded' AND e.state = 'rejected'
+				AND e.result_code IS NOT DISTINCT FROM $4
+			)
 			AND (
 				(i.status <> 'approved' AND
 					(i.cart_reference IS NOT NULL OR e.checkpoint = 'attached'))
@@ -265,7 +270,12 @@ export async function findBlockingRowTx(
 			)))
 		ORDER BY e.created_at DESC
 		LIMIT 1`,
-		[organizationId, customerId, excludeIntentId ?? null],
+		[
+			organizationId,
+			customerId,
+			excludeIntentId ?? null,
+			ABANDONED_CART_CLEARED,
+		],
 	)) as Record<string, unknown>[];
 	return rows[0] ?? null;
 }

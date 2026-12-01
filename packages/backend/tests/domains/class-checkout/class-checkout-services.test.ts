@@ -1,16 +1,19 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
 import { InMemoryCheckoutRecoveryRepository } from "../../../src/checkout/checkout-recovery-repository.js";
 import { InMemoryCheckoutRepository } from "../../../src/checkout/checkout-repository.js";
+import { InMemoryCustomerAccountRepository } from "../../../src/customer/in-memory-customer-account-repository.js";
 import {
 	CheckoutRecoveryService,
 	type ClassCheckoutDomainEvent,
 	ClassCheckoutEventBus,
+	ClassCheckoutExecutionService,
 	ClassEligibilityService,
 	DropTransferService,
 	MembershipCheckoutService,
 	WaitlistService,
 } from "../../../src/domains/class-checkout/index.js";
 import { InMemoryRegistrationChangeRepository } from "../../../src/registration/in-memory-registration-change-repository.js";
+import { InMemoryOrganizationRepository } from "../../../src/repo/in-memory-organization-repository.js";
 import { InMemoryWaitlistRepository } from "../../../src/waitlist/in-memory-waitlist-repository.js";
 
 function makeClass(id: string, overrides: Record<string, unknown> = {}) {
@@ -56,6 +59,48 @@ describe("ClassCheckout domain services & events", () => {
 		});
 		expect(events).toHaveLength(1);
 		expect(events[0]?.type).toBe("CheckoutIntentResolved");
+	});
+
+	it("returns a conflict without emitting a resolution event when an abandoned cart cannot be cleared", async () => {
+		const organizations = new InMemoryOrganizationRepository();
+		const checkout = new InMemoryCheckoutRepository();
+		const clearAbandonedCart = spyOn(
+			checkout.classExecutions,
+			"clearAbandonedCart",
+		).mockResolvedValueOnce(null);
+		const eventBus = new ClassCheckoutEventBus();
+		const events: ClassCheckoutDomainEvent[] = [];
+		eventBus.subscribe((event) => events.push(event));
+		const service = new ClassCheckoutExecutionService({
+			organizations,
+			catalog: organizations,
+			customers: new InMemoryCustomerAccountRepository(),
+			teachers: organizations,
+			checkout,
+			storefront: {
+				createCart: async () => ({ shopifyCartId: "gid://shopify/Cart/1" }),
+				checkout: async () => ({
+					checkoutUrl: "https://shop.example.com/checkouts/1",
+				}),
+			},
+			eventBus,
+		});
+		const input = {
+			organizationId: "org-1",
+			actorId: "admin-1",
+			recoveryReference: "CCR-08B4965465B9",
+			expectedGeneration: 2,
+		};
+
+		await expect(
+			service.clearAbandonedCart({ ...input, confirmNoPayment: true }),
+		).rejects.toMatchObject({
+			status: 409,
+			code: "abandoned_cart_clear_conflict",
+		});
+		expect(clearAbandonedCart).toHaveBeenCalledTimes(1);
+		expect(clearAbandonedCart).toHaveBeenCalledWith(input);
+		expect(events).toEqual([]);
 	});
 
 	it("evaluates prerequisite class eligibility even when preloaded classes are supplied", async () => {

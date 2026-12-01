@@ -567,7 +567,9 @@ describe("organization onboarding integration", () => {
 		expect(source).not.toContain(
 			"window.location.origin}/invite/{entry.token}",
 		);
-		expect(styles).toContain('input[aria-invalid="true"]');
+		expect(styles).toContain(
+			':is(input, select, textarea)[aria-invalid="true"]',
+		);
 		expect(styles).toContain("button:disabled");
 		expect(styles).toContain("@keyframes invite-feedback-fade");
 	});

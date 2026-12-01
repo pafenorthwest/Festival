@@ -16,6 +16,7 @@ import {
 	STAFF_ORGANIZATION_CHOOSER_PATH,
 } from "../lib/routes.js";
 import { Button } from "./Button.js";
+import { ThemeToggle } from "./ThemeToggle.js";
 
 interface AppHeaderProps {
 	app: FestivalAppController;
@@ -174,41 +175,42 @@ export function AppHeader(props: AppHeaderProps) {
 							<p class="home-brand">Arts Festival Online</p>
 						</Show>
 					</div>
-					<Show when={isHome() && !props.app.sessionMembership()}>
-						<Button
-							class="home-primary-action"
-							type="button"
-							onClick={() => props.app.openSignInModal("login")}
+					<div class="masthead-actions">
+						<ThemeToggle />
+						<Show when={isHome() && !props.app.sessionMembership()}>
+							<Button
+								class="home-primary-action"
+								type="button"
+								onClick={() => props.app.openSignInModal("login")}
+							>
+								Log-In
+							</Button>
+						</Show>
+						<Show
+							when={props.app.sessionMembership() && !props.app.isAdminRoute()}
 						>
-							Log-In
-						</Button>
-					</Show>
-					<Show
-						when={props.app.sessionMembership() && !props.app.isAdminRoute()}
-					>
-						<div class="identity-card">
-							<div class="identity-label">Signed in as</div>
-							<div>{props.app.session().user?.displayName}</div>
-							<div class="identity-email">
-								{props.app.session().user?.email}
+							<div class="identity-card">
+								<div class="identity-label">Signed in as</div>
+								<div>{props.app.session().user?.displayName}</div>
+								<div class="identity-email">
+									{props.app.session().user?.email}
+								</div>
+								<Show when={staffAdminPath()} keyed>
+									{(path) => (
+										<a
+											class="home-admin-link"
+											href={path}
+											data-preload-path={path}
+										>
+											Admin
+										</a>
+									)}
+								</Show>
 							</div>
-							<Show when={staffAdminPath()} keyed>
-								{(path) => (
-									<a
-										class="home-admin-link"
-										href={path}
-										data-preload-path={path}
-									>
-										Admin
-									</a>
-								)}
-							</Show>
-						</div>
-					</Show>
-					<Show
-						when={props.app.sessionMembership() && props.app.isAdminRoute()}
-					>
-						<div class="masthead-actions">
+						</Show>
+						<Show
+							when={props.app.sessionMembership() && props.app.isAdminRoute()}
+						>
 							<Show when={props.app.isAdminSubRoute()}>
 								<Button
 									type="button"
@@ -233,8 +235,8 @@ export function AppHeader(props: AppHeaderProps) {
 							>
 								Log out {props.app.adminUserLabel()}
 							</Button>
-						</div>
-					</Show>
+						</Show>
+					</div>
 				</header>
 			}
 		>
@@ -261,6 +263,7 @@ export function AppHeader(props: AppHeaderProps) {
 					)}
 				</Show>
 				<div class="org-landing-actions parent-header-actions">
+					<ThemeToggle />
 					<Show when={cartFestivalSlug()}>
 						<a
 							class="parent-header-button parent-cart-link"

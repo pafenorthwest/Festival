@@ -1,15 +1,27 @@
 import { createHash } from "node:crypto";
 import { AppError } from "@festival/common";
-import type {
-	ClassCheckoutCheckpoint,
-	ClassCheckoutClaim,
-	ClassCheckoutEvidence,
-	ClassCheckoutExecution,
-	ClassCheckoutExecutionEvent,
-	ClassCheckoutExecutionState,
-	ClassCheckoutStorefrontBinding,
-	ResolveClassCheckoutExecution,
+import {
+	ABANDONED_CART_CLEARED,
+	type ClassCheckoutCheckpoint,
+	type ClassCheckoutClaim,
+	type ClassCheckoutEvidence,
+	type ClassCheckoutExecution,
+	type ClassCheckoutExecutionEvent,
+	type ClassCheckoutExecutionState,
+	type ClassCheckoutStorefrontBinding,
+	type ResolveClassCheckoutExecution,
 } from "./checkout-execution-types.js";
+
+export function isAbandonedCartCleared(
+	intentStatus: string,
+	execution: Pick<ClassCheckoutExecution, "state" | "resultCode"> | null,
+): boolean {
+	return (
+		intentStatus === "superseded" &&
+		execution?.state === "rejected" &&
+		execution.resultCode === ABANDONED_CART_CLEARED
+	);
+}
 
 export function assertSafeExecutionSnapshot(value: unknown): void {
 	if (Array.isArray(value)) {

@@ -4,11 +4,22 @@
 	--bullet-paper: #f7f4ee;
 	--bullet-panel: rgba(255, 255, 255, 0.82);
 	--bullet-panel-border: rgba(31, 36, 49, 0.12);
+	--bullet-account-card-fill: rgba(255, 255, 255, 0.72);
+	--bullet-field-border: #707784;
+	--bullet-field-error: #9a3d2e;
 	--bullet-accent: #303240;
 	--bullet-accent-strong: #2a2c40;
 	--bullet-gold: #b6872c;
 	--bullet-error: #b94d36;
 	--bullet-success: #1f7a57;
+	--bullet-status-neutral-fill: #eef0f1;
+	--bullet-status-neutral-ink: #606971;
+	--bullet-status-success-fill: #eef6ef;
+	--bullet-status-success-ink: #246748;
+	--bullet-status-waitlist-fill: #f7f0df;
+	--bullet-status-waitlist-ink: #84601e;
+	--bullet-status-warning-fill: #fbf0e7;
+	--bullet-status-warning-ink: #9a5130;
 	--bullet-shadow: 0 24px 60px rgba(31, 36, 49, 0.12);
 	--bullet-radius: 18px;
 	--bullet-serif:
@@ -109,7 +120,7 @@ button.link-button {
 input,
 select {
 	width: 100%;
-	border: 1px solid rgba(31, 36, 49, 0.16);
+	border: 1px solid var(--bullet-field-border);
 	border-radius: 12px;
 	padding: 0.9rem 1rem;
 	background: rgba(255, 255, 255, 0.94);
@@ -122,8 +133,8 @@ input[type="radio"] {
 	background: transparent;
 }
 
-input[aria-invalid="true"] {
-	border-color: var(--bullet-error);
+:is(input, select, textarea)[aria-invalid="true"] {
+	border-color: var(--bullet-field-error);
 	box-shadow: 0 0 0 3px rgba(185, 77, 54, 0.16);
 }
 
@@ -913,7 +924,7 @@ button.compact-header-button {
 	padding: 1rem;
 	border: 1px solid var(--bullet-panel-border);
 	border-radius: 12px;
-	background: rgba(255, 255, 255, 0.72);
+	background: var(--bullet-account-card-fill);
 	display: grid;
 	gap: 0.35rem;
 }
@@ -953,7 +964,7 @@ button.compact-header-button {
 	border: 1px solid var(--bullet-panel-border);
 	border-left-width: 5px;
 	border-radius: 12px;
-	background: rgba(255, 255, 255, 0.72);
+	background: var(--bullet-account-card-fill);
 }
 
 .customer-membership-badge {
@@ -1852,6 +1863,10 @@ form.shopify-integration-card {
 	grid-template-columns: auto minmax(0, 1fr) minmax(120px, auto) auto;
 }
 
+.admin-user-row > strong {
+	overflow-wrap: anywhere;
+}
+
 .admin-user-row-accepted {
 	background: rgba(31, 122, 87, 0.08);
 }
@@ -1904,17 +1919,6 @@ form.shopify-integration-card {
 .festival-subtype-edit-actions {
 	display: flex;
 	gap: 0.5rem;
-}
-
-.status-dot {
-	width: 0.65rem;
-	height: 0.65rem;
-	border-radius: 999px;
-	background: var(--bullet-success);
-}
-
-.admin-user-row-pending .status-dot {
-	background: var(--bullet-gold);
 }
 
 .icon-button {
@@ -2174,7 +2178,7 @@ form.shopify-integration-card {
 .entitlement-report-division-select {
 	max-width: 100%;
 	padding: 0.4rem 0.45rem;
-	border-color: var(--bullet-gold);
+	border-color: var(--bullet-field-border);
 	background: #fff;
 }
 
@@ -2615,8 +2619,7 @@ form.shopify-integration-card {
 	background: rgba(255, 251, 235, 0.84);
 }
 
-.division-load-error,
-.field-error {
+.division-load-error {
 	color: var(--bullet-error);
 }
 
@@ -2656,11 +2659,12 @@ form.shopify-integration-card {
 
 .shopify-diagnostic-failed,
 .shopify-diagnostic-error {
-	color: var(--bullet-error);
+	color: color-mix(in srgb, var(--bullet-error) 75%, var(--bullet-ink));
 	background: rgba(185, 28, 28, 0.06);
 }
 
 .field-error {
+	color: var(--bullet-field-error);
 	margin: 0;
 }
 
@@ -3018,7 +3022,7 @@ form.shopify-integration-card {
 	border: 1px solid rgba(185, 77, 54, 0.3);
 	border-radius: 8px;
 	padding: 0.75rem;
-	color: var(--bullet-error);
+	color: color-mix(in srgb, var(--bullet-error) 75%, var(--bullet-ink));
 	margin-top: 0.25rem;
 	display: flex;
 	flex-direction: column;
@@ -3298,7 +3302,7 @@ button.availability-hour-slot.is-unavailable {
 }
 
 .availability-hour-slot.is-available .availability-hour-state {
-	color: var(--bullet-success);
+	color: color-mix(in srgb, var(--bullet-success) 75%, var(--bullet-ink));
 }
 
 .availability-actions {
@@ -3529,19 +3533,155 @@ button.availability-hour-slot.is-unavailable {
 	overflow-wrap: anywhere;
 }
 
-.class-checkout-recoveries {
-	display: grid;
-	gap: 0.85rem;
-	margin-top: 2rem;
-	padding-top: 1.5rem;
+.checkout-recovery-admin :is(h2, h3),
+.checkout-recovery-admin > p {
+	margin: 0;
+}
+
+.checkout-recovery-subsection {
+	padding-top: 1rem;
 	border-top: 1px solid var(--bullet-panel-border);
 }
 
-.class-recovery-toolbar {
+.checkout-recovery-actions {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
 	gap: 0.75rem;
+	padding-top: 0.65rem;
+}
+
+.checkout-recovery-table-scroll {
+	min-width: 0;
+	max-width: 100%;
+	overflow-x: auto;
+	border-radius: 12px;
+}
+
+.checkout-recovery-table-scroll:focus-visible {
+	outline: 2px solid var(--bullet-accent);
+	outline-offset: 2px;
+}
+
+.checkout-recovery-scroll-hint {
+	display: none;
+	margin: 0;
+}
+
+@media (max-width: 39rem) {
+	.checkout-recovery-scroll-hint {
+		display: block;
+	}
+}
+
+.checkout-recovery-admin
+	.listing-table
+	:is([role="columnheader"], [role="cell"]) {
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+.checkout-recovery-admin .listing-table-header > :last-child {
+	text-align: end;
+}
+
+.checkout-recovery-admin .listing-table-row[data-selected="true"] {
+	background: color-mix(in srgb, var(--bullet-gold) 9%, transparent);
+	box-shadow: inset 3px 0 var(--bullet-gold);
+}
+
+.checkout-recovery-admin .listing-table-actions .button {
+	padding: 0.45rem 0.65rem;
+}
+
+.checkout-recovery-customers :is(.listing-table-header, .listing-table-row) {
+	grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr) auto;
+}
+
+.checkout-recovery-carts :is(.listing-table-header, .listing-table-row) {
+	grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+}
+
+.checkout-recovery-customers
+	:is(.listing-table-header, .listing-table-row)
+	> :last-child,
+.checkout-recovery-carts
+	:is(.listing-table-header, .listing-table-row)
+	> :last-child {
+	width: 5.75rem;
+}
+
+.checkout-recovery-intents {
+	min-width: 34rem;
+}
+
+.checkout-recovery-intents :is(.listing-table-header, .listing-table-row) {
+	grid-template-columns: minmax(6rem, 1fr) minmax(0, 1.35fr) 5rem minmax(0, 1fr) 8.5rem;
+}
+
+.checkout-recovery-interrupted {
+	min-width: 29rem;
+}
+
+.checkout-recovery-interrupted :is(.listing-table-header, .listing-table-row) {
+	grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) minmax(0, 1.25fr) 5rem;
+}
+
+.checkout-recovery-row-actions {
+	display: grid;
+	justify-items: end;
+	gap: 0.35rem;
+}
+
+.checkout-recovery-admin .field-help-header {
+	flex-wrap: wrap;
+}
+
+@media (max-width: 520px) {
+	:is(.checkout-recovery-customers, .checkout-recovery-carts)
+		:is(.listing-table-header, .listing-table-row) {
+		grid-template-columns: minmax(0, 1fr) 5.75rem;
+		row-gap: 0.3rem;
+	}
+
+	:is(.checkout-recovery-customers, .checkout-recovery-carts)
+		:is(.listing-table-header, .listing-table-row)
+		> :nth-child(2) {
+		grid-column: 1;
+	}
+
+	:is(.checkout-recovery-customers, .checkout-recovery-carts)
+		:is(.listing-table-header, .listing-table-row)
+		> :last-child {
+		grid-area: 1 / 2 / span 2;
+	}
+}
+
+.checkout-recovery-admin .help-tooltip,
+.checkout-recovery-dialog .help-tooltip {
+	position: static;
+}
+
+.checkout-recovery-admin .help-tooltip-bubble,
+.checkout-recovery-dialog .help-tooltip-bubble {
+	left: 0;
+	right: auto;
+}
+
+.checkout-recovery-dialog .class-modal-header .help-tooltip-bubble {
+	top: calc(100% + 8px);
+	bottom: auto;
+}
+
+.checkout-recovery-cart-details {
+	display: grid;
+	gap: 0.35rem;
+	margin: 0;
+	overflow-wrap: anywhere;
+}
+
+.checkout-recovery-cart-details dd {
+	margin: 0 0 0.35rem;
 }
 
 .class-recovery-secondary {

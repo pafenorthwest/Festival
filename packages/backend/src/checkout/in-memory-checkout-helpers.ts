@@ -16,6 +16,7 @@ import {
 	type ClassCheckoutClaim,
 	type CreateCheckoutIntentInput,
 	executionClaimMatches,
+	isAbandonedCartCleared,
 	repertoireItemsFromLegacyPieces,
 } from "../domains/class-checkout/index.js";
 import type { InMemoryClassCheckoutExecutionRepository } from "./class-checkout-execution.js";
@@ -27,6 +28,25 @@ export interface InMemoryCheckoutStore {
 	classExecutions: InMemoryClassCheckoutExecutionRepository;
 	now: () => Date;
 	hasPaymentEvidence: (intent: CheckoutIntentRecord) => boolean;
+}
+
+export function hasUnresolvedIssuedClassIntent(
+	store: InMemoryCheckoutStore,
+	organizationId: string,
+	customerId: string,
+): boolean {
+	return [...store.intents.values()].some(
+		(intent) =>
+			intent.organizationId === organizationId &&
+			intent.customerId === customerId &&
+			intent.intentType === "class_entry" &&
+			intent.status !== "approved" &&
+			!!intent.cartReference &&
+			!isAbandonedCartCleared(
+				intent.status,
+				store.classExecutions.getSnapshot(organizationId, intent.id),
+			),
+	);
 }
 
 export function computeInMemoryIntentOutcome(
@@ -100,13 +120,10 @@ export async function createInMemoryCheckoutIntent(
 	if (existing) return computeInMemoryIntentOutcome(store, existing);
 	if (
 		record.intentType === "class_entry" &&
-		([...store.intents.values()].some(
-			(intent) =>
-				intent.organizationId === record.organizationId &&
-				intent.customerId === record.customerId &&
-				intent.intentType === "class_entry" &&
-				intent.status !== "approved" &&
-				!!intent.cartReference,
+		(hasUnresolvedIssuedClassIntent(
+			store,
+			record.organizationId,
+			record.customerId,
 		) ||
 			(await store.classExecutions.findBlocking(
 				record.organizationId,

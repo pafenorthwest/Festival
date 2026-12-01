@@ -53,8 +53,16 @@ export function HelpTooltip(props: {
 	let help: HTMLSpanElement | undefined;
 	let trigger: HTMLButtonElement | undefined;
 	let pointerDown = false;
+	function dismissOnEscape(event: KeyboardEvent) {
+		if (event.key === "Escape" && open()) {
+			event.stopPropagation();
+			setOpen(false);
+		}
+	}
+
 	onMount(() => {
 		if (typeof document === "undefined") return;
+		const dialog = help?.closest<HTMLElement>('[role="dialog"]');
 		const closeOutside = (event: PointerEvent) => {
 			if (
 				typeof Node !== "undefined" &&
@@ -64,7 +72,12 @@ export function HelpTooltip(props: {
 				setOpen(false);
 		};
 		document.addEventListener("pointerdown", closeOutside);
-		onCleanup(() => document.removeEventListener("pointerdown", closeOutside));
+		// Hover leaves focus on the previous control. Dismiss help before the dialog handles Escape.
+		dialog?.addEventListener("keydown", dismissOnEscape, true);
+		onCleanup(() => {
+			document.removeEventListener("pointerdown", closeOutside);
+			dialog?.removeEventListener("keydown", dismissOnEscape, true);
+		});
 	});
 	return (
 		<span
@@ -101,9 +114,7 @@ export function HelpTooltip(props: {
 					pointerDown = false;
 					setOpen((current) => !current);
 				}}
-				onKeyDown={(event) => {
-					if (event.key === "Escape") setOpen(false);
-				}}
+				onKeyDown={dismissOnEscape}
 			>
 				<HelpInfoIcon />
 			</button>

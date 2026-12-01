@@ -16,6 +16,7 @@ import {
 	shortRecoveryReference,
 } from "../pages/adminClassCheckoutRecoveryHelpers.js";
 import { Button } from "./Button.js";
+import { HelpTooltip } from "./HelpTooltip.js";
 import { ModalBackdrop } from "./ModalBackdrop.js";
 
 interface ResolveDialogProps {
@@ -63,7 +64,7 @@ export function AdminClassCheckoutRecoveryResolveDialog(
 	return (
 		<ModalBackdrop>
 			<section
-				class="modal-card panel flow-panel class-modal-card"
+				class="modal-card panel flow-panel class-modal-card checkout-recovery-dialog"
 				role="dialog"
 				aria-modal="true"
 				aria-labelledby="resolve-recovery-title"
@@ -84,30 +85,47 @@ export function AdminClassCheckoutRecoveryResolveDialog(
 					<fieldset class="field" disabled={props.isSaving}>
 						<legend>What should happen?</legend>
 						<For each={options()}>
-							{(option) => (
-								<label class="field-radio">
-									<input
-										type="radio"
-										name="resolve-action"
-										value={option.action}
-										checked={action() === option.action}
-										onChange={() => setAction(option.action)}
-									/>
-									<span>
-										<strong>{option.label}</strong>
-										<br />
-										<span class="muted">{option.description}</span>
-									</span>
-								</label>
-							)}
+							{(option) => {
+								const helpId = `resolve-recovery-${option.action}-help`;
+								return (
+									<div class="field-help-header">
+										<label class="field-radio">
+											<input
+												type="radio"
+												name="resolve-action"
+												value={option.action}
+												aria-describedby={helpId}
+												checked={action() === option.action}
+												onChange={() => setAction(option.action)}
+											/>
+											<span>{option.label}</span>
+										</label>
+										<HelpTooltip
+											id={helpId}
+											label={`${option.label} help`}
+											text={option.description}
+										/>
+									</div>
+								);
+							}}
 						</For>
 					</fieldset>
 
 					<Show when={action() === "adopt_cart"}>
 						<Show when={evidenceEvents().length > 0}>
-							<label class="field">
-								<span>Cart recorded by an event</span>
+							<div class="field">
+								<div class="field-help-header">
+									<label for="resolve-recovery-cart-event">
+										Cart recorded by an event
+									</label>
+									<HelpTooltip
+										id="resolve-recovery-cart-event-help"
+										label="About recorded cart events"
+										text="Select an event to use the Shopify cart it recorded. To use a cart ID you verified in Shopify, enter it in the Shopify cart ID field."
+									/>
+								</div>
 								<select
+									id="resolve-recovery-cart-event"
 									value={evidenceEventId()}
 									disabled={props.isSaving || cartId().trim() !== ""}
 									onChange={(e) => setEvidenceEventId(e.currentTarget.value)}
@@ -122,29 +140,43 @@ export function AdminClassCheckoutRecoveryResolveDialog(
 										)}
 									</For>
 								</select>
-							</label>
+							</div>
 						</Show>
-						<label class="field">
-							<span>
-								Shopify cart id{" "}
-								<span class="muted">
-									{props.recovery.checkpoint === "remote_cart_known"
-										? "(optional, the known cart is used if empty)"
-										: "(if you have it)"}
-								</span>
-							</span>
+						<div class="field">
+							<div class="field-help-header">
+								<label for="resolve-recovery-cart-id">Shopify cart ID</label>
+								<HelpTooltip
+									id="resolve-recovery-cart-id-help"
+									label="About the Shopify cart ID"
+									text={
+										props.recovery.checkpoint === "remote_cart_known"
+											? "Enter a Shopify cart ID to use it. Leave this blank to use the selected event or the cart already recorded."
+											: "Enter the cart ID if you verified it in Shopify."
+									}
+								/>
+							</div>
 							<input
+								id="resolve-recovery-cart-id"
 								type="text"
+								aria-describedby="resolve-recovery-cart-id-help"
 								value={cartId()}
 								disabled={props.isSaving}
 								onInput={(e) => setCartId(e.currentTarget.value)}
 							/>
-						</label>
+						</div>
 					</Show>
 
-					<label class="field">
-						<span>Reason (kept in the audit trail)</span>
+					<div class="field">
+						<div class="field-help-header">
+							<label for="resolve-recovery-reason">Reason</label>
+							<HelpTooltip
+								id="resolve-recovery-reason-help"
+								label="About recording a resolution reason"
+								text="Record why you chose this action and what you verified. Festival keeps the reason in the checkout audit trail."
+							/>
+						</div>
 						<textarea
+							id="resolve-recovery-reason"
 							rows="3"
 							maxLength={RECOVERY_REASON_MAX_LENGTH}
 							value={reason()}
@@ -154,7 +186,7 @@ export function AdminClassCheckoutRecoveryResolveDialog(
 						<span class="muted">
 							{reason().length} of {RECOVERY_REASON_MAX_LENGTH} characters
 						</span>
-					</label>
+					</div>
 
 					<Show
 						when={

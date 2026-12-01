@@ -125,7 +125,9 @@ export function availableResolveActions(
 		action: "abandon_unknown",
 		label: "Abandon this checkout",
 		description:
-			"Close this attempt so the customer can start a new one. The customer may already have a cart or payment in Shopify.",
+			recovery.checkpoint === "attached"
+				? "Record the abandonment. To release the registration hold, verify payment status in Shopify and use Expired class carts → Clear cart."
+				: "Close this attempt so the customer can start a new one. The customer may already have a cart or payment in Shopify.",
 	});
 	return options;
 }

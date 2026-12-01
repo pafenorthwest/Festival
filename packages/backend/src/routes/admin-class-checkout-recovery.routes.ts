@@ -1,4 +1,9 @@
 import {
+	type AdminAbandonedClassCartListResponse,
+	AdminAbandonedClassCartQuerySchema,
+	type AdminClearAbandonedClassCartInput,
+	AdminClearAbandonedClassCartParamsSchema,
+	AdminClearAbandonedClassCartPayloadSchema,
 	AdminResolveClassCheckoutRecoveryPayloadSchema,
 	CustomerIdQuerySchema,
 } from "@festival/common";
@@ -13,6 +18,7 @@ import {
 } from "../auth/tenant-context.js";
 import type { AuthVerifier } from "../auth/types.js";
 import type { ClassCheckoutService } from "../checkout/class-checkout-service.js";
+import type { CustomerAccountService } from "../customer/customer-account-service.js";
 import { AppError } from "../errors/app-error.js";
 import type { OrganizationRepository } from "../repo/organization-repository.js";
 import { resolveRequestOrigin } from "./shared/csrf-guard.js";
@@ -22,6 +28,7 @@ import {
 } from "./shared/route-security-metadata.js";
 import {
 	jsonValidator,
+	paramValidator,
 	preValidationGuard,
 	queryValidator,
 } from "./shared/schema-validator.js";
@@ -32,6 +39,20 @@ export const ADMIN_CLASS_CHECKOUT_RECOVERY_ROUTE_SECURITY = [
 		path: "/organizations/:slug/admin/class-checkout-recoveries",
 		authenticationClass: "admin",
 		csrfRequired: false,
+		browserAllowed: true,
+	}),
+	defineRouteSecurity({
+		method: "GET",
+		path: "/organizations/:slug/admin/class-checkout-recoveries/abandoned-carts",
+		authenticationClass: "admin",
+		csrfRequired: false,
+		browserAllowed: true,
+	}),
+	defineRouteSecurity({
+		method: "POST",
+		path: "/organizations/:slug/admin/class-checkout-recoveries/:recoveryReference/clear-abandoned",
+		authenticationClass: "admin",
+		csrfRequired: true,
 		browserAllowed: true,
 	}),
 	defineRouteSecurity({
@@ -54,6 +75,10 @@ export interface AdminClassCheckoutRecoveryOptions {
 	authVerifier: AuthVerifier;
 	repository: OrganizationRepository;
 	classCheckoutService?: ClassCheckoutService;
+	customerAccountService?: Pick<
+		CustomerAccountService,
+		"findAdminCustomerProfile"
+	>;
 	publicOrigin?: string;
 }
 
@@ -107,6 +132,61 @@ async function listRecoveriesHandler(
 			customerId: customerIdQuery?.trim() || undefined,
 		});
 		return c.json({ recoveries });
+	} catch (error) {
+		return toJsonError(c, error);
+	}
+}
+
+async function listAbandonedCartsHandler(
+	c: AdminContext,
+	options: AdminClassCheckoutRecoveryOptions,
+	query: { customerId?: string; recoveryReference?: string },
+) {
+	try {
+		c.header("Cache-Control", "no-store");
+		const tenant = getRequiredTenant(c);
+		const service = requireRecoveryService(options.classCheckoutService);
+		const carts = await service.listAbandonedCarts({
+			organizationId: tenant.organization.id,
+			...query,
+		});
+		// Each lookup is limited to a single customer or an exact reference.
+		const [cart] = carts;
+		const customer = cart
+			? await options.customerAccountService?.findAdminCustomerProfile(
+					tenant.organization.id,
+					cart.customerId,
+					tenant.identity.uid,
+				)
+			: null;
+		return c.json<AdminAbandonedClassCartListResponse>({
+			carts: carts.map((match) => ({
+				...match,
+				customerName: customer?.profile.name ?? null,
+				customerEmail: customer?.profile.email ?? null,
+			})),
+		});
+	} catch (error) {
+		return toJsonError(c, error);
+	}
+}
+
+async function clearAbandonedCartHandler(
+	c: AdminContext,
+	options: AdminClassCheckoutRecoveryOptions,
+	recoveryReference: string,
+	confirmation: AdminClearAbandonedClassCartInput,
+) {
+	try {
+		const tenant = getRequiredTenant(c);
+		const service = requireRecoveryService(options.classCheckoutService);
+		const result = await service.clearAbandonedCart({
+			organizationId: tenant.organization.id,
+			actorId: tenant.identity.uid,
+			recoveryReference,
+			...confirmation,
+		});
+		return c.json(result);
 	} catch (error) {
 		return toJsonError(c, error);
 	}
@@ -179,6 +259,25 @@ export function buildAdminClassCheckoutRecoveryRoutes(
 			...auth,
 			queryValidator(CustomerIdQuerySchema),
 			(c) => listRecoveriesHandler(c, options, c.req.valid("query").customerId),
+		)
+		.get(
+			"/organizations/:slug/admin/class-checkout-recoveries/abandoned-carts",
+			...auth,
+			queryValidator(AdminAbandonedClassCartQuerySchema),
+			(c) => listAbandonedCartsHandler(c, options, c.req.valid("query")),
+		)
+		.post(
+			"/organizations/:slug/admin/class-checkout-recoveries/:recoveryReference/clear-abandoned",
+			...operatorCsrf,
+			paramValidator(AdminClearAbandonedClassCartParamsSchema),
+			jsonValidator(AdminClearAbandonedClassCartPayloadSchema),
+			(c) =>
+				clearAbandonedCartHandler(
+					c,
+					options,
+					c.req.valid("param").recoveryReference,
+					c.req.valid("json"),
+				),
 		)
 		.post(
 			"/organizations/:slug/admin/class-checkout-recoveries/reap",

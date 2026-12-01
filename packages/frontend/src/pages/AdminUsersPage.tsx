@@ -66,7 +66,9 @@ export function AdminUsersPage(props: AdminUsersPageProps) {
 						<For each={adminOrg.adminUsers()}>
 							{(entry) => (
 								<div class={`admin-user-row admin-user-row-${entry.status}`}>
-									<span class="status-dot" aria-hidden="true" />
+									<span>
+										{entry.status === "accepted" ? "Accepted" : "Pending"}
+									</span>
 									<strong>{entry.email}</strong>
 									<span>{entry.role}</span>
 									<button

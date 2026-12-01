@@ -118,6 +118,7 @@ function buildAdminCommerceSubRoutes(options: ApiRouterOptions) {
 				authVerifier: options.authVerifier,
 				repository,
 				classCheckoutService: options.classCheckoutService,
+				customerAccountService: options.customerAccountService,
 				publicOrigin: options.publicOrigin,
 			}),
 		);

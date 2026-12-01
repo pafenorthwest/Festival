@@ -1,3 +1,5 @@
+// biome-ignore-all lint/a11y/useSemanticElements: Listing tables use the shared grid layout with explicit table roles.
+// biome-ignore-all lint/a11y/useFocusableInteractive: Table rows and headers are static. The controls inside them are focusable.
 import type {
 	AdminClassCheckoutRecoveryDto,
 	AdminResolveClassCheckoutRecoveryInput,
@@ -19,11 +21,14 @@ import {
 	recoveryStatusBadgeClass,
 	shortRecoveryReference,
 } from "../pages/adminClassCheckoutRecoveryHelpers.js";
+import { AdminAbandonedClassCarts } from "./AdminAbandonedClassCarts.js";
 import { AdminClassCheckoutRecoveryResolveDialog } from "./AdminClassCheckoutRecoveryResolveDialog.js";
 import { Button } from "./Button.js";
+import { HelpTooltip } from "./HelpTooltip.js";
 
 interface AdminClassCheckoutRecoveriesProps {
 	slug: string;
+	onCartCleared?: () => void;
 	/** The customer chosen in the search above, if any. */
 	customer?: {
 		customerId: string;
@@ -45,6 +50,7 @@ export function AdminClassCheckoutRecoveries(
 	const [notice, setNotice] = createSignal<string | null>(null);
 	const [onlySelected, setOnlySelected] = createSignal(false);
 	const [sweeping, setSweeping] = createSignal(false);
+	const [completedSweeps, setCompletedSweeps] = createSignal(0);
 	const [resolving, setResolving] =
 		createSignal<AdminClassCheckoutRecoveryDto | null>(null);
 	const [saving, setSaving] = createSignal(false);
@@ -85,18 +91,19 @@ export function AdminClassCheckoutRecoveries(
 	});
 
 	async function sweep() {
+		const slug = props.slug;
 		setSweeping(true);
 		setFeedback(null);
 		setNotice(null);
 		try {
-			const { recoveredCount } = await sweepAdminClassCheckoutRecoveries(
-				props.slug,
-			);
+			const { recoveredCount } = await sweepAdminClassCheckoutRecoveries(slug);
+			if (slug !== props.slug) return;
 			setFeedback(
 				recoveredCount === 0
-					? "No expired checkouts were found."
-					: `${recoveredCount} expired checkout${recoveredCount === 1 ? "" : "s"} moved to recovery.`,
+					? "No expired checkout processing locks were found."
+					: `Released ${recoveredCount} expired checkout processing lock${recoveredCount === 1 ? "" : "s"}.`,
 			);
+			setCompletedSweeps((count) => count + 1);
 			await load();
 		} catch (reason) {
 			setNotice(recoveryErrorMessage(reason));
@@ -142,133 +149,131 @@ export function AdminClassCheckoutRecoveries(
 	const needsRecovery = () => recoveries().filter(canResolveRecovery).length;
 
 	return (
-		<section
-			class="class-checkout-recoveries"
-			aria-labelledby="class-recoveries-title"
-		>
-			<header class="admin-page-header">
-				<div>
-					<h3 id="class-recoveries-title">Class checkout recoveries</h3>
-					<p class="muted">
-						Class checkouts that stopped part-way. Check Shopify, and the
-						customer if needed, before resolving one.
-					</p>
+		<>
+			<section
+				class="panel flow-panel checkout-recovery-admin"
+				aria-labelledby="class-recoveries-title"
+			>
+				<div class="help-heading-row">
+					<h2 id="class-recoveries-title">Interrupted class checkouts</h2>
+					<HelpTooltip
+						id="class-recoveries-help"
+						label="About interrupted class checkouts"
+						text="These class checkouts stopped before they finished. Check Shopify and, if needed, contact the customer before choosing Resolve. The status and last completed step show what Festival knows about the attempt."
+					/>
 				</div>
-			</header>
 
-			<div class="class-recovery-toolbar">
-				<Button
-					type="button"
-					variant="secondary"
-					disabled={loading()}
-					onClick={() => {
-						setNotice(null);
-						setFeedback(null);
-						void load();
-					}}
-				>
-					Refresh
-				</Button>
-				<Button
-					type="button"
-					variant="secondary"
-					disabled={sweeping()}
-					onClick={() => void sweep()}
-				>
-					{sweeping() ? "Checking…" : "Check for expired checkouts"}
-				</Button>
 				<Show when={props.customer}>
 					{(customer) => (
-						<label class="field-checkbox">
-							<input
-								type="checkbox"
-								checked={onlySelected()}
-								onChange={(e) => setOnlySelected(e.currentTarget.checked)}
+						<div class="field-help-header">
+							<label class="field-checkbox">
+								<input
+									type="checkbox"
+									checked={onlySelected()}
+									onChange={(e) => setOnlySelected(e.currentTarget.checked)}
+								/>
+								<span>
+									Only{" "}
+									{customer().name ??
+										customer().email ??
+										"the selected customer"}
+								</span>
+							</label>
+							<HelpTooltip
+								id="class-recovery-customer-filter-help"
+								label="About the interrupted checkout customer filter"
+								text="Show interrupted checkouts for the selected customer. Leave this unchecked to see interrupted checkouts for all customers."
 							/>
-							<span>
-								Only{" "}
-								{customer().name ?? customer().email ?? "the selected customer"}
-							</span>
-						</label>
+						</div>
 					)}
 				</Show>
-			</div>
 
-			<Show when={error()}>
-				{(message) => (
-					<div class="alert alert-error" role="alert">
-						<p>{message()}</p>
-					</div>
-				)}
-			</Show>
-			<Show when={notice()}>
-				{(message) => (
-					<div class="alert alert-error" role="alert">
-						<p>{message()}</p>
-					</div>
-				)}
-			</Show>
-			<Show when={feedback()}>
-				{(message) => (
-					<div class="alert alert-success" role="status">
-						<p>{message()}</p>
-					</div>
-				)}
-			</Show>
+				<Show when={error()}>
+					{(message) => (
+						<div class="alert alert-error" role="alert">
+							<p>{message()}</p>
+						</div>
+					)}
+				</Show>
+				<Show when={notice()}>
+					{(message) => (
+						<div class="alert alert-error" role="alert">
+							<p>{message()}</p>
+						</div>
+					)}
+				</Show>
+				<Show when={feedback()}>
+					{(message) => (
+						<div class="alert alert-success" role="status">
+							<p>{message()}</p>
+						</div>
+					)}
+				</Show>
 
-			<Show when={loading()}>
-				<p class="muted" role="status">
-					Loading class checkout recoveries…
-				</p>
-			</Show>
-
-			<Show when={!loading() && !error()}>
-				<Show
-					when={recoveries().length > 0}
-					fallback={
-						<p class="muted">
-							{customerFilter()
-								? "No class checkout recoveries for this customer."
-								: "No class checkouts need attention."}
-						</p>
-					}
-				>
+				<Show when={loading()}>
 					<p class="muted" role="status">
-						{needsRecovery() === recoveries().length
-							? `${needsRecovery()} checkout${needsRecovery() === 1 ? "" : "s"} ${needsRecovery() === 1 ? "needs" : "need"} recovery.`
-							: `${recoveries().length} checkouts listed, ${needsRecovery()} needing recovery.`}
+						Loading class checkout recoveries…
 					</p>
-					<div class="table-container">
-						<table class="admin-table">
-							<thead>
-								<tr>
-									<th>Status</th>
-									<th>What happened</th>
-									<th>Updated</th>
-									<th>Action</th>
-								</tr>
-							</thead>
-							<tbody>
+				</Show>
+
+				<Show when={!loading() && !error()}>
+					<Show
+						when={recoveries().length > 0}
+						fallback={
+							<p class="muted">
+								{customerFilter()
+									? "No class checkout recoveries for this customer."
+									: "No class checkouts need attention."}
+							</p>
+						}
+					>
+						<p class="muted" role="status">
+							{needsRecovery() === recoveries().length
+								? `${needsRecovery()} checkout${needsRecovery() === 1 ? "" : "s"} ${needsRecovery() === 1 ? "needs" : "need"} recovery.`
+								: `${recoveries().length} checkouts listed, ${needsRecovery()} needing recovery.`}
+						</p>
+						<p class="muted checkout-recovery-scroll-hint">
+							Scroll the table to see actions.
+						</p>
+						<section
+							class="checkout-recovery-table-scroll"
+							aria-label="Interrupted checkout table"
+							// biome-ignore lint/a11y/noNoninteractiveTabindex: Keyboard users need to scroll the table.
+							tabIndex={0}
+						>
+							<div
+								class="listing-table checkout-recovery-interrupted"
+								role="table"
+								aria-labelledby="class-recoveries-title"
+							>
+								<div class="listing-table-header" role="row">
+									<span role="columnheader">Status</span>
+									<span role="columnheader">What happened</span>
+									<span role="columnheader">Updated</span>
+									<span class="listing-table-actions" role="columnheader">
+										Action
+									</span>
+								</div>
 								<For each={recoveries()}>
 									{(recovery) => (
-										<tr>
-											<td>
+										<div class="listing-table-row" role="row">
+											<div role="cell">
 												<span class={recoveryStatusBadgeClass(recovery.status)}>
 													{formatRecoveryStatus(recovery.status)}
 												</span>
 												<span class="class-recovery-secondary">
 													{recovery.festivalShortName ?? "Unknown festival"}
 												</span>
-											</td>
-											<td>
+											</div>
+											<div role="cell">
 												<strong>
 													{formatRecoveryReason(recovery.reasonCode)}
 												</strong>
 												<span class="class-recovery-secondary">
 													{formatRecoveryCheckpoint(recovery.checkpoint)}
 												</span>
-											</td>
-											<td>
+											</div>
+											<div role="cell">
 												{formatRecoveryTime(recovery.updatedAtIso)}
 												<span class="class-recovery-secondary">
 													Reference{" "}
@@ -276,8 +281,8 @@ export function AdminClassCheckoutRecoveries(
 														{shortRecoveryReference(recovery.recoveryReference)}
 													</code>
 												</span>
-											</td>
-											<td>
+											</div>
+											<div class="listing-table-actions" role="cell">
 												<Show
 													when={canResolveRecovery(recovery)}
 													fallback={<span class="muted">None needed</span>}
@@ -285,6 +290,7 @@ export function AdminClassCheckoutRecoveries(
 													<Button
 														type="button"
 														variant="secondary"
+														title={`Review resolution options for ${recovery.recoveryReference}`}
 														onClick={() => {
 															setNotice(null);
 															setResolveError(null);
@@ -294,27 +300,74 @@ export function AdminClassCheckoutRecoveries(
 														Resolve
 													</Button>
 												</Show>
-											</td>
-										</tr>
+											</div>
+										</div>
 									)}
 								</For>
-							</tbody>
-						</table>
-					</div>
+							</div>
+						</section>
+					</Show>
 				</Show>
-			</Show>
 
-			<Show when={resolving()}>
-				{(target) => (
-					<AdminClassCheckoutRecoveryResolveDialog
-						recovery={target()}
-						isSaving={saving()}
-						error={resolveError()}
-						onSubmit={(input) => void resolve(input)}
-						onCancel={() => setResolving(null)}
-					/>
-				)}
-			</Show>
-		</section>
+				<div class="checkout-recovery-actions">
+					<div class="field-help-header">
+						<Button
+							type="button"
+							aria-describedby="class-recovery-sweep-help"
+							disabled={sweeping()}
+							onClick={() => void sweep()}
+						>
+							{sweeping() ? "Checking…" : "Check for expired checkouts"}
+						</Button>
+						<HelpTooltip
+							id="class-recovery-sweep-help"
+							label="About checking for expired checkouts"
+							text="Unlocks checkout attempts whose processing time has expired. It refreshes this list and any active expired cart lookup. Clearing a cart requires a separate confirmation."
+						/>
+					</div>
+					<div class="field-help-header">
+						<Button
+							type="button"
+							variant="secondary"
+							aria-describedby="class-recovery-refresh-help"
+							disabled={loading()}
+							onClick={() => {
+								setNotice(null);
+								setFeedback(null);
+								void load();
+							}}
+						>
+							Refresh
+						</Button>
+						<HelpTooltip
+							id="class-recovery-refresh-help"
+							label="About refreshing interrupted checkouts"
+							text="Reloads the interrupted checkout list using the current customer filter."
+						/>
+					</div>
+				</div>
+
+				<Show when={resolving()}>
+					{(target) => (
+						<AdminClassCheckoutRecoveryResolveDialog
+							recovery={target()}
+							isSaving={saving()}
+							error={resolveError()}
+							onSubmit={(input) => void resolve(input)}
+							onCancel={() => setResolving(null)}
+						/>
+					)}
+				</Show>
+			</section>
+			<AdminAbandonedClassCarts
+				slug={props.slug}
+				customer={props.customer}
+				completedSweeps={completedSweeps()}
+				onCleared={() => {
+					void load();
+					props.onCartCleared?.();
+				}}
+			/>
+		</>
 	);
 }

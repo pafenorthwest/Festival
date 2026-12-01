@@ -1,8 +1,11 @@
 import type {
+	AdminAbandonedClassCartListResponse,
 	AdminClassCheckoutRecoveryAction,
 	AdminClassCheckoutRecoveryDto,
 	AdminClassCheckoutRecoveryListResponse,
 	AdminClassCheckoutRecoverySweepResponse,
+	AdminClearAbandonedClassCartInput,
+	AdminClearAbandonedClassCartResponse,
 	AdminResolveClassCheckoutRecoveryInput,
 	AdminResolveClassCheckoutRecoveryResponse,
 } from "@festival/common";
@@ -51,6 +54,39 @@ export async function listAdminClassCheckoutRecoveries(
 	return rpcCall<AdminClassCheckoutRecoveryListResponse>(
 		ep.$get(args),
 		ep.$path(args),
+	);
+}
+
+type AbandonedCartQuery =
+	| { customerId: string }
+	| { recoveryReference: string };
+
+export async function listAdminAbandonedClassCarts(
+	slug: string,
+	query: AbandonedCartQuery,
+	idToken?: string,
+): Promise<AdminAbandonedClassCartListResponse> {
+	const ep = (await classRecoveries({ idToken }))["abandoned-carts"];
+	const args = { param: { slug: enc(slug) }, query };
+	return rpcCall<AdminAbandonedClassCartListResponse>(
+		ep.$get(args),
+		ep.$path(args),
+	);
+}
+
+export async function clearAdminAbandonedClassCart(
+	slug: string,
+	recoveryReference: string,
+	input: AdminClearAbandonedClassCartInput,
+	idToken?: string,
+): Promise<AdminClearAbandonedClassCartResponse> {
+	const ep = (await classRecoveries({ idToken, write: true }))[
+		":recoveryReference"
+	]["clear-abandoned"];
+	const param = { slug: enc(slug), recoveryReference: enc(recoveryReference) };
+	return rpcCall<AdminClearAbandonedClassCartResponse>(
+		ep.$post({ param, json: input }),
+		ep.$path({ param }),
 	);
 }
 
