@@ -112,12 +112,12 @@ export function mapOrderCustomerProfile(
 		extractContactName(shippingAddress) ??
 		extractContactName(orderContact?.billingAddress) ??
 		extractContactName(customer?.defaultAddress);
-	const email = firstValidEmail([customer?.email, orderContact?.email]);
+	const email = firstValidEmail([orderContact?.email, customer?.email]);
 	const phone = firstValidPhone([
-		customer?.phone,
 		orderContact?.phone,
 		shippingAddress?.phone,
 		orderContact?.billingAddress?.phone,
+		customer?.phone,
 		customer?.defaultAddress?.phone,
 	]);
 	const mailingAddress =

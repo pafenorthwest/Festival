@@ -5,12 +5,10 @@ import type { CommerceProjectionEventBus } from "./events.js";
 import {
 	buildProjectionInput,
 	buildReviewOrRejectStatus,
-	PostFinalizationProjectionError,
 	type ProjectionCommercePort,
 	type ProjectionOrgPort,
 	type ProjectionServiceDeps,
 	projectConsentedCustomerProfile,
-	projectConsentedCustomerProfileAfterFinalization,
 	readAdminOrderContext,
 } from "./membership-order-projection-validator.js";
 import { readCorrelationId } from "./order-line-classifier.js";
@@ -122,19 +120,15 @@ export class ShopifyOrderProjectionService {
 			}
 			return await this.projectClaimedOrder(delivery, order, pending.status);
 		} catch (error) {
-			const allowFromProcessed =
-				error instanceof PostFinalizationProjectionError;
-			const rootError = allowFromProcessed ? error.cause : error;
-			const failure = failureClassification(rootError, "projection");
+			const failure = failureClassification(error, "projection");
 			await this.deps.commerce.markDeliveryFailed(delivery.id, {
 				...failure,
 				failedAtIso: nowIso(this.deps.now),
-				...(allowFromProcessed ? { allowFromProcessed: true } : {}),
 			});
 			console.error("Shopify order projection failed", {
 				deliveryId: delivery.id,
 				orderHash: safeOrderHash(delivery.shopifyOrderGid),
-				diagnostic: failureDiagnostic(rootError),
+				diagnostic: failureDiagnostic(error),
 			});
 			return "failed";
 		}
@@ -219,14 +213,12 @@ export class ShopifyOrderProjectionService {
 		);
 		if (!intent) return "processed";
 		if (pendingStatus === "approved") {
-			if (delivery.attemptCount > 1) {
-				await projectConsentedCustomerProfile(
-					this.deps,
-					delivery.organizationId,
-					intent,
-					order,
-				);
-			}
+			await projectConsentedCustomerProfile(
+				this.deps,
+				delivery.organizationId,
+				intent,
+				order,
+			);
 			await this.deps.commerce.markDeliveryProcessed(delivery.id);
 			return delivery.attemptCount > 1 ? "processed" : "skipped";
 		}
@@ -289,7 +281,7 @@ export class ShopifyOrderProjectionService {
 			);
 			return "processed";
 		}
-		await finalizeValidatedClassLines(
+		const finalized = await finalizeValidatedClassLines(
 			this.deps,
 			this.eventBus,
 			delivery,
@@ -298,12 +290,15 @@ export class ShopifyOrderProjectionService {
 			projection,
 			validated,
 		);
-		await projectConsentedCustomerProfileAfterFinalization(
-			this.deps,
-			delivery.organizationId,
-			intent,
-			order,
-		);
+		if (finalized.decision.status === "approved") {
+			await projectConsentedCustomerProfile(
+				this.deps,
+				delivery.organizationId,
+				intent,
+				order,
+			);
+			await this.deps.commerce.markDeliveryProcessed(delivery.id);
+		}
 		return "processed";
 	}
 }

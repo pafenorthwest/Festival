@@ -258,17 +258,6 @@ export async function validateMembershipPurchase(
 	);
 }
 
-export class PostFinalizationProjectionError extends Error {
-	constructor(readonly cause: unknown) {
-		super(
-			cause instanceof Error
-				? cause.message
-				: "Post-finalization customer profile projection failed.",
-		);
-		this.name = "PostFinalizationProjectionError";
-	}
-}
-
 export async function projectConsentedCustomerProfile(
 	deps: ProjectionServiceDeps,
 	organizationId: string,
@@ -298,17 +287,4 @@ export async function projectConsentedCustomerProfile(
 		updatedAtIso: nowIso(deps.now),
 		profile,
 	});
-}
-
-export async function projectConsentedCustomerProfileAfterFinalization(
-	deps: ProjectionServiceDeps,
-	organizationId: string,
-	intent: CheckoutIntentRecord,
-	order: ShopifyPaidOrder,
-): Promise<void> {
-	try {
-		await projectConsentedCustomerProfile(deps, organizationId, intent, order);
-	} catch (error) {
-		throw new PostFinalizationProjectionError(error);
-	}
 }

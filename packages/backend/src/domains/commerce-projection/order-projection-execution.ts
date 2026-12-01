@@ -9,7 +9,7 @@ import {
 	buildReviewOrRejectStatus,
 	type ProjectionCommercePort,
 	type ProjectionServiceDeps,
-	projectConsentedCustomerProfileAfterFinalization,
+	projectConsentedCustomerProfile,
 	validateMembershipPurchase,
 } from "./membership-order-projection-validator.js";
 import {
@@ -18,6 +18,7 @@ import {
 	type ProcessingResult,
 } from "./order-projection-helpers.js";
 import type {
+	FinalizeDecisionResult,
 	MembershipReasonCode,
 	ShopifyOrderProjectionInput,
 } from "./order-projection-types.js";
@@ -30,6 +31,7 @@ export type FinalizeDecisionArg = {
 	shopifyOrderLineGid?: string;
 	status: "approved" | "rejected" | "needs_review";
 	reasonCode?: MembershipReasonCode;
+	deferDeliveryCompletion?: boolean;
 	grant?: Parameters<ProjectionCommercePort["finalizeDecision"]>[0]["grant"];
 	classEntitlement?: Parameters<
 		ProjectionCommercePort["finalizeDecision"]
@@ -48,6 +50,7 @@ export async function finalizeAndEmitEvent(
 ) {
 	const result = await deps.commerce.finalizeDecision({
 		deliveryId: delivery.id,
+		deferDeliveryCompletion: input.deferDeliveryCompletion,
 		decision: {
 			organizationId: delivery.organizationId,
 			customerId: input.customerId,
@@ -132,7 +135,7 @@ export async function processMembershipDelivery(
 		intent,
 		order,
 	);
-	await finalizeAndEmitEvent(
+	const finalized = await finalizeAndEmitEvent(
 		deps,
 		eventBus,
 		delivery,
@@ -142,15 +145,19 @@ export async function processMembershipDelivery(
 			shopifyOrderLineGid: grant.shopifyOrderLineGid,
 			status: "approved",
 			grant,
+			deferDeliveryCompletion: true,
 		},
 		projection,
 	);
-	await projectConsentedCustomerProfileAfterFinalization(
-		deps,
-		delivery.organizationId,
-		intent,
-		order,
-	);
+	if (finalized.decision.status === "approved") {
+		await projectConsentedCustomerProfile(
+			deps,
+			delivery.organizationId,
+			intent,
+			order,
+		);
+		await deps.commerce.markDeliveryProcessed(delivery.id);
+	}
 	return "processed";
 }
 
@@ -223,12 +230,21 @@ export async function finalizeValidatedClassLines(
 	order: ShopifyPaidOrder,
 	projection: ShopifyOrderProjectionInput,
 	validated: ClassValidationResult,
-): Promise<void> {
+): Promise<FinalizeDecisionResult> {
 	const decision = buildApprovedClassLineDecision(
 		delivery,
 		intent,
 		order,
 		validated,
 	);
-	await finalizeAndEmitEvent(deps, eventBus, delivery, decision, projection);
+	return finalizeAndEmitEvent(
+		deps,
+		eventBus,
+		delivery,
+		{
+			...decision,
+			deferDeliveryCompletion: true,
+		},
+		projection,
+	);
 }

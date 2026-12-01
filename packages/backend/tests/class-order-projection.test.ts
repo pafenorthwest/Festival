@@ -62,6 +62,7 @@ async function fixture(
 	expiresAtIso = "2030-01-01T00:00:00.000Z",
 	options: {
 		now?: Date;
+		nowFn?: () => Date;
 		price?: string;
 		currencyCode?: string;
 		shopifyCustomerGid?: string;
@@ -71,6 +72,7 @@ async function fixture(
 	} = {},
 ) {
 	const now = options.now ?? NOW;
+	const clock = options.nowFn ?? (() => now);
 	const organizations = new InMemoryOrganizationRepository();
 	const organization = await organizations.createOrganization({
 		name: "Seattle Music Festival",
@@ -213,7 +215,7 @@ async function fixture(
 	const commerce = new InMemoryMembershipCommerceRepository(
 		organizations,
 		checkout,
-		() => now,
+		clock,
 	);
 	const orders = new Orders();
 	const service = new ShopifyOrderProjectionService(
@@ -223,7 +225,7 @@ async function fixture(
 		orders,
 		secrets,
 		customers,
-		() => now,
+		clock,
 	);
 
 	return {
@@ -2346,6 +2348,220 @@ describe("Class Order Projection and Entitlements", () => {
 					countryCode: "US",
 				},
 			},
+		});
+		expect(
+			await f.commerce.listClassEntitlements({
+				organizationId: f.organization.id,
+			}),
+		).toHaveLength(1);
+	});
+
+	it("reclaims a stale processing delivery after worker stop between finalization and profile import", async () => {
+		let currentTime = new Date(NOW.getTime());
+		const f = await fixture("2030-01-01T00:00:00.000Z", {
+			nowFn: () => currentTime,
+		});
+		await f.checkout.attachCart({
+			organizationId: f.organization.id,
+			customerId: f.customer.id,
+			sessionId: f.intent.sessionId,
+			intentId: f.intent.id,
+			shopifyCartId: "gid://shopify/Cart/class-worker-stop",
+			integrationVersion: 1,
+			expiresAtIso: f.intent.expiresAtIso,
+		});
+		f.orders.profile = {
+			name: "Alex Parent",
+			email: "alex.parent@example.com",
+			phone: "+12065550101",
+			mailingAddress: {
+				line1: "456 Billing Ave",
+				city: "Seattle",
+				region: "WA",
+				postalCode: "98101",
+				countryCode: "US",
+			},
+		};
+		const order = paidClassOrder(f.intent.correlationId);
+		f.orders.values.set(order.id, order);
+		const webhookId = "webhook-class-worker-stop";
+		const received = await delivery(
+			f.commerce,
+			f.organization.id,
+			webhookId,
+			order.id,
+		);
+
+		let signalProfileReadStarted!: () => void;
+		const profileReadStarted = new Promise<void>((resolve) => {
+			signalProfileReadStarted = resolve;
+		});
+		const profileSpy = spyOn(f.orders, "readOrderCustomerProfileByGid");
+		profileSpy.mockImplementationOnce(async () => {
+			signalProfileReadStarted();
+			return new Promise(() => {});
+		});
+
+		void f.service.processDelivery(received.id);
+		await profileReadStarted;
+
+		expect(
+			await f.commerce.listClassEntitlements({
+				organizationId: f.organization.id,
+			}),
+		).toMatchObject([{ checkoutIntentId: f.intent.id, status: "confirmed" }]);
+		expect(
+			(await f.customers.getCustomer(f.organization.id, f.customer.id))?.email
+				.value,
+		).toBeNull();
+		const duringStop = await f.commerce.recordDelivery({
+			organizationId: f.organization.id,
+			shopDomain: "seattle-fest.myshopify.com",
+			webhookId,
+			topic: "orders/paid",
+			apiVersion: "2026-07",
+			shopifyOrderGid: order.id,
+			payloadSha256: "b".repeat(64),
+			receivedAtIso: NOW.toISOString(),
+		});
+		expect(duringStop).toMatchObject({
+			kind: "duplicate",
+			delivery: {
+				status: "processing",
+				processingStartedAtIso: NOW.toISOString(),
+			},
+		});
+
+		profileSpy.mockRestore();
+		currentTime = new Date(NOW.getTime() + 16 * 60_000);
+		expect(await f.service.reconcile(f.organization.id)).toEqual({
+			discoveredCount: 0,
+			processedCount: 1,
+		});
+		expect(
+			await f.customers.getCustomer(f.organization.id, f.customer.id),
+		).toMatchObject({
+			name: { value: "Alex Parent" },
+			email: { value: "alex.parent@example.com" },
+			phone: { value: "+12065550101" },
+			mailingAddress: {
+				value: {
+					line1: "456 Billing Ave",
+					city: "Seattle",
+					region: "WA",
+					postalCode: "98101",
+					countryCode: "US",
+				},
+			},
+		});
+		const afterReclaim = await f.commerce.recordDelivery({
+			organizationId: f.organization.id,
+			shopDomain: "seattle-fest.myshopify.com",
+			webhookId,
+			topic: "orders/paid",
+			apiVersion: "2026-07",
+			shopifyOrderGid: order.id,
+			payloadSha256: "b".repeat(64),
+			receivedAtIso: NOW.toISOString(),
+		});
+		expect(afterReclaim).toMatchObject({
+			kind: "duplicate",
+			delivery: { status: "processed" },
+		});
+		expect(
+			await f.commerce.listClassEntitlements({
+				organizationId: f.organization.id,
+			}),
+		).toHaveLength(1);
+	});
+
+	it("imports stranded checkout contact profile on a fresh delivery for an already-approved order without duplicating entitlements", async () => {
+		const f = await fixture();
+		await f.checkout.attachCart({
+			organizationId: f.organization.id,
+			customerId: f.customer.id,
+			sessionId: f.intent.sessionId,
+			intentId: f.intent.id,
+			shopifyCartId: "gid://shopify/Cart/class-fresh-after-approved",
+			integrationVersion: 1,
+			expiresAtIso: f.intent.expiresAtIso,
+		});
+		f.orders.profile = {
+			name: "Jordan Parent",
+			email: "jordan.parent@example.com",
+			phone: "+12065550199",
+			mailingAddress: {
+				line1: "101 Encore Way",
+				city: "Seattle",
+				region: "WA",
+				postalCode: "98102",
+				countryCode: "US",
+			},
+		};
+		const order = paidClassOrder(f.intent.correlationId);
+		f.orders.values.set(order.id, order);
+		const stranded = await delivery(
+			f.commerce,
+			f.organization.id,
+			"webhook-class-stranded-1",
+			order.id,
+		);
+
+		let signalProfileReadStarted!: () => void;
+		const profileReadStarted = new Promise<void>((resolve) => {
+			signalProfileReadStarted = resolve;
+		});
+		const profileSpy = spyOn(f.orders, "readOrderCustomerProfileByGid");
+		profileSpy.mockImplementationOnce(async () => {
+			signalProfileReadStarted();
+			return new Promise(() => {});
+		});
+
+		void f.service.processDelivery(stranded.id);
+		await profileReadStarted;
+		expect(
+			(await f.customers.getCustomer(f.organization.id, f.customer.id))?.email
+				.value,
+		).toBeNull();
+
+		profileSpy.mockRestore();
+		const freshWebhookId = "webhook-class-fresh-2";
+		const fresh = await delivery(
+			f.commerce,
+			f.organization.id,
+			freshWebhookId,
+			order.id,
+		);
+		expect(await f.service.processDelivery(fresh.id)).toBe("skipped");
+		expect(
+			await f.customers.getCustomer(f.organization.id, f.customer.id),
+		).toMatchObject({
+			name: { value: "Jordan Parent" },
+			email: { value: "jordan.parent@example.com" },
+			phone: { value: "+12065550199" },
+			mailingAddress: {
+				value: {
+					line1: "101 Encore Way",
+					city: "Seattle",
+					region: "WA",
+					postalCode: "98102",
+					countryCode: "US",
+				},
+			},
+		});
+		const freshRecord = await f.commerce.recordDelivery({
+			organizationId: f.organization.id,
+			shopDomain: "seattle-fest.myshopify.com",
+			webhookId: freshWebhookId,
+			topic: "orders/paid",
+			apiVersion: "2026-07",
+			shopifyOrderGid: order.id,
+			payloadSha256: "b".repeat(64),
+			receivedAtIso: NOW.toISOString(),
+		});
+		expect(freshRecord).toMatchObject({
+			kind: "duplicate",
+			delivery: { status: "processed", attemptCount: 1 },
 		});
 		expect(
 			await f.commerce.listClassEntitlements({

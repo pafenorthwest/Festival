@@ -153,12 +153,17 @@ async function checkExistingOrderDecisionReplay(
 		}),
 	);
 	if (classEntitlementInputs.length === 0 || existingClasses.every(Boolean)) {
-		await tx.unsafe(
-			`UPDATE ${schema}.shopify_webhook_deliveries SET status = 'processed', failure_category = NULL, failure_stage = NULL, failure_code = NULL, shopify_request_id = NULL, failed_at = NULL, processed_at = NOW() WHERE id = $1`,
-			[input.deliveryId],
-		);
+		const existingDecision = decisionFromRow(existingRow);
+		if (
+			!(input.deferDeliveryCompletion && existingDecision.status === "approved")
+		) {
+			await tx.unsafe(
+				`UPDATE ${schema}.shopify_webhook_deliveries SET status = 'processed', failure_category = NULL, failure_stage = NULL, failure_code = NULL, shopify_request_id = NULL, failed_at = NULL, processing_started_at = NULL, processed_at = NOW() WHERE id = $1`,
+				[input.deliveryId],
+			);
+		}
 		return {
-			decision: decisionFromRow(existingRow),
+			decision: existingDecision,
 			classEntitlement: existingClasses[0] ?? undefined,
 			classEntitlements: existingClasses.filter(
 				(item): item is ClassEntitlement => Boolean(item),
@@ -189,10 +194,15 @@ async function checkCorrelatedOrderReplay(
 	) {
 		return undefined;
 	}
-	await tx.unsafe(
-		`UPDATE ${schema}.shopify_webhook_deliveries SET status = 'processed', failure_category = NULL, failure_stage = NULL, failure_code = NULL, shopify_request_id = NULL, failed_at = NULL, processing_started_at = NULL, processed_at = NOW() WHERE id = $1`,
-		[input.deliveryId],
-	);
+	const correlatedDecision = decisionFromRow(correlatedRows[0]);
+	if (
+		!(input.deferDeliveryCompletion && correlatedDecision.status === "approved")
+	) {
+		await tx.unsafe(
+			`UPDATE ${schema}.shopify_webhook_deliveries SET status = 'processed', failure_category = NULL, failure_stage = NULL, failure_code = NULL, shopify_request_id = NULL, failed_at = NULL, processing_started_at = NULL, processed_at = NOW() WHERE id = $1`,
+			[input.deliveryId],
+		);
+	}
 	const existingClass = input.decision.shopifyOrderLineGid
 		? await findClassByLine(
 				input.decision.organizationId,
@@ -200,7 +210,7 @@ async function checkCorrelatedOrderReplay(
 			)
 		: null;
 	return {
-		decision: decisionFromRow(correlatedRows[0]),
+		decision: correlatedDecision,
 		classEntitlement: existingClass ?? undefined,
 		existing: true,
 	};
@@ -263,6 +273,7 @@ async function persistDecisionAndDeliveryTx(
 	finalDecision: FinalizeDecisionInput["decision"],
 	execution: CheckoutExecutionRow | undefined,
 	deliveryId: string,
+	deferDeliveryCompletion?: boolean,
 ): Promise<Record<string, unknown>> {
 	const decisionRows = existingDecisionId
 		? ((await tx.unsafe(
@@ -292,10 +303,12 @@ async function persistDecisionAndDeliveryTx(
 				],
 			)) as Array<Record<string, unknown>>);
 	await updateExecutionAndIntentTx(tx, schema, finalDecision, execution);
-	await tx.unsafe(
-		`UPDATE ${schema}.shopify_webhook_deliveries SET status = 'processed', failure_category = NULL, failure_stage = NULL, failure_code = NULL, shopify_request_id = NULL, failed_at = NULL, processing_started_at = NULL, processed_at = NOW() WHERE id = $1`,
-		[deliveryId],
-	);
+	if (!(deferDeliveryCompletion && finalDecision.status === "approved")) {
+		await tx.unsafe(
+			`UPDATE ${schema}.shopify_webhook_deliveries SET status = 'processed', failure_category = NULL, failure_stage = NULL, failure_code = NULL, shopify_request_id = NULL, failed_at = NULL, processing_started_at = NULL, processed_at = NOW() WHERE id = $1`,
+			[deliveryId],
+		);
+	}
 	return decisionRows[0];
 }
 
@@ -402,6 +415,7 @@ async function persistFinalizedEntitiesTx(
 		prepared.decision,
 		guarded.execution,
 		input.deliveryId,
+		input.deferDeliveryCompletion,
 	);
 	return {
 		decision: decisionFromRow(decisionRow),

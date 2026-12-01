@@ -11,6 +11,7 @@ import type {
 	TeacherProfileRecord,
 } from "@festival/common";
 import solidPreset from "babel-preset-solid";
+import { createSignal, Show } from "solid-js";
 import { createRenderer } from "solid-js/universal";
 import TypeScript from "typescript";
 import {
@@ -801,9 +802,13 @@ describe("CustomerTeacherDirectoryCard role division controls", () => {
 		));
 });
 
+type ContactPageFn = (p: {
+	slug: string;
+	followUpDelaysMs?: readonly number[];
+}) => DNode;
 const contactPageMod = (await import(
 	"@solid-dom/pages/CustomerAccountContactPage.tsx"
-)) as Record<string, PageFn>;
+)) as Record<string, ContactPageFn>;
 const ContactPage = contactPageMod.CustomerAccountContactPage;
 
 describe("CustomerAccountContactPage profile reload on return", () => {
@@ -1033,4 +1038,437 @@ it("keeps an unsaved contact draft out of the next authenticated account", async
 		g.document = prevDoc;
 		globalThis.fetch = prevFetch;
 	}
+});
+
+describe("CustomerAccountContactPage post-checkout reconciliation", () => {
+	it("reconciles updated profile on bounded follow-up after return when initial return read is stale and stops polling", async () => {
+		const g = globalThis as { window?: unknown; document?: unknown };
+		const prevWin = g.window;
+		const prevDoc = g.document;
+		const prevFetch = globalThis.fetch;
+		const preCheckoutProfile = {
+			name: "",
+			email: "",
+			phone: "",
+			mailingAddress: null,
+			updatedAtIso: "2026-09-21T18:00:00.000Z",
+		};
+		const postCheckoutProfile = {
+			name: "Jordan Checkout",
+			email: "jordan@example.com",
+			phone: "+12065550199",
+			mailingAddress: {
+				line1: "789 Checkout Way",
+				city: "Seattle",
+				region: "WA",
+				postalCode: "98109",
+				countryCode: "US",
+			},
+			updatedAtIso: "2026-09-21T18:02:00.000Z",
+		};
+		let profilePayload = preCheckoutProfile;
+		let profileReads = 0;
+		const { win, docRoot, mount } = createEnv("", []);
+		const doc = Object.assign(new EventTarget(), {
+			visibilityState: "visible",
+		});
+		const mockFetch = (async (input: string | URL | Request) => {
+			const u = String(input);
+			if (u.endsWith("/customer/session")) {
+				return Response.json({
+					session: { authenticated: true, csrfToken: "csrf-followup" },
+				});
+			}
+			if (u.endsWith("/customer/profile")) {
+				profileReads += 1;
+				return Response.json({ profile: profilePayload });
+			}
+			throw new Error(`Unexpected URL: ${u}`);
+		}) as typeof fetch;
+		g.window = Object.assign(win, { fetch: mockFetch });
+		g.document = doc;
+		globalThis.fetch = mockFetch;
+		const dispose = solidDom.render(
+			() =>
+				solidDom.createComponent(ContactPage, {
+					slug: "pafe",
+					followUpDelaysMs: [25, 25, 25],
+				}),
+			mount,
+		);
+		try {
+			await flushUi();
+			const inputs = () => queryAll(docRoot, "input");
+			expect(inputs()[0]?.props.value).toBe("");
+
+			// Return event fires before async backend checkout write completes.
+			win.dispatchEvent(new Event("focus"));
+			await flushUi();
+			expect(inputs()[0]?.props.value).toBe("");
+
+			// Async checkout write finishes; bounded follow-up picks it up without another event.
+			profilePayload = postCheckoutProfile;
+			await new Promise<void>((r) => setTimeout(r, 60));
+			expect(inputs()[0]?.props.value).toBe("Jordan Checkout");
+			expect(inputs()[1]?.props.value).toBe("jordan@example.com");
+			expect(inputs()[2]?.props.value).toBe("+12065550199");
+
+			// Polling stops once profile updates.
+			const readsAfterUpdate = profileReads;
+			await new Promise<void>((r) => setTimeout(r, 70));
+			expect(profileReads).toBe(readsAfterUpdate);
+		} finally {
+			dispose();
+			g.window = prevWin;
+			g.document = prevDoc;
+			globalThis.fetch = prevFetch;
+		}
+	});
+
+	it("does not overwrite dirty edits during follow-up window and cleans up timers on unmount", async () => {
+		const g = globalThis as { window?: unknown; document?: unknown };
+		const prevWin = g.window;
+		const prevDoc = g.document;
+		const prevFetch = globalThis.fetch;
+		let profilePayload = {
+			name: "Initial Name",
+			email: "initial@example.com",
+			phone: "+12065550100",
+			mailingAddress: null,
+			updatedAtIso: "2026-09-21T18:00:00.000Z",
+		};
+		let profileReads = 0;
+		const { win, docRoot, mount } = createEnv("", []);
+		const doc = Object.assign(new EventTarget(), {
+			visibilityState: "visible",
+		});
+		const mockFetch = (async (input: string | URL | Request) => {
+			const u = String(input);
+			if (u.endsWith("/customer/session")) {
+				return Response.json({
+					session: { authenticated: true, csrfToken: "csrf-dirty" },
+				});
+			}
+			if (u.endsWith("/customer/profile")) {
+				profileReads += 1;
+				return Response.json({ profile: profilePayload });
+			}
+			throw new Error(`Unexpected URL: ${u}`);
+		}) as typeof fetch;
+		g.window = Object.assign(win, { fetch: mockFetch });
+		g.document = doc;
+		globalThis.fetch = mockFetch;
+		const dispose = solidDom.render(
+			() =>
+				solidDom.createComponent(ContactPage, {
+					slug: "pafe",
+					followUpDelaysMs: [30, 30, 30],
+				}),
+			mount,
+		);
+		try {
+			await flushUi();
+			const inputs = () => queryAll(docRoot, "input");
+			expect(inputs()[0]?.props.value).toBe("Initial Name");
+
+			win.dispatchEvent(
+				Object.assign(new Event("pageshow"), { persisted: true }),
+			);
+			await flushUi();
+
+			// User edits form during follow-up window; backend updates concurrently.
+			const nameInput = inputs()[0];
+			if (!nameInput) throw new Error("Missing name input");
+			const inputEv = new Event("input");
+			Object.defineProperty(inputEv, "currentTarget", {
+				value: { value: "User Typed Draft" },
+			});
+			(nameInput.props.onInput as (e: Event) => void)(inputEv);
+			const readsWhenDirty = profileReads;
+			profilePayload = {
+				...profilePayload,
+				name: "Backend Overwrite Attempt",
+				updatedAtIso: "2026-09-21T18:05:00.000Z",
+			};
+
+			await new Promise<void>((r) => setTimeout(r, 80));
+			expect(inputs()[0]?.props.value).toBe("User Typed Draft");
+			expect(profileReads).toBe(readsWhenDirty);
+
+			// Unmount cleans up any timers on a fresh instance with pending follow-ups.
+			dispose();
+			const { docRoot: root2, mount: mount2 } = createEnv("", []);
+			const readsBeforeSecondMount = profileReads;
+			const dispose2 = solidDom.render(
+				() =>
+					solidDom.createComponent(ContactPage, {
+						slug: "pafe",
+						followUpDelaysMs: [35, 35, 35],
+					}),
+				mount2,
+			);
+			await flushUi();
+			expect(queryAll(root2, "input")[0]?.props.value).toBe(
+				"Backend Overwrite Attempt",
+			);
+			const readsAtUnmount = profileReads;
+			expect(readsAtUnmount).toBeGreaterThan(readsBeforeSecondMount);
+			dispose2();
+			await new Promise<void>((r) => setTimeout(r, 90));
+			expect(profileReads).toBe(readsAtUnmount);
+		} finally {
+			dispose();
+			g.window = prevWin;
+			g.document = prevDoc;
+			globalThis.fetch = prevFetch;
+		}
+	});
+
+	it("does not drop return refresh while earlier profile read is in-flight and refreshes when pending checkout clears", async () => {
+		const { FestivalShellProvider } = (await import(
+			"@solid-dom/app/FestivalShellContext.tsx"
+		)) as typeof import("../src/app/FestivalShellContext.js");
+		const { CustomerIdentityProvider } = (await import(
+			"@solid-dom/domains/customer/CustomerIdentityContext.tsx"
+		)) as typeof import("../src/domains/customer/CustomerIdentityContext.js");
+		const g = globalThis as { window?: unknown; document?: unknown };
+		const prevWin = g.window;
+		const prevDoc = g.document;
+		const prevFetch = globalThis.fetch;
+		const { win, docRoot, mount } = createEnv("", []);
+		const doc = Object.assign(new EventTarget(), {
+			visibilityState: "visible",
+		});
+		const shell = {
+			route: () => ({ kind: "org-customer-account-contact", slug: "pafe" }),
+			parentRegistration: { bindSession() {} },
+		} as unknown as Parameters<typeof FestivalShellProvider>[0]["value"];
+
+		let pendingCheckoutPayload: Record<string, unknown> | null = {
+			recoveryReference: "rec-1",
+			resumeAllowed: true,
+			status: "pending",
+		};
+		let pendingCheckoutGate: Promise<void> | undefined;
+		let profileCall = 0;
+		let releaseFirstProfile = () => {};
+		const firstProfileGate = new Promise<void>((r) => {
+			releaseFirstProfile = r;
+		});
+		let currentProfile = {
+			name: "After Checkout",
+			email: "after@example.com",
+			phone: "+12065550111",
+			mailingAddress: null,
+			updatedAtIso: "2026-09-21T18:10:00.000Z",
+		};
+		const mockFetch = (async (input: string | URL | Request) => {
+			const u = String(input);
+			if (u.endsWith("/customer/session")) {
+				return Response.json({
+					session: { authenticated: true, csrfToken: "csrf-pending" },
+				});
+			}
+			if (u.endsWith("/customer/pending-checkout")) {
+				if (pendingCheckoutGate) await pendingCheckoutGate;
+				return Response.json({ checkout: pendingCheckoutPayload });
+			}
+			if (u.endsWith("/customer/profile")) {
+				profileCall += 1;
+				if (profileCall === 1) {
+					await firstProfileGate;
+					return Response.json({
+						profile: {
+							name: "Stale Slow Response",
+							email: "stale@example.com",
+							phone: "",
+							mailingAddress: null,
+							updatedAtIso: "2026-09-21T17:00:00.000Z",
+						},
+					});
+				}
+				return Response.json({ profile: currentProfile });
+			}
+			throw new Error(`Unexpected URL: ${u}`);
+		}) as typeof fetch;
+		g.window = Object.assign(win, { fetch: mockFetch });
+		g.document = doc;
+		globalThis.fetch = mockFetch;
+
+		const dispose = solidDom.render(
+			() =>
+				solidDom.createComponent(FestivalShellProvider, {
+					value: shell,
+					get children() {
+						return solidDom.createComponent(CustomerIdentityProvider, {
+							get children() {
+								return solidDom.createComponent(ContactPage, {
+									slug: "pafe",
+									followUpDelaysMs: [],
+								});
+							},
+						});
+					},
+				}),
+			mount,
+		);
+		try {
+			await flushUi();
+			// First profile read is still in-flight; focus return must not be dropped.
+			win.dispatchEvent(new Event("focus"));
+			await flushUi();
+			const inputs = () => queryAll(docRoot, "input");
+			expect(inputs()[0]?.props.value).toBe("After Checkout");
+
+			// Late resolution of the superseded first read must not overwrite newer data.
+			releaseFirstProfile();
+			await flushUi();
+			expect(inputs()[0]?.props.value).toBe("After Checkout");
+
+			// Pending checkout clearing asynchronously triggers a clean profile refresh
+			// even after the focus-triggered profile read already returned stale data.
+			let releasePendingCheckout = () => {};
+			pendingCheckoutGate = new Promise<void>((r) => {
+				releasePendingCheckout = r;
+			});
+			pendingCheckoutPayload = null;
+			win.dispatchEvent(new Event("focus"));
+			await flushUi();
+			expect(inputs()[0]?.props.value).toBe("After Checkout");
+
+			currentProfile = {
+				...currentProfile,
+				name: "Cleared Checkout Profile",
+				updatedAtIso: "2026-09-21T18:15:00.000Z",
+			};
+			pendingCheckoutGate = undefined;
+			releasePendingCheckout();
+			await flushUi();
+			expect(inputs()[0]?.props.value).toBe("Cleared Checkout Profile");
+		} finally {
+			releaseFirstProfile();
+			dispose();
+			g.window = prevWin;
+			g.document = prevDoc;
+			globalThis.fetch = prevFetch;
+		}
+	});
+
+	it("refreshes contact profile when pending checkout clears after ContactPage mounts into an already-authenticated session", async () => {
+		const { FestivalShellProvider } = (await import(
+			"@solid-dom/app/FestivalShellContext.tsx"
+		)) as typeof import("../src/app/FestivalShellContext.js");
+		const { CustomerIdentityProvider, useOptionalCustomerIdentity } =
+			(await import(
+				"@solid-dom/domains/customer/CustomerIdentityContext.tsx"
+			)) as typeof import("../src/domains/customer/CustomerIdentityContext.js");
+		const g = globalThis as { window?: unknown; document?: unknown };
+		const prevWin = g.window;
+		const prevDoc = g.document;
+		const prevFetch = globalThis.fetch;
+		const { win, docRoot, mount } = createEnv("", []);
+		const doc = Object.assign(new EventTarget(), {
+			visibilityState: "visible",
+		});
+		const shell = {
+			route: () => ({ kind: "org-customer-account-contact", slug: "pafe" }),
+			parentRegistration: { bindSession() {} },
+		} as unknown as Parameters<typeof FestivalShellProvider>[0]["value"];
+
+		let pendingCheckoutPayload: Record<string, unknown> | null = {
+			recoveryReference: "rec-preexisting",
+			resumeAllowed: true,
+			status: "pending",
+		};
+		let currentProfile = {
+			name: "Before Checkout Clears",
+			email: "before@example.com",
+			phone: "+12065550122",
+			mailingAddress: null,
+			updatedAtIso: "2026-09-21T19:00:00.000Z",
+		};
+		const mockFetch = (async (input: string | URL | Request) => {
+			const u = String(input);
+			if (u.endsWith("/customer/session")) {
+				return Response.json({
+					session: { authenticated: true, csrfToken: "csrf-preexisting" },
+				});
+			}
+			if (u.endsWith("/customer/pending-checkout")) {
+				return Response.json({ checkout: pendingCheckoutPayload });
+			}
+			if (u.endsWith("/customer/profile")) {
+				return Response.json({ profile: currentProfile });
+			}
+			throw new Error(`Unexpected URL: ${u}`);
+		}) as typeof fetch;
+		g.window = Object.assign(win, { fetch: mockFetch });
+		g.document = doc;
+		globalThis.fetch = mockFetch;
+
+		const [showContact, setShowContact] = createSignal(false);
+		let identity: ReturnType<typeof useOptionalCustomerIdentity>;
+		const IdentityBridge = () => {
+			identity = useOptionalCustomerIdentity();
+			return solidDom.createComponent(Show, {
+				get when() {
+					return showContact();
+				},
+				get children() {
+					return solidDom.createComponent(ContactPage, {
+						slug: "pafe",
+						followUpDelaysMs: [],
+					});
+				},
+			});
+		};
+
+		const dispose = solidDom.render(
+			() =>
+				solidDom.createComponent(FestivalShellProvider, {
+					value: shell,
+					get children() {
+						return solidDom.createComponent(CustomerIdentityProvider, {
+							get children() {
+								return solidDom.createComponent(IdentityBridge, {});
+							},
+						});
+					},
+				}),
+			mount,
+		);
+		try {
+			await flushUi();
+			expect(identity?.customerSession().authenticated).toBe(true);
+			expect(identity?.pendingCheckout.checkout()).not.toBeNull();
+
+			// Mount ContactPage after session and pending checkout are already active.
+			setShowContact(true);
+			await flushUi();
+			const inputs = () => queryAll(docRoot, "input");
+			expect(inputs()[0]?.props.value).toBe("Before Checkout Clears");
+
+			// Clear pending checkout; ContactPage must refresh and display updated contact info.
+			currentProfile = {
+				name: "Updated After Preexisting Checkout",
+				email: "updated@example.com",
+				phone: "+12065550199",
+				mailingAddress: null,
+				updatedAtIso: "2026-09-21T19:05:00.000Z",
+			};
+			pendingCheckoutPayload = null;
+			await identity?.pendingCheckout.refresh();
+			await flushUi();
+			expect(inputs()[0]?.props.value).toBe(
+				"Updated After Preexisting Checkout",
+			);
+			expect(inputs()[1]?.props.value).toBe("updated@example.com");
+			expect(inputs()[2]?.props.value).toBe("+12065550199");
+		} finally {
+			dispose();
+			g.window = prevWin;
+			g.document = prevDoc;
+			globalThis.fetch = prevFetch;
+		}
+	});
 });

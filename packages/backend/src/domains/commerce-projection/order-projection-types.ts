@@ -110,6 +110,7 @@ export interface ResolveDecisionManuallyInput {
 
 export interface FinalizeDecisionInput {
 	deliveryId: string;
+	deferDeliveryCompletion?: boolean;
 	decision: Omit<
 		MembershipValidationDecision,
 		"id" | "createdAtIso" | "updatedAtIso"

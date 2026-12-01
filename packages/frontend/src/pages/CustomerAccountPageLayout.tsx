@@ -8,6 +8,7 @@ export function CustomerAccountPageLayout(props: {
 	slug: string;
 	children: (session: CustomerSessionProfile) => JSX.Element;
 	onAuthenticated?: (session: CustomerSessionProfile) => void;
+	onUnauthenticated?: () => void;
 }) {
 	const customerIdentity = useOptionalCustomerIdentity();
 	const [localSession, setLocalSession] =
@@ -20,7 +21,10 @@ export function CustomerAccountPageLayout(props: {
 		if (customerIdentity) {
 			const current = customerIdentity.customerSession();
 			if (!current.authenticated) {
-				lastAuthenticatedKey = null;
+				if (lastAuthenticatedKey !== null) {
+					lastAuthenticatedKey = null;
+					props.onUnauthenticated?.();
+				}
 				return;
 			}
 			const key = `${props.slug}:${current.csrfToken}`;
@@ -33,12 +37,20 @@ export function CustomerAccountPageLayout(props: {
 		setLocalLoading(true);
 		setLocalSession(null);
 		setLocalError("");
+		if (lastAuthenticatedKey !== null) {
+			lastAuthenticatedKey = null;
+			props.onUnauthenticated?.();
+		}
 		void getCustomerSession(props.slug)
 			.then((response) => {
 				if (!active) return;
 				if (response.session.authenticated) {
+					lastAuthenticatedKey = `${props.slug}:${response.session.csrfToken}`;
 					setLocalSession(response.session);
 					props.onAuthenticated?.(response.session);
+				} else if (lastAuthenticatedKey !== null) {
+					lastAuthenticatedKey = null;
+					props.onUnauthenticated?.();
 				}
 			})
 			.catch((error) => {

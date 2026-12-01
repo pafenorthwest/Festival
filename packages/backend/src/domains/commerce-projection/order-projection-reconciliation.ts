@@ -146,7 +146,11 @@ async function reconcileReclaimableDeliveries(
 	deps: ProjectionServiceDeps,
 	processDelivery: (deliveryId: string) => Promise<ProcessingResult>,
 	organizationId: string,
-): Promise<number> {
+): Promise<{
+	processedCount: number;
+	failedCount: number;
+	firstError?: unknown;
+}> {
 	const staleBeforeIso = new Date(
 		deps.now().getTime() - DELIVERY_PROCESSING_LEASE_MS,
 	).toISOString();
@@ -158,14 +162,22 @@ async function reconcileReclaimableDeliveries(
 		staleBeforeIso,
 	);
 	let processedCount = 0;
+	let failedCount = 0;
+	let firstError: unknown;
 	for (const delivery of reclaimable ?? []) {
-		const res = await processDelivery(delivery.id);
-		if (res === "processed") processedCount += 1;
-		if (res === "failed") {
-			throw new Error("A queued delivery could not be processed.");
+		try {
+			const res = await processDelivery(delivery.id);
+			if (res === "processed") processedCount += 1;
+			if (res === "failed") {
+				failedCount += 1;
+				firstError ??= new Error("A queued delivery could not be processed.");
+			}
+		} catch (error) {
+			failedCount += 1;
+			firstError ??= error;
 		}
 	}
-	return processedCount;
+	return { processedCount, failedCount, firstError };
 }
 
 async function recordReconciledOrderDelivery(
@@ -174,7 +186,7 @@ async function recordReconciledOrderDelivery(
 	organizationId: string,
 	verifiedShopDomain: string,
 	shopifyOrderGid: string,
-): Promise<{ discovered: number; processed: number }> {
+): Promise<{ discovered: number; processed: number; failed: boolean }> {
 	const recorded = await (
 		deps.commerce as Partial<ShopifyWebhookDeliveryRepository>
 	).recordDelivery?.({
@@ -190,14 +202,59 @@ async function recordReconciledOrderDelivery(
 	if (!recorded || recorded.kind === "conflict") {
 		throw new Error("Reconciliation delivery evidence conflicted.");
 	}
+	const discovered = recorded.kind === "accepted" ? 1 : 0;
 	const res = await processDelivery(recorded.delivery.id);
-	if (res === "failed") {
-		throw new Error("A reconciled order could not be processed.");
-	}
 	return {
-		discovered: recorded.kind === "accepted" ? 1 : 0,
+		discovered,
 		processed: res === "processed" ? 1 : 0,
+		failed: res === "failed",
 	};
+}
+
+async function reconcileDiscoveredOrders(
+	deps: ProjectionServiceDeps,
+	processDelivery: (deliveryId: string) => Promise<ProcessingResult>,
+	organizationId: string,
+): Promise<{
+	discoveredCount: number;
+	processedCount: number;
+	failedCount: number;
+	firstError?: unknown;
+}> {
+	const sinceIso = new Date(
+		deps.now().getTime() - RECONCILIATION_OVERLAP_MS,
+	).toISOString();
+	const context = await readAdminOrderContext(deps, organizationId);
+	const { value: orders } = await deps.orders.listPaidOrdersSince(
+		context,
+		sinceIso,
+		RECONCILIATION_LIMIT,
+	);
+	let discoveredCount = 0;
+	let processedCount = 0;
+	let failedCount = 0;
+	let firstError: unknown;
+	for (const order of orders) {
+		try {
+			const outcome = await recordReconciledOrderDelivery(
+				deps,
+				processDelivery,
+				organizationId,
+				context.verifiedShopDomain,
+				order.id,
+			);
+			discoveredCount += outcome.discovered;
+			processedCount += outcome.processed;
+			if (outcome.failed) {
+				failedCount += 1;
+				firstError ??= new Error("A reconciled order could not be processed.");
+			}
+		} catch (error) {
+			failedCount += 1;
+			firstError ??= error;
+		}
+	}
+	return { discoveredCount, processedCount, failedCount, firstError };
 }
 
 export async function reconcileOrganizationOrders(
@@ -209,30 +266,26 @@ export async function reconcileOrganizationOrders(
 	let discoveredCount = 0;
 	let processedCount = 0;
 	try {
-		processedCount += await reconcileReclaimableDeliveries(
+		const reclaimed = await reconcileReclaimableDeliveries(
 			deps,
 			processDelivery,
 			organizationId,
 		);
-		const sinceIso = new Date(
-			deps.now().getTime() - RECONCILIATION_OVERLAP_MS,
-		).toISOString();
-		const context = await readAdminOrderContext(deps, organizationId);
-		const { value: orders } = await deps.orders.listPaidOrdersSince(
-			context,
-			sinceIso,
-			RECONCILIATION_LIMIT,
+		processedCount += reclaimed.processedCount;
+		const discovered = await reconcileDiscoveredOrders(
+			deps,
+			processDelivery,
+			organizationId,
 		);
-		for (const order of orders) {
-			const outcome = await recordReconciledOrderDelivery(
-				deps,
-				processDelivery,
-				organizationId,
-				context.verifiedShopDomain,
-				order.id,
+		discoveredCount += discovered.discoveredCount;
+		processedCount += discovered.processedCount;
+		const totalFailed = reclaimed.failedCount + discovered.failedCount;
+		if (totalFailed > 0) {
+			throw (
+				reclaimed.firstError ??
+				discovered.firstError ??
+				new Error("Shopify order reconciliation failed.")
 			);
-			discoveredCount += outcome.discovered;
-			processedCount += outcome.processed;
 		}
 		await deps.commerce.recordReconciliationRun({
 			organizationId,

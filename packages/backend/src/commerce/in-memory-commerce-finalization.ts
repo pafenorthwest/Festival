@@ -66,7 +66,9 @@ async function checkOrderReplay(
 	if (classInputs.length > 0 && !existingClasses.every(Boolean))
 		return undefined;
 	await resolveTerminalIntent(state, existing);
-	markDeliveryProcessedInStore(state, input.deliveryId);
+	if (!(input.deferDeliveryCompletion && existing.status === "approved")) {
+		markDeliveryProcessedInStore(state, input.deliveryId);
+	}
 	return {
 		decision: { ...existing },
 		classEntitlement: existingClasses[0] ?? undefined,
@@ -87,7 +89,9 @@ async function checkIndexReplay(
 		const existing = state.decisions.get(indexKey);
 		if (!existing) throw new Error(errMsg);
 		await resolveTerminalIntent(state, existing);
-		markDeliveryProcessedInStore(state, input.deliveryId);
+		if (!(input.deferDeliveryCompletion && existing.status === "approved")) {
+			markDeliveryProcessedInStore(state, input.deliveryId);
+		}
 		const lineId = input.decision.shopifyOrderLineGid
 			? state.classEntitlementsByLine.get(
 					`${input.decision.organizationId}\u0000${input.decision.shopifyOrderLineGid}`,
@@ -216,7 +220,9 @@ async function finalizeDecisionInternal(
 			orderKey,
 		);
 	await resolveTerminalIntent(state, decision);
-	markDeliveryProcessedInStore(state, input.deliveryId);
+	if (!(input.deferDeliveryCompletion && decision.status === "approved")) {
+		markDeliveryProcessedInStore(state, input.deliveryId);
+	}
 	return {
 		decision: { ...decision },
 		grant,
@@ -280,7 +286,11 @@ export async function finalizeDecisionInStore(
 	const pending = state.finalizations.get(key);
 	if (pending) {
 		const res = await pending;
-		markDeliveryProcessedInStore(state, rawInput.deliveryId);
+		if (
+			!(rawInput.deferDeliveryCompletion && res.decision.status === "approved")
+		) {
+			markDeliveryProcessedInStore(state, rawInput.deliveryId);
+		}
 		return { ...res, existing: true };
 	}
 	const work = withInMemoryCapacityLock(() =>
