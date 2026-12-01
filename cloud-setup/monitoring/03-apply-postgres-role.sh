@@ -73,18 +73,14 @@ echo "Applying $sql_file to $postgres_container (database: $postgres_db)..."
 )
 
 echo "Verifying least-privilege access for role festival_monitor..."
-(
-  export PGPASSWORD="$FESTIVAL_MONITOR_PASSWORD"
-  docker exec -e PGPASSWORD "$postgres_container" \
-    psql -X -U festival_monitor -d "$postgres_db" \
-    -v ON_ERROR_STOP=1 \
-    -c "SELECT * FROM monitoring.operational_counts();"
-)
+PGPASSWORD="$FESTIVAL_MONITOR_PASSWORD" docker exec -e PGPASSWORD "$postgres_container" \
+  psql -X -U festival_monitor -d "$postgres_db" \
+  -v ON_ERROR_STOP=1 \
+  -c "SELECT * FROM monitoring.operational_counts();"
 
 set +e
 deny_output="$(
-  export PGPASSWORD="$FESTIVAL_MONITOR_PASSWORD"
-  docker exec -e PGPASSWORD "$postgres_container" \
+  PGPASSWORD="$FESTIVAL_MONITOR_PASSWORD" docker exec -e PGPASSWORD "$postgres_container" \
     psql -X -U festival_monitor -d "$postgres_db" \
     -v ON_ERROR_STOP=1 \
     -c "SELECT 1 FROM orgs.organizations LIMIT 1;" 2>&1
