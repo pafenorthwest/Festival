@@ -800,3 +800,120 @@ describe("CustomerTeacherDirectoryCard role division controls", () => {
 			},
 		));
 });
+
+const contactPageMod = (await import(
+	"@solid-dom/pages/CustomerAccountContactPage.tsx"
+)) as Record<string, PageFn>;
+const ContactPage = contactPageMod.CustomerAccountContactPage;
+
+describe("CustomerAccountContactPage profile reload on return", () => {
+	it("reloads profile on pageshow, focus, and visibilitychange without overwriting unsaved edits", async () => {
+		const g = globalThis as { window?: unknown; document?: unknown };
+		const prevWin = g.window;
+		const prevDoc = g.document;
+		const prevFetch = globalThis.fetch;
+		let profilePayload = {
+			name: "",
+			email: "",
+			phone: "",
+			mailingAddress: null as null | {
+				line1: string;
+				line2?: string;
+				city: string;
+				region: string;
+				postalCode: string;
+				countryCode: string;
+			},
+			updatedAtIso: "2026-09-21T18:00:00.000Z",
+		};
+		let profileReads = 0;
+		const { win, docRoot, mount } = createEnv("", []);
+		const doc = Object.assign(new EventTarget(), {
+			visibilityState: "visible",
+		});
+		const mockFetch = (async (input: string | URL | Request) => {
+			const u = String(input);
+			if (u.endsWith("/customer/session")) {
+				return Response.json({
+					session: { authenticated: true, csrfToken: "csrf-contact" },
+				});
+			}
+			if (u.endsWith("/customer/profile")) {
+				profileReads += 1;
+				return Response.json({ profile: profilePayload });
+			}
+			throw new Error(`Unexpected URL: ${u}`);
+		}) as typeof fetch;
+		g.window = Object.assign(win, { fetch: mockFetch });
+		g.document = doc;
+		globalThis.fetch = mockFetch;
+		const dispose = solidDom.render(
+			() => solidDom.createComponent(ContactPage, { slug: "pafe" }),
+			mount,
+		);
+		try {
+			await flushUi();
+			expect(profileReads).toBe(1);
+			const inputs = () => queryAll(docRoot, "input");
+			expect(inputs()[0]?.props.value).toBe("");
+
+			profilePayload = {
+				name: "Alex Parent",
+				email: "alex.parent@example.com",
+				phone: "+12065550101",
+				mailingAddress: {
+					line1: "456 Billing Ave",
+					city: "Seattle",
+					region: "WA",
+					postalCode: "98101",
+					countryCode: "US",
+				},
+				updatedAtIso: "2026-09-21T18:05:00.000Z",
+			};
+			win.dispatchEvent(
+				Object.assign(new Event("pageshow"), { persisted: true }),
+			);
+			await flushUi();
+			expect(profileReads).toBeGreaterThan(1);
+			expect(inputs()[0]?.props.value).toBe("Alex Parent");
+			expect(inputs()[1]?.props.value).toBe("alex.parent@example.com");
+
+			const readsAfterPageShow = profileReads;
+			profilePayload = { ...profilePayload, name: "Alex Focus" };
+			win.dispatchEvent(new Event("focus"));
+			await flushUi();
+			expect(profileReads).toBeGreaterThan(readsAfterPageShow);
+			expect(inputs()[0]?.props.value).toBe("Alex Focus");
+
+			const readsAfterFocus = profileReads;
+			profilePayload = { ...profilePayload, name: "Alex Visible" };
+			doc.dispatchEvent(new Event("visibilitychange"));
+			await flushUi();
+			expect(profileReads).toBeGreaterThan(readsAfterFocus);
+			expect(inputs()[0]?.props.value).toBe("Alex Visible");
+
+			const nameInput = inputs()[0];
+			if (!nameInput) throw new Error("Missing name input");
+			const inputEv = new Event("input");
+			Object.defineProperty(inputEv, "currentTarget", {
+				value: { value: "Unsaved Draft" },
+			});
+			(nameInput.props.onInput as ((e: Event) => void) | undefined)?.(inputEv);
+			expect(inputs()[0]?.props.value).toBe("Unsaved Draft");
+
+			profilePayload = { ...profilePayload, name: "Server Overwrite" };
+			win.dispatchEvent(
+				Object.assign(new Event("pageshow"), { persisted: true }),
+			);
+			win.dispatchEvent(new Event("focus"));
+			doc.dispatchEvent(new Event("visibilitychange"));
+			await flushUi();
+			expect(inputs()[0]?.props.value).toBe("Unsaved Draft");
+		} finally {
+			dispose();
+			g.window = prevWin;
+			g.document = prevDoc;
+			globalThis.fetch = prevFetch;
+		}
+	});
+});

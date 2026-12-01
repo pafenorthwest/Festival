@@ -1190,6 +1190,125 @@ describe("ShopifyAdminApiClient", () => {
 		expect(profileQuery).toContain("shippingAddress");
 	});
 
+	it("maps digital order email, phone, and billingAddress when shippingAddress and customer fields are blank", async () => {
+		let profileQuery = "";
+		const client = new ShopifyAdminApiClient({
+			fetch: async (input, init) => {
+				if (input.toString().endsWith("/admin/oauth/access_token")) {
+					return Response.json({
+						access_token: "read-orders-token",
+						expires_in: 3600,
+						scope: "read_orders",
+					});
+				}
+				profileQuery = JSON.parse(String(init?.body)).query;
+				return Response.json({
+					data: {
+						order: {
+							email: "alex.parent@example.com",
+							phone: "+12065550101",
+							shippingAddress: null,
+							billingAddress: {
+								firstName: "Alex",
+								lastName: "Parent",
+								address1: "456 Billing Ave",
+								address2: "Apt 2B",
+								city: "Seattle",
+								province: "WA",
+								zip: "98101",
+								countryCodeV2: "US",
+							},
+							customer: {
+								firstName: null,
+								lastName: null,
+								email: null,
+								phone: null,
+								defaultAddress: null,
+							},
+						},
+					},
+				});
+			},
+		});
+
+		await expect(
+			client.readOrderCustomerProfileByGid(
+				{ ...operationContext, capability: "read_orders" },
+				"gid://shopify/Order/2",
+			),
+		).resolves.toMatchObject({
+			value: {
+				name: "Alex Parent",
+				email: "alex.parent@example.com",
+				phone: "+12065550101",
+				mailingAddress: {
+					line1: "456 Billing Ave",
+					line2: "Apt 2B",
+					city: "Seattle",
+					region: "WA",
+					postalCode: "98101",
+					countryCode: "US",
+				},
+			},
+		});
+		expect(profileQuery).toContain("billingAddress");
+		expect(profileQuery).toContain("email");
+		expect(profileQuery).toContain("phone");
+	});
+
+	it("maps a minimal MM name from order billingAddress when customer fields are blank", async () => {
+		const client = new ShopifyAdminApiClient({
+			fetch: async (input) => {
+				if (input.toString().endsWith("/admin/oauth/access_token")) {
+					return Response.json({
+						access_token: "read-orders-token",
+						expires_in: 3600,
+						scope: "read_orders",
+					});
+				}
+				return Response.json({
+					data: {
+						order: {
+							email: "mm.parent@example.com",
+							phone: "+12065550102",
+							shippingAddress: null,
+							billingAddress: {
+								firstName: "MM",
+								lastName: "",
+								address1: "789 Minimal Rd",
+								city: "Tacoma",
+								province: "WA",
+								zip: "98402",
+								countryCodeV2: "US",
+							},
+							customer: null,
+						},
+					},
+				});
+			},
+		});
+
+		await expect(
+			client.readOrderCustomerProfileByGid(
+				{ ...operationContext, capability: "read_orders" },
+				"gid://shopify/Order/3",
+			),
+		).resolves.toMatchObject({
+			value: {
+				name: "MM",
+				email: "mm.parent@example.com",
+				phone: "+12065550102",
+				mailingAddress: {
+					line1: "789 Minimal Rd",
+					city: "Tacoma",
+					region: "WA",
+					postalCode: "98402",
+					countryCode: "US",
+				},
+			},
+		});
+	});
+
 	it("fails closed before transport for an unauthorized or malformed order read", async () => {
 		let fetchCalls = 0;
 		const client = new ShopifyAdminApiClient({

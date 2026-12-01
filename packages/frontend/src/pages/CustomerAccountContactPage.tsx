@@ -1,8 +1,36 @@
 import type { UpdateCustomerProfileInput } from "@festival/common";
-import { createSignal, Show } from "solid-js";
+import { createSignal, onCleanup, onMount, Show } from "solid-js";
 import { Button } from "../components/Button.js";
 import { getCustomerProfile, updateCustomerProfile } from "../lib/api.js";
 import { CustomerAccountPageLayout } from "./CustomerAccountPageLayout.js";
+
+function toProfileForm(current: {
+	name?: string | null;
+	email?: string | null;
+	mailingAddress?: {
+		line1?: string | null;
+		line2?: string | null;
+		city?: string | null;
+		region?: string | null;
+		postalCode?: string | null;
+		countryCode?: string | null;
+	} | null;
+	phone?: string | null;
+}): UpdateCustomerProfileInput {
+	return {
+		name: current.name ?? "",
+		email: current.email ?? "",
+		mailingAddress: {
+			line1: current.mailingAddress?.line1 ?? "",
+			line2: current.mailingAddress?.line2 ?? "",
+			city: current.mailingAddress?.city ?? "",
+			region: current.mailingAddress?.region ?? "",
+			postalCode: current.mailingAddress?.postalCode ?? "",
+			countryCode: current.mailingAddress?.countryCode ?? "",
+		},
+		phone: current.phone ?? "",
+	};
+}
 
 export function CustomerAccountContactPage(props: { slug: string }) {
 	const [profile, setProfile] = createSignal<UpdateCustomerProfileInput>({
@@ -22,25 +50,71 @@ export function CustomerAccountContactPage(props: { slug: string }) {
 	const [error, setError] = createSignal("");
 	const [status, setStatus] = createSignal("");
 	let csrfToken = "";
+	let authenticated = false;
+	let dirty = false;
+	let loadingProfile = false;
 	let form: HTMLFormElement | undefined;
 
 	async function loadProfile() {
-		const profileResponse = await getCustomerProfile(props.slug);
-		const current = profileResponse.profile;
-		setProfile({
-			name: current.name ?? "",
-			email: current.email ?? "",
-			mailingAddress: {
-				line1: current.mailingAddress?.line1 ?? "",
-				line2: current.mailingAddress?.line2 ?? "",
-				city: current.mailingAddress?.city ?? "",
-				region: current.mailingAddress?.region ?? "",
-				postalCode: current.mailingAddress?.postalCode ?? "",
-				countryCode: current.mailingAddress?.countryCode ?? "",
-			},
-			phone: current.phone ?? "",
-		});
+		loadingProfile = true;
+		try {
+			const profileResponse = await getCustomerProfile(props.slug);
+			if (dirty) return;
+			setProfile(toProfileForm(profileResponse.profile));
+			dirty = false;
+		} finally {
+			loadingProfile = false;
+		}
 	}
+
+	function reloadProfileIfClean() {
+		if (!authenticated || dirty || savingProfile() || loadingProfile) return;
+		void loadProfile().catch((err) => setError((err as Error).message));
+	}
+
+	function updateField(field: "name" | "email" | "phone", value: string) {
+		dirty = true;
+		setProfile((current) => ({ ...current, [field]: value }));
+	}
+
+	function updateMailingField(
+		field: keyof UpdateCustomerProfileInput["mailingAddress"],
+		value: string,
+	) {
+		dirty = true;
+		setProfile((current) => ({
+			...current,
+			mailingAddress: {
+				...current.mailingAddress,
+				[field]: value,
+			},
+		}));
+	}
+
+	onMount(() => {
+		const handleVisibilityChange = () => {
+			if (document.visibilityState === "visible") reloadProfileIfClean();
+		};
+		if (typeof window !== "undefined") {
+			window.addEventListener("pageshow", reloadProfileIfClean);
+			window.addEventListener("focus", reloadProfileIfClean);
+		}
+		if (typeof document !== "undefined") {
+			document.addEventListener("visibilitychange", handleVisibilityChange);
+		}
+		onCleanup(() => {
+			if (typeof window !== "undefined") {
+				window.removeEventListener("pageshow", reloadProfileIfClean);
+				window.removeEventListener("focus", reloadProfileIfClean);
+			}
+			if (typeof document !== "undefined") {
+				document.removeEventListener(
+					"visibilitychange",
+					handleVisibilityChange,
+				);
+			}
+		});
+	});
 
 	async function saveProfile() {
 		setError("");
@@ -52,20 +126,8 @@ export function CustomerAccountContactPage(props: { slug: string }) {
 				csrfToken,
 				profile(),
 			);
-			const current = response.profile;
-			setProfile({
-				name: current.name ?? "",
-				email: current.email ?? "",
-				mailingAddress: {
-					line1: current.mailingAddress?.line1 ?? "",
-					line2: current.mailingAddress?.line2 ?? "",
-					city: current.mailingAddress?.city ?? "",
-					region: current.mailingAddress?.region ?? "",
-					postalCode: current.mailingAddress?.postalCode ?? "",
-					countryCode: current.mailingAddress?.countryCode ?? "",
-				},
-				phone: current.phone ?? "",
-			});
+			setProfile(toProfileForm(response.profile));
+			dirty = false;
 			setStatus("Profile saved in Festival.");
 		} catch (error) {
 			setError((error as Error).message);
@@ -79,6 +141,7 @@ export function CustomerAccountContactPage(props: { slug: string }) {
 			slug={props.slug}
 			onAuthenticated={(session) => {
 				csrfToken = session.csrfToken;
+				authenticated = true;
 				void loadProfile().catch((error) => setError((error as Error).message));
 			}}
 		>
@@ -104,10 +167,7 @@ export function CustomerAccountContactPage(props: { slug: string }) {
 								required
 								value={profile().name}
 								onInput={(event) =>
-									setProfile((current) => ({
-										...current,
-										name: event.currentTarget.value,
-									}))
+									updateField("name", event.currentTarget.value)
 								}
 							/>
 						</label>
@@ -118,10 +178,7 @@ export function CustomerAccountContactPage(props: { slug: string }) {
 								required
 								value={profile().email}
 								onInput={(event) =>
-									setProfile((current) => ({
-										...current,
-										email: event.currentTarget.value,
-									}))
+									updateField("email", event.currentTarget.value)
 								}
 							/>
 						</label>
@@ -132,10 +189,7 @@ export function CustomerAccountContactPage(props: { slug: string }) {
 								required
 								value={profile().phone}
 								onInput={(event) =>
-									setProfile((current) => ({
-										...current,
-										phone: event.currentTarget.value,
-									}))
+									updateField("phone", event.currentTarget.value)
 								}
 							/>
 						</label>
@@ -158,13 +212,7 @@ export function CustomerAccountContactPage(props: { slug: string }) {
 										maxlength={field === "countryCode" ? 2 : undefined}
 										value={profile().mailingAddress[field] ?? ""}
 										onInput={(event) =>
-											setProfile((current) => ({
-												...current,
-												mailingAddress: {
-													...current.mailingAddress,
-													[field]: event.currentTarget.value,
-												},
-											}))
+											updateMailingField(field, event.currentTarget.value)
 										}
 									/>
 								</label>

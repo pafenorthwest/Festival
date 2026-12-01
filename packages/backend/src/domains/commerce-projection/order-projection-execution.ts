@@ -9,7 +9,7 @@ import {
 	buildReviewOrRejectStatus,
 	type ProjectionCommercePort,
 	type ProjectionServiceDeps,
-	projectConsentedCustomerProfile,
+	projectConsentedCustomerProfileAfterFinalization,
 	validateMembershipPurchase,
 } from "./membership-order-projection-validator.js";
 import {
@@ -145,7 +145,7 @@ export async function processMembershipDelivery(
 		},
 		projection,
 	);
-	await projectConsentedCustomerProfile(
+	await projectConsentedCustomerProfileAfterFinalization(
 		deps,
 		delivery.organizationId,
 		intent,

@@ -3,13 +3,15 @@ import {
 	ShopifyCredentialsError,
 } from "./shopify-errors.js";
 import {
-	mapOrderCustomerProfile,
 	mapPaidOrderNode,
-	type ShopifyOrderAddressNode,
-	type ShopifyOrderCustomerContactNode,
 	type ShopifyOrderNode,
 } from "./shopify-graphql-mappers.js";
 import type { ShopifyGraphqlTransport } from "./shopify-graphql-transport.js";
+import {
+	mapOrderCustomerProfile,
+	type ShopifyOrderAddressNode,
+	type ShopifyOrderCustomerContactNode,
+} from "./shopify-order-profile-mapper.js";
 import type {
 	ShopifyAdminOperationContext,
 	ShopifyAdminResult,
@@ -116,7 +118,25 @@ const READ_PAID_ORDER_QUERY = `
 const READ_ORDER_CUSTOMER_PROFILE_QUERY = `
 	query ReadPaidOrderCustomerProfile($orderId: ID!) {
 		order(id: $orderId) {
+			email
+			phone
+			billingAddress {
+				firstName
+				lastName
+				name
+				phone
+				address1
+				address2
+				city
+				province
+				zip
+				countryCodeV2
+			}
 			shippingAddress {
+				firstName
+				lastName
+				name
+				phone
 				address1
 				address2
 				city
@@ -130,6 +150,10 @@ const READ_ORDER_CUSTOMER_PROFILE_QUERY = `
 				email
 				phone
 				defaultAddress {
+					firstName
+					lastName
+					name
+					phone
 					address1
 					address2
 					city
@@ -200,6 +224,9 @@ export class ShopifyOrdersAdminClient implements ShopifyPaidOrderReader {
 		);
 		const response = await this.transport.graphqlRequest<{
 			order?: {
+				email?: string | null;
+				phone?: string | null;
+				billingAddress?: ShopifyOrderAddressNode | null;
 				customer?: ShopifyOrderCustomerContactNode | null;
 				shippingAddress?: ShopifyOrderAddressNode | null;
 			} | null;
@@ -213,6 +240,11 @@ export class ShopifyOrdersAdminClient implements ShopifyPaidOrderReader {
 			value: mapOrderCustomerProfile(
 				response.value.order?.customer,
 				response.value.order?.shippingAddress,
+				{
+					email: response.value.order?.email,
+					phone: response.value.order?.phone,
+					billingAddress: response.value.order?.billingAddress,
+				},
 			),
 			requestId: response.requestId,
 		};

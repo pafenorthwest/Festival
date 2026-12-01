@@ -348,6 +348,15 @@ describe("customer account routes", () => {
 			{ name: "Updated" },
 		]);
 	});
+	it("returns Cache-Control: no-store on customer profile GET", async () => {
+		const a = await app();
+		const response = await a.request(
+			"/api/organizations/festival/customer/profile",
+			{ headers: { Cookie: "festival_customer_session=opaque-session" } },
+		);
+		expect(response.status).toBe(200);
+		expect(response.headers.get("cache-control")).toBe("no-store");
+	});
 	it("keeps Customer Account Admin settings behind Firebase tenant Admin authorization", async () => {
 		const a = await app();
 		const response = await a.request(

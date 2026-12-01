@@ -8,12 +8,18 @@ import {
 	ShopifyWebhookOperationError,
 } from "./shopify-errors.js";
 import type {
-	ShopifyOrderCustomerProfile,
 	ShopifyPaidOrder,
 	ShopifyPaidOrderLine,
 	ShopifyProductDetails,
 	ShopifyProductVariant,
 } from "./shopify-types.js";
+
+export {
+	mapOrderCustomerProfile,
+	type ShopifyOrderAddressNode,
+	type ShopifyOrderContactNode,
+	type ShopifyOrderCustomerContactNode,
+} from "./shopify-order-profile-mapper.js";
 
 export interface ShopifyProductNode {
 	id?: string;
@@ -76,23 +82,6 @@ export interface ShopifyOrderNode {
 		pageInfo?: { hasNextPage?: boolean };
 	};
 	transactions?: ShopifyOrderTransactionNode[];
-}
-
-export interface ShopifyOrderCustomerContactNode {
-	firstName?: string | null;
-	lastName?: string | null;
-	email?: string | null;
-	phone?: string | null;
-	defaultAddress?: ShopifyOrderAddressNode | null;
-}
-
-export interface ShopifyOrderAddressNode {
-	address1?: string | null;
-	address2?: string | null;
-	city?: string | null;
-	province?: string | null;
-	zip?: string | null;
-	countryCodeV2?: string | null;
 }
 
 export interface ShopifyUserErrorPayload {
@@ -187,73 +176,6 @@ function requiredOrderAmount(value: unknown): string {
 		);
 	}
 	return amount;
-}
-
-function optionalCustomerText(value: unknown, limit = 255): string | undefined {
-	if (typeof value !== "string") return undefined;
-	const normalized = value.trim();
-	return normalized && normalized.length <= limit ? normalized : undefined;
-}
-
-function mapMailingAddress(
-	address: ShopifyOrderAddressNode | null | undefined,
-) {
-	const line1 = optionalCustomerText(address?.address1, 512);
-	const city = optionalCustomerText(address?.city);
-	const region = optionalCustomerText(address?.province);
-	const postalCode = optionalCustomerText(address?.zip);
-	const countryCode = optionalCustomerText(
-		address?.countryCodeV2,
-	)?.toUpperCase();
-	const line2 = optionalCustomerText(address?.address2, 512);
-	if (
-		!line1 ||
-		!city ||
-		!region ||
-		!postalCode ||
-		!countryCode ||
-		!/^[A-Z]{2}$/.test(countryCode)
-	) {
-		return undefined;
-	}
-	return {
-		line1,
-		...(line2 ? { line2 } : {}),
-		city,
-		region,
-		postalCode,
-		countryCode,
-	};
-}
-
-export function mapOrderCustomerProfile(
-	customer: ShopifyOrderCustomerContactNode | null | undefined,
-	shippingAddress: ShopifyOrderAddressNode | null | undefined,
-): ShopifyOrderCustomerProfile | null {
-	if (!customer) return null;
-	const firstName = optionalCustomerText(customer.firstName);
-	const lastName = optionalCustomerText(customer.lastName);
-	const name = [firstName, lastName].filter(Boolean).join(" ") || undefined;
-	const emailCandidate = optionalCustomerText(customer.email)?.toLowerCase();
-	const email =
-		emailCandidate && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailCandidate)
-			? emailCandidate
-			: undefined;
-	const phoneCandidate = optionalCustomerText(customer.phone, 31);
-	const phone =
-		phoneCandidate && /^\+?[0-9][0-9 ().-]{5,30}$/.test(phoneCandidate)
-			? phoneCandidate
-			: undefined;
-	const mailingAddress =
-		mapMailingAddress(shippingAddress) ??
-		mapMailingAddress(customer.defaultAddress);
-	if (!name && !email && !phone && !mailingAddress) return null;
-	return {
-		...(name ? { name } : {}),
-		...(email ? { email } : {}),
-		...(phone ? { phone } : {}),
-		...(mailingAddress ? { mailingAddress } : {}),
-	};
 }
 
 function latestSuccessfulPaymentTimestamp(

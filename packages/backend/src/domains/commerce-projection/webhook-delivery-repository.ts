@@ -60,6 +60,7 @@ export interface WebhookDeliveryFailureInput {
 		| "unexpected";
 	requestId?: string;
 	failedAtIso: string;
+	allowFromProcessed?: boolean;
 }
 
 export interface ShopifyWebhookDeliveryRepository {
@@ -201,8 +202,11 @@ export class PostgresWebhookDeliveryRepository
 		deliveryId: string,
 		failure: WebhookDeliveryFailureInput,
 	): Promise<void> {
+		const statusClause = failure.allowFromProcessed
+			? "status IN ('processing', 'processed')"
+			: "status = 'processing'";
 		await sql.unsafe(
-			`UPDATE ${this.schema}.shopify_webhook_deliveries SET status = 'failed', failure_category = $1, failure_stage = $2, failure_code = $3, shopify_request_id = $4, failed_at = $5::timestamptz, processing_started_at = NULL WHERE id = $6 AND status = 'processing'`,
+			`UPDATE ${this.schema}.shopify_webhook_deliveries SET status = 'failed', failure_category = $1, failure_stage = $2, failure_code = $3, shopify_request_id = $4, failed_at = $5::timestamptz, processing_started_at = NULL WHERE id = $6 AND ${statusClause}`,
 			[
 				failure.category,
 				failure.stage,

@@ -5,10 +5,12 @@ import type { CommerceProjectionEventBus } from "./events.js";
 import {
 	buildProjectionInput,
 	buildReviewOrRejectStatus,
+	PostFinalizationProjectionError,
 	type ProjectionCommercePort,
 	type ProjectionOrgPort,
 	type ProjectionServiceDeps,
 	projectConsentedCustomerProfile,
+	projectConsentedCustomerProfileAfterFinalization,
 	readAdminOrderContext,
 } from "./membership-order-projection-validator.js";
 import { readCorrelationId } from "./order-line-classifier.js";
@@ -120,15 +122,19 @@ export class ShopifyOrderProjectionService {
 			}
 			return await this.projectClaimedOrder(delivery, order, pending.status);
 		} catch (error) {
-			const failure = failureClassification(error, "projection");
+			const allowFromProcessed =
+				error instanceof PostFinalizationProjectionError;
+			const rootError = allowFromProcessed ? error.cause : error;
+			const failure = failureClassification(rootError, "projection");
 			await this.deps.commerce.markDeliveryFailed(delivery.id, {
 				...failure,
 				failedAtIso: nowIso(this.deps.now),
+				...(allowFromProcessed ? { allowFromProcessed: true } : {}),
 			});
 			console.error("Shopify order projection failed", {
 				deliveryId: delivery.id,
 				orderHash: safeOrderHash(delivery.shopifyOrderGid),
-				diagnostic: failureDiagnostic(error),
+				diagnostic: failureDiagnostic(rootError),
 			});
 			return "failed";
 		}
@@ -292,7 +298,7 @@ export class ShopifyOrderProjectionService {
 			projection,
 			validated,
 		);
-		await projectConsentedCustomerProfile(
+		await projectConsentedCustomerProfileAfterFinalization(
 			this.deps,
 			delivery.organizationId,
 			intent,

@@ -2047,4 +2047,206 @@ describe("Class Order Projection and Entitlements", () => {
 			),
 		).toBe(1);
 	});
+
+	it("projects Shopify checkout contact details for paid class_entry without staffAccessConsent while preserving consent boundary", async () => {
+		const f = await fixture();
+		await f.checkout.attachCart({
+			organizationId: f.organization.id,
+			customerId: f.customer.id,
+			sessionId: f.intent.sessionId,
+			intentId: f.intent.id,
+			shopifyCartId: "gid://shopify/Cart/class-contact-1",
+			integrationVersion: 1,
+			expiresAtIso: f.intent.expiresAtIso,
+		});
+		f.orders.profile = {
+			name: "Alex Parent",
+			email: "alex.parent@example.com",
+			phone: "+12065550101",
+			mailingAddress: {
+				line1: "456 Billing Ave",
+				city: "Seattle",
+				region: "WA",
+				postalCode: "98101",
+				countryCode: "US",
+			},
+		};
+		const order = paidClassOrder(f.intent.correlationId);
+		f.orders.values.set(order.id, order);
+		const received = await delivery(
+			f.commerce,
+			f.organization.id,
+			"webhook-class-contact-default-consent",
+			order.id,
+		);
+
+		expect(await f.service.processDelivery(received.id)).toBe("processed");
+
+		const expectedProfile = {
+			name: { value: "Alex Parent" },
+			email: { value: "alex.parent@example.com" },
+			phone: { value: "+12065550101" },
+			mailingAddress: {
+				value: {
+					line1: "456 Billing Ave",
+					city: "Seattle",
+					region: "WA",
+					postalCode: "98101",
+					countryCode: "US",
+				},
+			},
+		};
+		const firstRead = await f.customers.getCustomer(
+			f.organization.id,
+			f.customer.id,
+		);
+		const secondRead = await f.customers.getCustomer(
+			f.organization.id,
+			f.customer.id,
+		);
+		expect(firstRead).toMatchObject(expectedProfile);
+		expect(secondRead).toMatchObject(expectedProfile);
+		expect(
+			await f.commerce.listClassEntitlements({
+				organizationId: f.organization.id,
+			}),
+		).toMatchObject([{ checkoutIntentId: f.intent.id, status: "confirmed" }]);
+		expect(
+			await f.customers.getConsentedCustomer(
+				f.organization.id,
+				f.customer.id,
+				"festival-customer-profile-v1",
+			),
+		).toBeNull();
+	});
+
+	it("persists minimal MM name and checkout contact details for paid class_entry across subsequent reads", async () => {
+		const f = await fixture();
+		await f.checkout.attachCart({
+			organizationId: f.organization.id,
+			customerId: f.customer.id,
+			sessionId: f.intent.sessionId,
+			intentId: f.intent.id,
+			shopifyCartId: "gid://shopify/Cart/class-contact-mm",
+			integrationVersion: 1,
+			expiresAtIso: f.intent.expiresAtIso,
+		});
+		f.orders.profile = {
+			name: "MM",
+			email: "mm.parent@example.com",
+			phone: "+12065550102",
+			mailingAddress: {
+				line1: "789 Minimal Rd",
+				city: "Tacoma",
+				region: "WA",
+				postalCode: "98402",
+				countryCode: "US",
+			},
+		};
+		const order = paidClassOrder(f.intent.correlationId);
+		f.orders.values.set(order.id, order);
+		const received = await delivery(
+			f.commerce,
+			f.organization.id,
+			"webhook-class-contact-mm",
+			order.id,
+		);
+
+		expect(await f.service.processDelivery(received.id)).toBe("processed");
+
+		const expectedProfile = {
+			name: { value: "MM" },
+			email: { value: "mm.parent@example.com" },
+			phone: { value: "+12065550102" },
+			mailingAddress: {
+				value: {
+					line1: "789 Minimal Rd",
+					city: "Tacoma",
+					region: "WA",
+					postalCode: "98402",
+					countryCode: "US",
+				},
+			},
+		};
+		const firstRead = await f.customers.getCustomer(
+			f.organization.id,
+			f.customer.id,
+		);
+		const secondRead = await f.customers.getCustomer(
+			f.organization.id,
+			f.customer.id,
+		);
+		expect(firstRead).toMatchObject(expectedProfile);
+		expect(secondRead).toMatchObject(expectedProfile);
+		expect(
+			await f.commerce.listClassEntitlements({
+				organizationId: f.organization.id,
+			}),
+		).toMatchObject([{ checkoutIntentId: f.intent.id, status: "confirmed" }]);
+	});
+
+	it("finalizes class registration and retries contact projection without duplicating entitlements when profile read fails", async () => {
+		const f = await fixture();
+		await f.checkout.attachCart({
+			organizationId: f.organization.id,
+			customerId: f.customer.id,
+			sessionId: f.intent.sessionId,
+			intentId: f.intent.id,
+			shopifyCartId: "gid://shopify/Cart/class-contact-retry",
+			integrationVersion: 1,
+			expiresAtIso: f.intent.expiresAtIso,
+		});
+		f.orders.profile = {
+			name: "Alex Parent",
+			email: "alex.parent@example.com",
+			phone: "+12065550101",
+			mailingAddress: {
+				line1: "456 Billing Ave",
+				city: "Seattle",
+				region: "WA",
+				postalCode: "98101",
+				countryCode: "US",
+			},
+		};
+		f.orders.profileFailure = true;
+		const order = paidClassOrder(f.intent.correlationId);
+		f.orders.values.set(order.id, order);
+		const received = await delivery(
+			f.commerce,
+			f.organization.id,
+			"webhook-class-contact-retry",
+			order.id,
+		);
+
+		expect(await f.service.processDelivery(received.id)).toBe("failed");
+		expect(
+			await f.commerce.listClassEntitlements({
+				organizationId: f.organization.id,
+			}),
+		).toMatchObject([{ checkoutIntentId: f.intent.id, status: "confirmed" }]);
+
+		f.orders.profileFailure = false;
+		expect(await f.service.processDelivery(received.id)).toBe("processed");
+		expect(
+			await f.customers.getCustomer(f.organization.id, f.customer.id),
+		).toMatchObject({
+			name: { value: "Alex Parent" },
+			email: { value: "alex.parent@example.com" },
+			phone: { value: "+12065550101" },
+			mailingAddress: {
+				value: {
+					line1: "456 Billing Ave",
+					city: "Seattle",
+					region: "WA",
+					postalCode: "98101",
+					countryCode: "US",
+				},
+			},
+		});
+		expect(
+			await f.commerce.listClassEntitlements({
+				organizationId: f.organization.id,
+			}),
+		).toHaveLength(1);
+	});
 });

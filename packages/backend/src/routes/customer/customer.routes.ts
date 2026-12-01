@@ -106,6 +106,7 @@ async function getProfileHandler(
 	c: CustomerContext,
 	service?: CustomerAccountService,
 ) {
+	c.header("Cache-Control", "no-store");
 	try {
 		assertNoBearerPrincipal(c.req.header("Authorization"));
 		const accountService = requireCustomerAccountService(service);
@@ -125,6 +126,7 @@ async function postProfileHandler(
 	service: CustomerAccountService | undefined,
 	body: unknown,
 ) {
+	c.header("Cache-Control", "no-store");
 	try {
 		assertNoBearerPrincipal(c.req.header("Authorization"));
 		const accountService = requireCustomerAccountService(service);
