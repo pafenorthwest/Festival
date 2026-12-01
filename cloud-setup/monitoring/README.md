@@ -17,6 +17,20 @@ Deploy this stack **after Stage 4 (`v0.4.3` production rollout) stabilization**.
 - **Least-privilege Postgres role & credential scoping**: `festival_monitor` holds `pg_monitor` plus `EXECUTE` on a single `SECURITY DEFINER` function `monitoring.operational_counts()` in a dedicated `monitoring` schema. It has zero direct access to `orgs.*` tables and does not affect `--schema=orgs` parity checks. `FESTIVAL_MONITOR_PASSWORD` is passed only to `postgres-exporter` (never to `alloy` or `docker-socket-proxy`), and `01-postgres-monitor-role.sql` never echoes the password during provisioning or rotation.
 - **Zero impact on `/opt/Festival`**: Installing or running `/opt/monitoring` never modifies `/opt/Festival` (`git diff --quiet` stays clean) and never alters `cloud-setup/.env` or `cloud-setup/02-validate-env.sh`.
 
+## Integration Verification & Resource Budget
+
+Measured end-to-end in CI via `.github/workflows/monitoring-verify.yml` (Run `46668114602` on `ubuntu-latest`) using pinned `grafana/alloy:v1.5.1`, `tecnativa/docker-socket-proxy:0.3.0`, `prometheuscommunity/postgres-exporter:v0.17.1`, and `postgres:17-alpine` (17.12.0):
+
+| Container | Steady Memory | 45s HTTP 503 Outage | Memory Cap | CPU | Notes |
+| --- | --- | --- | --- | --- | --- |
+| `alloy` | `57.73 MiB` | `59.35 MiB` | `<= 96 MiB` | `0.24%–0.44%` | ~36.6 MiB headroom, `188.0 KiB` WAL disk, `RestartCount=0`, `OOMKilled=false` |
+| `postgres-exporter` | `7.77 MiB` | `8.14 MiB` | `<= 24 MiB` | `0.00%` | — |
+| `docker-socket-proxy` | `3.35 MiB` | `3.60 MiB` | `<= 16 MiB` | `0.01%–0.02%` | — |
+| **Combined stack** | **`~68.9 MiB`** | **`~71.1 MiB`** | **`<= 136 MiB`** | — | All containers healthy, `0` host ports |
+
+- **30-second PostgreSQL query overhead**: `SELECT * FROM monitoring.operational_counts();` under representative seeded load (2,000 `orgs.shopify_webhook_deliveries` rows + 10 `orgs.schema_migrations` rows) measured `0.041 ms` planning time and `4.050 ms` execution time (`shared hit=584`).
+- **Remote-write queue headroom**: Bounded `wal` (`30m` truncate/max keepalive) and `queue_config` (`capacity=2500`, `max_shards=2`, `max_samples_per_send=500`, `max_backoff=30s`, `retry_on_http_429=true`) survived a 45s HTTP 503 `remote_write` interruption (`rejected=6`) and drained buffered samples cleanly on recovery (`forwarded=12 -> 19`).
+
 ## Run in Order
 
 ### 1. Create Grafana Cloud Stack & Write-Only Token
