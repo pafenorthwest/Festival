@@ -10,7 +10,6 @@ prometheus.exporter.unix "host" {
 
 prometheus.exporter.cadvisor "containers" {
   docker_host            = "tcp://docker-socket-proxy:2375"
-  docker_root            = "/host/root/var/lib/docker"
   docker_only            = true
   store_container_labels = false
   storage_duration       = "5m"
@@ -91,19 +90,21 @@ loki.process "nginx_metrics" {
 
   stage.metrics {
     metric.counter {
-      name        = "http_requests_total"
-      prefix      = "festival_"
-      description = "Total HTTP requests served by frontend Nginx"
-      source      = "status"
-      action      = "inc"
+      name              = "http_requests_total"
+      prefix            = "festival_"
+      description       = "Total HTTP requests served by frontend Nginx"
+      source            = "status"
+      action            = "inc"
+      max_idle_duration = "24h"
     }
 
     metric.histogram {
-      name        = "http_request_duration_seconds"
-      prefix      = "festival_"
-      description = "HTTP request latency in seconds from frontend Nginx"
-      source      = "request_time"
-      buckets     = [0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 1.5, 2.5, 5.0, 10.0]
+      name              = "http_request_duration_seconds"
+      prefix            = "festival_"
+      description       = "HTTP request latency in seconds from frontend Nginx"
+      source            = "request_time"
+      buckets           = [0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 1.5, 2.5, 5.0, 10.0]
+      max_idle_duration = "24h"
     }
   }
 
@@ -135,12 +136,29 @@ prometheus.remote_write "grafana_cloud" {
     environment = "production",
   }
 
+  wal {
+    truncate_frequency = "30m"
+    min_keepalive_time = "5m"
+    max_keepalive_time = "30m"
+  }
+
   endpoint {
     url = sys.env("GRAFANA_CLOUD_PROM_URL")
 
     basic_auth {
       username = sys.env("GRAFANA_CLOUD_PROM_USER")
       password = sys.env("GRAFANA_CLOUD_METRICS_TOKEN")
+    }
+
+    queue_config {
+      capacity             = 2500
+      max_shards           = 2
+      min_shards           = 1
+      max_samples_per_send = 500
+      batch_send_deadline  = "5s"
+      min_backoff          = "1s"
+      max_backoff          = "30s"
+      retry_on_http_429    = true
     }
   }
 }

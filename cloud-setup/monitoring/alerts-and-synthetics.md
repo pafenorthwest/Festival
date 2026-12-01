@@ -8,20 +8,24 @@ Copy-paste reference for Grafana Cloud Alerting, Synthetic Monitoring, and core 
 
 ## 1. Alert Rules (Issue #459)
 
-Configure these 8 alert rules in **Grafana Cloud -> Alerting -> Alert rules**:
+Configure these 10 alert rules in **Grafana Cloud -> Alerting -> Alert rules**:
 
 | # | Alert Name | Condition | For (`Pending`) | Severity |
 |---|------------|-----------|-----------------|----------|
-| 1 | External Health Probe Down | `/healthz != 200` | `2m` | Critical |
-| 2 | HTTP 5xx Error Ratio High | `5xx > 1%` | `5m` | Critical |
-| 3 | HTTP p95 Latency High | `p95 > 1.5s` | `5m` | Warning |
-| 4 | PostgreSQL Connections High | `> 150 / 200` | `2m` | Warning |
-| 5 | Shopify Webhook Failures | `failed > 0` | `1m` | Critical |
-| 6 | Host Disk Usage High | `> 80%` | `5m` | Warning |
-| 7 | Host Free RAM Low | `< 512 MiB` | `5m` | Warning |
-| 8 | TLS Certificate Expiring Soon | `< 14d` | `1h` | Warning |
+| 1 | External Edge Health Probe Down | `/healthz != 200` (Nginx/TLS edge only) | `2m` | Critical |
+| 2 | Landing API Dependency Probe Down | `/api/organizations/pafe/landing != 200` | `2m` | Critical |
+| 3 | HTTP 5xx Error Ratio High | `5xx > 1%` (sustained traffic) | `5m` | Critical |
+| 4 | Sparse / Low-Traffic HTTP 5xx Detected | `>= 1` 5xx in `10m` (new or incremented series) | `0m` | Warning |
+| 5 | HTTP p95 Latency High | `p95 > 1.5s` | `5m` | Warning |
+| 6 | PostgreSQL Connections High | `> 150 / 200` | `2m` | Warning |
+| 7 | Shopify Webhook Failures | `failed > 0` | `1m` | Critical |
+| 8 | Host Disk Usage High | `> 80%` | `5m` | Warning |
+| 9 | Host Free RAM Low | `< 512 MiB` | `5m` | Warning |
+| 10 | TLS Certificate Expiring Soon | `< 14d` | `1h` | Warning |
 
-### Rule 1 — External Health Probe (`/healthz != 200`, `2m`, Critical)
+### Rule 1 — External Edge Health Probe Down (`/healthz != 200`, `2m`, Critical)
+
+Monitors Nginx/TLS edge availability only (`/healthz` returns a static `200` directly from Nginx without reaching the backend or PostgreSQL).
 
 ```promql
 probe_success{job="festival-healthz"} == 0
@@ -29,7 +33,19 @@ or
 probe_http_status_code{job="festival-healthz"} != 200
 ```
 
-### Rule 2 — HTTP Error Ratio (`5xx > 1%`, `5m`, Critical)
+### Rule 2 — Landing API Dependency Probe Down (`/api/organizations/pafe/landing != 200`, `2m`, Critical)
+
+Exercises `Nginx -> Backend -> PostgreSQL` end-to-end so backend or database outages trigger an immediate Critical alert even when `/healthz` continues returning `200`.
+
+```promql
+probe_success{job="festival-pafe-landing"} == 0
+or
+probe_http_status_code{job="festival-pafe-landing"} != 200
+```
+
+### Rule 3 — HTTP 5xx Error Ratio High (`5xx > 1%`, `5m`, Critical)
+
+Covers sustained traffic where 5xx responses exceed 1% of total requests over a 5-minute window.
 
 ```promql
 (
@@ -41,7 +57,29 @@ probe_http_status_code{job="festival-healthz"} != 200
 
 *(If prefixed by Alloy, use `loki_process_custom_festival_http_requests_total`.)*
 
-### Rule 3 — HTTP Latency (`p95 > 1.5s`, `5m`, Warning)
+### Rule 4 — Sparse / Low-Traffic HTTP 5xx Detected (`>= 1` 5xx in `10m`, `0m`, Warning)
+
+Complements Rule 3 for quiet routes where a single 5xx creates a brand-new counter series at `1` (where `rate()`/`increase()` alone would return `0` until a second increment arrives).
+
+```promql
+(
+  sum(increase(festival_http_requests_total{status_class="5xx"}[10m])) >= 1
+)
+or
+(
+  sum(
+    festival_http_requests_total{status_class="5xx"}
+    unless
+    (festival_http_requests_total{status_class="5xx"} offset 10m)
+  ) >= 1
+)
+```
+
+With `max_idle_duration = "24h"` configured in `config.alloy`, the `unless ... offset 10m` clause catches a newly created 5xx series immediately while `increase(...[10m]) >= 1` catches subsequent increments on existing series. The alert resolves cleanly after 10 minutes with no further 5xx responses.
+
+*(If prefixed by Alloy, use `loki_process_custom_festival_http_requests_total`.)*
+
+### Rule 5 — HTTP Latency (`p95 > 1.5s`, `5m`, Warning)
 
 ```promql
 histogram_quantile(
@@ -52,7 +90,7 @@ histogram_quantile(
 
 *(If prefixed by Alloy, use `loki_process_custom_festival_http_request_duration_seconds_bucket`.)*
 
-### Rule 4 — Postgres Connections (`> 150 / 200`, `2m`, Warning)
+### Rule 6 — Postgres Connections (`> 150 / 200`, `2m`, Warning)
 
 ```promql
 sum(pg_stat_database_numbackends) > 150
@@ -60,13 +98,13 @@ or
 (sum(pg_stat_database_numbackends) / max(pg_settings_max_connections)) > 0.75
 ```
 
-### Rule 5 — Shopify Webhook Failures (`failed shopify_webhook_deliveries > 0`, `1m`, Critical)
+### Rule 7 — Shopify Webhook Failures (`failed shopify_webhook_deliveries > 0`, `1m`, Critical)
 
 ```promql
 festival_operational_failed_shopify_webhooks > 0
 ```
 
-### Rule 6 — Host Disk Usage (`> 80%`, `5m`, Warning)
+### Rule 8 — Host Disk Usage (`> 80%`, `5m`, Warning)
 
 ```promql
 (
@@ -78,13 +116,13 @@ festival_operational_failed_shopify_webhooks > 0
 ) * 100 > 80
 ```
 
-### Rule 7 — Host Free RAM (`< 512 MiB`, `5m`, Warning)
+### Rule 9 — Host Free RAM (`< 512 MiB`, `5m`, Warning)
 
 ```promql
 node_memory_MemAvailable_bytes < 512 * 1024 * 1024
 ```
 
-### Rule 8 — TLS Certificate Expiry (`< 14d`, `1h`, Warning)
+### Rule 10 — TLS Certificate Expiry (`< 14d`, `1h`, Warning)
 
 ```promql
 (probe_ssl_earliest_cert_expiry{job="festival-healthz"} - time()) < 14 * 86400
@@ -110,7 +148,7 @@ Configure two HTTP checks in **Grafana Cloud -> Testing & synthetics -> Syntheti
    - **Type**: HTTP (`GET`)
    - **Target**: `https://artsfestival.online/api/organizations/pafe/landing`
    - **Job**: `festival-pafe-landing`
-   - **Frequency**: `60s` (or `300s`)
+   - **Frequency**: `60s`
    - **Timeout**: `10s`
    - **Valid Status Codes**: `200`
    - **TLS**: Validate SSL certificate enabled

@@ -51,12 +51,18 @@ if [ -z "$container_ids" ]; then
   exit 1
 fi
 
+inspect_tmp="$(mktemp)"
+trap 'rm -f "$inspect_tmp"' EXIT
+
 # shellcheck disable=SC2086
-docker inspect $container_ids | python3 - <<'PY'
+docker inspect $container_ids > "$inspect_tmp"
+
+python3 - "$inspect_tmp" <<'PY'
 import json
+from pathlib import Path
 import sys
 
-containers = json.load(sys.stdin)
+containers = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
 expected_services = {"docker-socket-proxy", "postgres-exporter", "alloy"}
 seen_services = {}
 errors = []
@@ -76,6 +82,17 @@ for container in containers:
         errors.append(f"service '{service}' State.Restarting is {restarting!r}, expected False")
     if restart_count != 0:
         errors.append(f"service '{service}' RestartCount is {restart_count!r}, expected 0")
+
+    env_entries = (container.get("Config", {}) or {}).get("Env", []) or []
+    env_names = {entry.split("=", 1)[0] for entry in env_entries}
+    if service in {"alloy", "docker-socket-proxy"} and "FESTIVAL_MONITOR_PASSWORD" in env_names:
+        errors.append(
+            f"service '{service}' unexpectedly exposes FESTIVAL_MONITOR_PASSWORD in Config.Env"
+        )
+    if service in {"postgres-exporter", "docker-socket-proxy"} and "GRAFANA_CLOUD_METRICS_TOKEN" in env_names:
+        errors.append(
+            f"service '{service}' unexpectedly exposes GRAFANA_CLOUD_METRICS_TOKEN in Config.Env"
+        )
 
     ports = (container.get("NetworkSettings", {}) or {}).get("Ports", {}) or {}
     for container_port, bindings in ports.items():

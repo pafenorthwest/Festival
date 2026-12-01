@@ -10,9 +10,11 @@ Deploy this stack **after Stage 4 (`v0.4.3` production rollout) stabilization**.
 
 - **Isolated runtime directory**: Deployed into `/opt/monitoring` as an independent Docker Compose project attached read-only to the existing `festival-cloud_default` network.
 - **Zero host ports**: All 3 containers (`docker-socket-proxy`, `postgres-exporter`, `alloy`) publish `0` host ports. Telemetry flows outbound only over HTTPS `remote_write` to Grafana Cloud.
-- **Low RAM footprint**: Designed for low memory overhead on a 2 GB host (136 MB combined container memory ceiling: `16m` proxy, `24m` postgres-exporter, `96m` alloy; `COMPOSE_PARALLEL_LIMIT=1` serial image pulls).
+- **Scoped Docker discovery**: `docker-socket-proxy` exposes read-only container and network endpoints (`CONTAINERS: 1`, `NETWORKS: 1`) required by Alloy Docker discovery without mounting the raw Docker socket into Alloy.
+- **PostgreSQL 17 exporter compatibility**: Runs `prometheuscommunity/postgres-exporter:v0.17.1` with `--extend.query-path` and `--collector.stat_checkpointer` for PostgreSQL 17 compatibility.
+- **Low RAM footprint & bounded buffering**: Designed for low memory overhead on a 2 GB host (136 MB combined container memory ceiling: `16m` proxy, `24m` postgres-exporter, `96m` alloy; `COMPOSE_PARALLEL_LIMIT=1` serial image pulls). `config.alloy` configures bounded `wal` and `queue_config` limits to protect the 96 MiB Alloy memory cap during `remote_write` interruptions.
 - **Privacy & PII boundary**: Zero log lines, zero client IP addresses, and zero user/order PII leave the host, matching `PrivacyPolicyPage.tsx`. Nginx access logs are parsed locally in Alloy into bounded counters/histograms (`method`, `route_group`, `status_class`) and dropped (`forward_to = []`).
-- **Least-privilege Postgres role**: `festival_monitor` holds `pg_monitor` plus `EXECUTE` on a single `SECURITY DEFINER` function `monitoring.operational_counts()` in a dedicated `monitoring` schema. It has zero direct access to `orgs.*` tables and does not affect `--schema=orgs` parity checks.
+- **Least-privilege Postgres role & credential scoping**: `festival_monitor` holds `pg_monitor` plus `EXECUTE` on a single `SECURITY DEFINER` function `monitoring.operational_counts()` in a dedicated `monitoring` schema. It has zero direct access to `orgs.*` tables and does not affect `--schema=orgs` parity checks. `FESTIVAL_MONITOR_PASSWORD` is passed only to `postgres-exporter` (never to `alloy` or `docker-socket-proxy`), and `01-postgres-monitor-role.sql` never echoes the password during provisioning or rotation.
 - **Zero impact on `/opt/Festival`**: Installing or running `/opt/monitoring` never modifies `/opt/Festival` (`git diff --quiet` stays clean) and never alters `cloud-setup/.env` or `cloud-setup/02-validate-env.sh`.
 
 ## Run in Order
@@ -75,7 +77,7 @@ This validates `/opt/monitoring/.env`, checks the `festival-cloud_default` netwo
 
 ### 6. Configure Alerts, Synthetics, and Dashboard
 
-Follow [`alerts-and-synthetics.md`](alerts-and-synthetics.md) to configure the 8 alert rules, 2 Synthetic Monitoring HTTP probes, and core Grafana dashboard panels.
+Follow [`alerts-and-synthetics.md`](alerts-and-synthetics.md) to configure the 10 alert rules, 2 Synthetic Monitoring HTTP probes, and core Grafana dashboard panels.
 
 ## Credential Rotation
 

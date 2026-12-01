@@ -15,7 +15,7 @@
 
 BEGIN;
 
-SELECT set_config('festival.monitor_password', :'monitor_password', true);
+SELECT set_config('festival.monitor_password', :'monitor_password', true) IS NOT NULL AS monitor_password_loaded;
 
 DO $$
 DECLARE

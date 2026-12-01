@@ -56,7 +56,7 @@ for raw_line in path.read_text(encoding="utf-8").splitlines():
 sys.exit(1)
 PY
 )"
-trap 'unset FESTIVAL_MONITOR_PASSWORD' EXIT
+trap 'unset FESTIVAL_MONITOR_PASSWORD PGPASSWORD' EXIT
 
 if [ -z "$FESTIVAL_MONITOR_PASSWORD" ]; then
   echo "ERROR: Failed to read FESTIVAL_MONITOR_PASSWORD from $env_file." >&2
@@ -67,7 +67,7 @@ echo "Applying $sql_file to $postgres_container (database: $postgres_db)..."
 (
   export FESTIVAL_MONITOR_PASSWORD
   docker exec -i -e FESTIVAL_MONITOR_PASSWORD "$postgres_container" \
-    psql -U "$postgres_admin_user" -d "$postgres_db" \
+    psql -X -U "$postgres_admin_user" -d "$postgres_db" \
     -v ON_ERROR_STOP=1 \
     < "$sql_file"
 )
@@ -76,7 +76,7 @@ echo "Verifying least-privilege access for role festival_monitor..."
 (
   export PGPASSWORD="$FESTIVAL_MONITOR_PASSWORD"
   docker exec -e PGPASSWORD "$postgres_container" \
-    psql -U festival_monitor -d "$postgres_db" \
+    psql -X -U festival_monitor -d "$postgres_db" \
     -v ON_ERROR_STOP=1 \
     -c "SELECT * FROM monitoring.operational_counts();"
 )
@@ -85,7 +85,7 @@ set +e
 deny_output="$(
   export PGPASSWORD="$FESTIVAL_MONITOR_PASSWORD"
   docker exec -e PGPASSWORD "$postgres_container" \
-    psql -U festival_monitor -d "$postgres_db" \
+    psql -X -U festival_monitor -d "$postgres_db" \
     -v ON_ERROR_STOP=1 \
     -c "SELECT 1 FROM orgs.organizations LIMIT 1;" 2>&1
 )"
