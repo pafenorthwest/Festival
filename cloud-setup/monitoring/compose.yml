@@ -1,0 +1,73 @@
+name: festival-monitoring
+
+services:
+  docker-socket-proxy:
+    image: tecnativa/docker-socket-proxy:0.3.0
+    restart: unless-stopped
+    environment:
+      # CONTAINERS: 1 covers container logs; INFO and IMAGES are required by cAdvisor.
+      CONTAINERS: 1
+      INFO: 1
+      IMAGES: 1
+      POST: 0
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - monitoring_internal
+    mem_limit: 16m
+    security_opt:
+      - no-new-privileges:true
+
+  postgres-exporter:
+    image: prometheuscommunity/postgres-exporter:v0.16.0
+    restart: unless-stopped
+    environment:
+      DATA_SOURCE_URI: "postgres:5432/festival_octv3_db?sslmode=disable"
+      DATA_SOURCE_USER: "festival_monitor"
+      DATA_SOURCE_PASS: "${FESTIVAL_MONITOR_PASSWORD:?Set FESTIVAL_MONITOR_PASSWORD in /opt/monitoring/.env}"
+      PG_EXPORTER_EXTEND_QUERY_PATH: "/etc/postgres-exporter/queries.yaml"
+    volumes:
+      - ./queries.yaml:/etc/postgres-exporter/queries.yaml:ro
+    networks:
+      - monitoring_internal
+      - festival-cloud_default
+    mem_limit: 24m
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+
+  alloy:
+    image: grafana/alloy:v1.5.1
+    restart: unless-stopped
+    cgroup: host
+    command:
+      - "run"
+      - "--server.http.listen-addr=127.0.0.1:12345"
+      - "--storage.path=/var/lib/alloy/data"
+      - "/etc/alloy/config.alloy"
+    env_file:
+      - ./.env
+    volumes:
+      - ./config.alloy:/etc/alloy/config.alloy:ro
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /sys:/sys:ro
+      - /:/host/root:ro
+      - alloy_data:/var/lib/alloy/data
+    depends_on:
+      - docker-socket-proxy
+      - postgres-exporter
+    networks:
+      - monitoring_internal
+    mem_limit: 96m
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  alloy_data:
+
+networks:
+  monitoring_internal:
+    internal: false
+  festival-cloud_default:
+    external: true
