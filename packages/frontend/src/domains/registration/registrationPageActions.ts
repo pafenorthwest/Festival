@@ -394,7 +394,7 @@ export function createSnapshotHandler(params: {
 	getCsrf: () => string;
 	selectedChildId: () => string;
 	birthdayDraft: () => string;
-	setBirthdayDraft: (val: string) => void;
+	clearBirthdayDraft: (childId: string, submittedBirthdate: string) => void;
 	setIsRefreshingSnapshot: (val: boolean) => void;
 	setSnapshotError: (err: string | null) => void;
 	loadChildren: () => Promise<unknown>;
@@ -414,7 +414,7 @@ export function createSnapshotHandler(params: {
 				birthday,
 			);
 			await params.loadChildren();
-			params.setBirthdayDraft("");
+			params.clearBirthdayDraft(childId, birthday);
 		} catch (err) {
 			params.setSnapshotError(
 				err instanceof Error ? err.message : "Failed to verify birthdate.",

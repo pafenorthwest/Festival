@@ -680,4 +680,245 @@ describe("Issue #505: registration draft preservation", () => {
 			mounted.dispose();
 		}
 	});
+
+	it("preserves child-b birthdayDraft when switching performers while child-a age verification is pending", async () => {
+		installBrowserStubs("/org/pafe/festival/spring-2026/register");
+		stubDocument("visible");
+		installRegistrationMocks();
+
+		let childAVerified = false;
+		const verificationDeferred = Promise.withResolvers<{
+			child: {
+				id: string;
+				displayName: string;
+				hasCurrentValidAgeSnapshot: boolean;
+			};
+		}>();
+
+		apiMocks.getCustomerChildren = async () => ({
+			children: [
+				{
+					id: "child-a",
+					displayName: "Alice",
+					hasCurrentValidAgeSnapshot: childAVerified,
+				},
+				{
+					id: "child-b",
+					displayName: "Bob",
+					hasCurrentValidAgeSnapshot: false,
+				},
+			],
+		});
+		apiMocks.refreshCustomerChildAgeSnapshot = () =>
+			verificationDeferred.promise;
+
+		const app = makeController({
+			kind: "festival-register",
+			slug: "pafe",
+			festivalSlug: "spring-2026",
+		});
+		const workspace = app.parentRegistration.workspace("pafe", "spring-2026");
+		const { mounted } = mountViewSignal(app, { view: "workspace" });
+
+		try {
+			await flush();
+			expect(mounted.boundaryErrors).toEqual([]);
+
+			setSelectValue(mounted.root, "registration-child", "child-a");
+			await flush();
+
+			const dateInputA = allEls(mounted.root).find(
+				(el) => el.tag === "input" && el.props.type === "date",
+			);
+			expect(dateInputA).toBeDefined();
+			(dateInputA?.props.onInput as ((e: unknown) => void) | undefined)?.({
+				currentTarget: { value: "2015-03-14" },
+			});
+
+			const confirmButton = findButtonByText(mounted.root, "Confirm Birthdate");
+			expect(confirmButton).toBeDefined();
+			const birthdateForm = allEls(mounted.root).find(
+				(el) =>
+					el.tag === "form" &&
+					allEls(el).some(
+						(child) => child.tag === "input" && child.props.type === "date",
+					),
+			);
+			expect(birthdateForm).toBeDefined();
+			(birthdateForm?.props.onSubmit as ((e: unknown) => void) | undefined)?.({
+				preventDefault: () => undefined,
+			});
+
+			setSelectValue(mounted.root, "registration-child", "child-b");
+			await flush();
+
+			const dateInputB = allEls(mounted.root).find(
+				(el) => el.tag === "input" && el.props.type === "date",
+			);
+			expect(dateInputB).toBeDefined();
+			(dateInputB?.props.onInput as ((e: unknown) => void) | undefined)?.({
+				currentTarget: { value: "2016-07-22" },
+			});
+
+			childAVerified = true;
+			verificationDeferred.resolve({
+				child: {
+					id: "child-a",
+					displayName: "Alice",
+					hasCurrentValidAgeSnapshot: true,
+				},
+			});
+			await flush();
+
+			expect(mounted.boundaryErrors).toEqual([]);
+			expect(workspace.birthdayDraft("child-b")).toBe("2016-07-22");
+			const restoredInputB = allEls(mounted.root).find(
+				(el) => el.tag === "input" && el.props.type === "date",
+			);
+			expect(restoredInputB).toBeDefined();
+			expect(String(restoredInputB?.props.value ?? "")).toBe("2016-07-22");
+			expect(workspace.birthdayDraft("child-a")).toBe("");
+		} finally {
+			mounted.dispose();
+		}
+	});
+
+	it("preserves class A registration draft when switching from class A waitlist to class B waitlist in workspace", async () => {
+		installBrowserStubs("/org/pafe/festival/spring-2026/register/class/cls-1");
+		stubDocument("visible");
+		installRegistrationMocks();
+
+		let classesAreWaitlist = false;
+		apiMocks.listRegistrationEligibleClasses = async () => ({
+			classes: [
+				{
+					id: "cls-1",
+					displayName: "Junior Solo",
+					divisionId: "div-1",
+					classSubtypeId: "sub-1",
+					minimumAge: 6,
+					maximumAge: 18,
+					price: "45.00",
+					maximumPerformancePieces: 2,
+					performanceMinutes: 15,
+					capacity: 5,
+					placedCount: classesAreWaitlist ? 5 : 1,
+					availability: classesAreWaitlist ? "waitlist" : "available",
+					isRegistrationOpen: true,
+				},
+				{
+					id: "cls-2",
+					displayName: "Senior Solo",
+					divisionId: "div-1",
+					classSubtypeId: "sub-2",
+					minimumAge: 6,
+					maximumAge: 18,
+					price: "55.00",
+					maximumPerformancePieces: 2,
+					performanceMinutes: 20,
+					capacity: 5,
+					placedCount: classesAreWaitlist ? 5 : 1,
+					availability: classesAreWaitlist ? "waitlist" : "available",
+					isRegistrationOpen: true,
+				},
+			],
+		});
+		apiMocks.evaluateRegistrationEligibility = async (
+			_slug: string,
+			_festivalSlug: string,
+			items: Array<{ id?: string; childId: string; festivalClassId: string }>,
+		) => ({
+			results: items.map((item) => ({
+				lineItemId: item.id,
+				childId: item.childId,
+				festivalClassId: item.festivalClassId,
+				isEligible: !classesAreWaitlist,
+				eligible: !classesAreWaitlist,
+				reasonCode: classesAreWaitlist ? "SOLD_OUT" : "AVAILABLE",
+				availability: classesAreWaitlist ? "waitlist" : "available",
+				capacity: 5,
+				placedCount: classesAreWaitlist ? 5 : 1,
+			})),
+		});
+
+		const app = setupControllerWithWorkspace();
+		const { mounted, setActiveView } = mountViewSignal(app, {
+			view: "class",
+			classId: "cls-1",
+		});
+
+		const findClassRow = (className: string) =>
+			allEls(mounted.root).find(
+				(el) =>
+					el.tag === "article" &&
+					String(el.props.class ?? "").includes("parent-list-row") &&
+					textOf(el).includes(className),
+			);
+
+		try {
+			await flush();
+			expect(mounted.boundaryErrors).toEqual([]);
+
+			setSelectValue(mounted.root, "registration-instrument", "inst-2");
+			setSelectValue(mounted.root, "registration-accompanist", "acc-1");
+
+			enterPieceInputs(mounted.root, {
+				title: "Minuet",
+				composer: "Bach",
+				movement: "I",
+				durationMinutes: "2",
+				durationSeconds: "15",
+			});
+			submitPieceForm(mounted.root);
+			await flush();
+
+			const unsavedPiece2: PieceInputValues = {
+				title: "Nocturne",
+				composer: "Chopin",
+				movement: "Op. 9 No. 2",
+				durationMinutes: "4",
+				durationSeconds: "5",
+			};
+			enterPieceInputs(mounted.root, unsavedPiece2);
+
+			classesAreWaitlist = true;
+			setActiveView({ view: "workspace" });
+			await flush();
+
+			const row1 = findClassRow("Junior Solo");
+			expect(row1).toBeDefined();
+			const joinWaitlist1 = row1
+				? findButtonByText(row1, "Join Waitlist")
+				: undefined;
+			expect(joinWaitlist1).toBeDefined();
+			(joinWaitlist1?.props.onClick as (() => void) | undefined)?.();
+			await flush();
+
+			const row2 = findClassRow("Senior Solo");
+			expect(row2).toBeDefined();
+			const joinWaitlist2 = row2
+				? findButtonByText(row2, "Join Waitlist")
+				: undefined;
+			expect(joinWaitlist2).toBeDefined();
+			(joinWaitlist2?.props.onClick as (() => void) | undefined)?.();
+			await flush();
+
+			setActiveView({ view: "class", classId: "cls-1" });
+			await flush();
+
+			expect(mounted.boundaryErrors).toEqual([]);
+			const renderedText = textOf(mounted.root);
+			expect(renderedText).toContain("Minuet");
+			expect(renderedText).toContain("Bach");
+			expect(getFieldValue(mounted.root, "registration-instrument")).toBe(
+				"inst-2",
+			);
+			expect(getFieldValue(mounted.root, "registration-accompanist")).toBe(
+				"acc-1",
+			);
+			expectPieceInputs(mounted.root, unsavedPiece2);
+		} finally {
+			mounted.dispose();
+		}
+	});
 });

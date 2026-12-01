@@ -102,8 +102,7 @@ export function useFestivalRegistrationPage(
 		}
 		return target;
 	};
-	const selectedClassId = () =>
-		props.classId ?? waitlistTarget()?.classId ?? "";
+	const selectedClassId = () => props.classId ?? "";
 	const currentClassDraft = createMemo(() => {
 		const childId = selectedChildId();
 		const divisionId = selectedDivisionId();
@@ -137,6 +136,11 @@ export function useFestivalRegistrationPage(
 		selectedChildId() ? workspace.birthdayDraft(selectedChildId()) : "";
 	const setBirthdayDraft = (value: string) => {
 		if (selectedChildId()) workspace.setBirthdayDraft(selectedChildId(), value);
+	};
+	const clearBirthdayDraft = (childId: string, submittedBirthdate: string) => {
+		if (childId && workspace.birthdayDraft(childId) === submittedBirthdate) {
+			workspace.setBirthdayDraft(childId, "");
+		}
 	};
 	const checkoutRestartReference = createCheckoutRestartRef(
 		cart,
@@ -273,8 +277,10 @@ export function useFestivalRegistrationPage(
 			classOptionEligibility,
 		);
 	const openWaitlist = (classId: string) => {
-		if (!confirmDiscard()) return;
-		clearForm();
+		if (view() === "class") {
+			if (!confirmDiscard()) return;
+			clearForm();
+		}
 		setWaitlistTarget({
 			classId,
 			className: findById(eligibleClasses(), classId)?.displayName ?? "Class",
@@ -292,7 +298,7 @@ export function useFestivalRegistrationPage(
 		getCsrf,
 		selectedChildId,
 		birthdayDraft,
-		setBirthdayDraft,
+		clearBirthdayDraft,
 		setIsRefreshingSnapshot,
 		setSnapshotError,
 		loadChildren,
