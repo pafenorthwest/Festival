@@ -7,6 +7,7 @@ import type {
 	ConsumeRecoveryRequestParams,
 	CreateRecoveryRequestParams,
 	RecoverableCheckoutIntentRecord,
+	RecoveryStorefrontIntegrationReader,
 } from "../domains/class-checkout/index.js";
 import { AppError } from "../errors/app-error.js";
 import { InMemoryCheckoutRepository } from "./checkout-repository.js";
@@ -20,6 +21,7 @@ import {
 	listRecoverableInMemory,
 	type OrderProjectionRef,
 } from "./in-memory-recovery-helpers.js";
+import { retryableCheckoutError } from "./membership-checkout-helpers.js";
 
 export * from "../domains/class-checkout/checkout-recovery-types.js";
 
@@ -189,9 +191,24 @@ export class InMemoryCheckoutRecoveryRepository
 	async completeRecoveryCheckout(
 		params: CompleteRecoveryCheckoutParams,
 		checkoutRepository: CheckoutRepository,
+		organizationRepository?: RecoveryStorefrontIntegrationReader,
 	): Promise<void> {
-		if (!(checkoutRepository instanceof InMemoryCheckoutRepository)) {
+		if (
+			!(checkoutRepository instanceof InMemoryCheckoutRepository) ||
+			!organizationRepository
+		) {
 			throw new AppError("Checkout recovery is unavailable.", 503);
+		}
+		const integration = await organizationRepository.getShopifyIntegration(
+			params.organizationId,
+		);
+		if (
+			!integration ||
+			integration.storeDomain !== params.expectedStorefrontBinding.shopDomain ||
+			integration.integrationVersion !==
+				params.expectedStorefrontBinding.integrationVersion
+		) {
+			throw retryableCheckoutError();
 		}
 		const request = this.recoveryRequests.get(params.recoveryRequestId);
 		if (

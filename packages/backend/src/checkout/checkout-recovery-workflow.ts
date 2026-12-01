@@ -398,9 +398,14 @@ export async function resumeCustomerCheckoutWorkflow(
 			sessionId: params.session.sessionId,
 			recoveryRequestId: ctx.recoveryRequest.id,
 			intentId: outcome.intent.id,
+			expectedStorefrontBinding: {
+				shopDomain: storefrontIntegration.storeDomain,
+				integrationVersion: storefrontIntegration.integrationVersion,
+			},
 			nowIso,
 		},
 		deps.checkoutRepository,
+		deps.organizationRepository,
 	);
 	await deps.auditLogger.log({
 		action: "resume_checkout",

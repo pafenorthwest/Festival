@@ -67,6 +67,17 @@ export interface ConsumeRecoveryRequestParams {
 	consumedAtIso?: string;
 }
 
+export interface RecoveryStorefrontBinding {
+	shopDomain: string;
+	integrationVersion: number;
+}
+
+export interface RecoveryStorefrontIntegrationReader {
+	getShopifyIntegration(
+		organizationId: string,
+	): Promise<{ storeDomain: string; integrationVersion: number } | null>;
+}
+
 export interface CompleteRecoveryCheckoutParams {
 	organizationId: string;
 	customerId: string;
@@ -74,6 +85,7 @@ export interface CompleteRecoveryCheckoutParams {
 	recoveryRequestId: string;
 	tokenHash: string;
 	intentId: string;
+	expectedStorefrontBinding: RecoveryStorefrontBinding;
 	nowIso: string;
 }
 
@@ -131,6 +143,7 @@ export interface CheckoutRecoveryRepository {
 	completeRecoveryCheckout(
 		params: CompleteRecoveryCheckoutParams,
 		checkoutRepository: CheckoutRepository,
+		organizationRepository?: RecoveryStorefrontIntegrationReader,
 	): Promise<void>;
 
 	hasCompletedOrderOrEntitlement?(

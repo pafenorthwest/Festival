@@ -51,6 +51,26 @@ async function setupFixture() {
 	return schema;
 }
 
+async function seedShopifyIntegration(
+	schema: string,
+	params: {
+		organizationId?: string;
+		storeDomain?: string;
+		integrationVersion?: number;
+	} = {},
+) {
+	await sql.unsafe(
+		`INSERT INTO ${schema}.shopify_integrations (
+			organization_id, store_domain, client_id, encrypted_client_secret, integration_version
+		) VALUES ($1, $2, 'client-id', 'encrypted-secret', $3)`,
+		[
+			params.organizationId ?? "org-1",
+			params.storeDomain ?? "store.myshopify.com",
+			params.integrationVersion ?? 1,
+		],
+	);
+}
+
 async function seedIntent(
 	schema: string,
 	params: {
@@ -329,6 +349,7 @@ describe("PostgresCheckoutRecoveryRepository integration", () => {
 			const sessionId = `sess-${intentId}`;
 			const tokenHash = "tok-replacement";
 			const expiresAtIso = "2030-01-01T00:00:00.000Z";
+			await seedShopifyIntegration(schema);
 			await seedIntent(schema, {
 				id: sourceCheckoutIntentId,
 				status: "failed",
@@ -362,6 +383,10 @@ describe("PostgresCheckoutRecoveryRepository integration", () => {
 				recoveryRequestId: request.id,
 				tokenHash,
 				intentId,
+				expectedStorefrontBinding: {
+					shopDomain: "store.myshopify.com",
+					integrationVersion: 1,
+				},
 				nowIso: "2026-06-01T00:00:00.000Z",
 			};
 			await expect(
@@ -401,6 +426,149 @@ describe("PostgresCheckoutRecoveryRepository integration", () => {
 			const outcomes = await Promise.allSettled([
 				repo.completeRecoveryCheckout(params),
 				repo.completeRecoveryCheckout(params),
+			]);
+			expect(
+				outcomes.filter(({ status }) => status === "fulfilled"),
+			).toHaveLength(1);
+			expect(
+				outcomes.find(({ status }) => status === "rejected"),
+			).toMatchObject({
+				reason: { status: 409 },
+			});
+			expect(
+				(await repo.findIntentById(organizationId, intentId))?.status,
+			).toBe("checkout_started");
+			const [startedCart] = await sql.unsafe(
+				`SELECT status FROM ${schema}.checkout_carts WHERE reference = $1`,
+				[cart.reference],
+			);
+			expect(startedCart?.status).toBe("checkout_started");
+			expect(
+				(await repo.getRecoveryRequestById(organizationId, request.id))?.status,
+			).toBe("consumed");
+		},
+	);
+
+	postgresTest(
+		"rechecks Storefront settings and serializes handoff with settings updates",
+		async () => {
+			const schema = await setupFixture();
+			const repo = new PostgresCheckoutRecoveryRepository(schema);
+			const checkout = new PostgresCheckoutRepository(schema);
+			const organizationId = "org-1";
+			const customerId = "cust-1";
+			const sourceCheckoutIntentId = "i-source-recheck";
+			const intentId = "i-replacement-recheck";
+			const sessionId = `sess-${intentId}`;
+			const tokenHash = "tok-replacement-recheck";
+			const expiresAtIso = "2030-01-01T00:00:00.000Z";
+			const nowIso = "2026-06-01T00:00:00.000Z";
+
+			await seedShopifyIntegration(schema, {
+				organizationId,
+				storeDomain: "store.myshopify.com",
+				integrationVersion: 1,
+			});
+			await seedIntent(schema, {
+				id: sourceCheckoutIntentId,
+				status: "failed",
+			});
+			const request = await repo.createRecoveryRequest({
+				organizationId,
+				customerId,
+				sourceCheckoutIntentId,
+				tokenHash,
+				requestedByActorUid: "admin-1",
+				expiresAtIso,
+			});
+			await seedIntent(schema, {
+				id: intentId,
+				idempotencyKey: `recovery:${request.id}`,
+				status: "creating",
+			});
+			const cart = await checkout.attachCart({
+				intentId,
+				organizationId,
+				customerId,
+				sessionId,
+				shopifyCartId: "gid://shopify/Cart/recheck",
+				integrationVersion: 1,
+				expiresAtIso,
+			});
+
+			const settingsUpdated = Promise.withResolvers<void>();
+			const releaseSettingsTx = Promise.withResolvers<void>();
+			const settingsTx = sql.begin(async (tx) => {
+				await tx.unsafe(
+					`UPDATE ${schema}.shopify_integrations
+					SET store_domain = 'renamed.myshopify.com', integration_version = 2
+					WHERE organization_id = $1`,
+					[organizationId],
+				);
+				settingsUpdated.resolve();
+				await releaseSettingsTx.promise;
+			});
+
+			let staleSettled = false;
+			const staleParams = {
+				organizationId,
+				customerId,
+				sessionId,
+				recoveryRequestId: request.id,
+				tokenHash,
+				intentId,
+				expectedStorefrontBinding: {
+					shopDomain: "store.myshopify.com",
+					integrationVersion: 1,
+				},
+				nowIso,
+			};
+			let stalePromise: Promise<void> | undefined;
+			try {
+				await settingsUpdated.promise;
+				stalePromise = repo
+					.completeRecoveryCheckout(staleParams)
+					.finally(() => {
+						staleSettled = true;
+					});
+				await Bun.sleep(50);
+				expect(staleSettled).toBe(false);
+			} finally {
+				releaseSettingsTx.resolve();
+				await settingsTx;
+			}
+
+			await expect(stalePromise).rejects.toMatchObject({
+				status: 503,
+				code: "checkout_retryable_upstream",
+			});
+			expect(
+				(await repo.findIntentById(organizationId, intentId))?.status,
+			).toBe("ready");
+			expect(
+				(
+					await checkout.getCart(
+						cart.reference,
+						organizationId,
+						customerId,
+						nowIso,
+					)
+				)?.status,
+			).toBe("ready");
+			expect(
+				(await repo.getRecoveryRequestById(organizationId, request.id))?.status,
+			).toBe("pending");
+
+			const freshParams = {
+				...staleParams,
+				expectedStorefrontBinding: {
+					shopDomain: "renamed.myshopify.com",
+					integrationVersion: 2,
+				},
+			};
+			const outcomes = await Promise.allSettled([
+				repo.completeRecoveryCheckout(freshParams),
+				repo.completeRecoveryCheckout(freshParams),
 			]);
 			expect(
 				outcomes.filter(({ status }) => status === "fulfilled"),

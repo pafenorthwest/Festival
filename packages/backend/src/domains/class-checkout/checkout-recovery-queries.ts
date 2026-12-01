@@ -8,6 +8,7 @@ import type {
 	ConsumeRecoveryRequestParams,
 	CreateRecoveryRequestParams,
 	RecoverableCheckoutIntentRecord,
+	RecoveryStorefrontBinding,
 } from "./checkout-recovery-types.js";
 import type {
 	CheckoutIntentStatus,
@@ -385,21 +386,18 @@ export async function consumeRecoveryRequestTx(
 	return mapRecoveryRequestRow(updated[0]);
 }
 
-export async function completeRecoveryCheckoutTx(
+async function lockRecoveryIntentAndCartTx(
 	tx: SqlRunner,
 	schema: string,
 	params: CompleteRecoveryCheckoutParams,
 ): Promise<void> {
 	const intents = (await tx.unsafe(
-		`SELECT i.id
-		FROM ${schema}.checkout_intents i
+		`SELECT i.id FROM ${schema}.checkout_intents i
 		JOIN ${schema}.checkout_carts c ON c.reference = i.cart_reference
-			AND c.organization_id = i.organization_id
-			AND c.customer_id = i.customer_id
+			AND c.organization_id = i.organization_id AND c.customer_id = i.customer_id
 			AND c.session_id = i.session_id
 		WHERE i.id = $1 AND i.organization_id = $2 AND i.customer_id = $3
-			AND i.session_id = $4 AND i.idempotency_key = $5
-			AND i.intent_type = 'membership'
+			AND i.session_id = $4 AND i.idempotency_key = $5 AND i.intent_type = 'membership'
 			AND i.status = 'ready' AND i.expires_at > $6::timestamptz
 			AND c.status = 'ready' AND c.expires_at > $6::timestamptz
 		FOR UPDATE OF i, c`,
@@ -412,10 +410,15 @@ export async function completeRecoveryCheckoutTx(
 			params.nowIso,
 		],
 	)) as Array<{ id: string }>;
-	if (!intents[0]) {
+	if (!intents[0])
 		throw new AppError("Recovery checkout is no longer ready.", 409);
-	}
+}
 
+async function lockPendingRecoveryRequestTx(
+	tx: SqlRunner,
+	schema: string,
+	params: CompleteRecoveryCheckoutParams,
+): Promise<void> {
 	const requests = (await tx.unsafe(
 		`SELECT status, expires_at <= $6::timestamptz AS expired
 		FROM ${schema}.checkout_recovery_requests
@@ -432,22 +435,56 @@ export async function completeRecoveryCheckoutTx(
 		],
 	)) as Array<{ status: CheckoutRecoveryStatus; expired: boolean }>;
 	const request = requests[0];
-	if (request?.status === "expired" || request?.expired) {
+	if (request?.status === "expired" || request?.expired)
 		throw new AppError("Recovery request has expired.", 410);
-	}
-	if (request?.status !== "pending") {
+	if (request?.status !== "pending")
 		throw new AppError("Recovery request is no longer pending.", 409);
-	}
+}
 
+async function assertRecoveryStorefrontBindingTx(
+	tx: SqlRunner,
+	schema: string,
+	organizationId: string,
+	expected: RecoveryStorefrontBinding,
+): Promise<void> {
+	const rows = (await tx.unsafe(
+		`SELECT store_domain, integration_version FROM ${schema}.shopify_integrations
+		WHERE organization_id = $1 FOR SHARE`,
+		[organizationId],
+	)) as Array<{ store_domain: string; integration_version: number | string }>;
+	const row = rows[0];
+	if (
+		!row ||
+		row.store_domain !== expected.shopDomain ||
+		Number(row.integration_version) !== expected.integrationVersion
+	) {
+		throw new AppError(
+			"Shopify checkout is temporarily unavailable. Please try again.",
+			503,
+			"checkout_retryable_upstream",
+		);
+	}
+}
+
+export async function completeRecoveryCheckoutTx(
+	tx: SqlRunner,
+	schema: string,
+	params: CompleteRecoveryCheckoutParams,
+): Promise<void> {
+	await lockRecoveryIntentAndCartTx(tx, schema, params);
+	await lockPendingRecoveryRequestTx(tx, schema, params);
+	await assertRecoveryStorefrontBindingTx(
+		tx,
+		schema,
+		params.organizationId,
+		params.expectedStorefrontBinding,
+	);
 	await markCheckoutStartedTx(tx, schema, params.intentId);
 	const consumed = (await tx.unsafe(
 		`UPDATE ${schema}.checkout_recovery_requests
-		SET status = 'consumed', consumed_at = $2::timestamptz
-		WHERE id = $1
-		RETURNING id`,
+		SET status = 'consumed', consumed_at = $2::timestamptz WHERE id = $1 RETURNING id`,
 		[params.recoveryRequestId, params.nowIso],
 	)) as Array<{ id: string }>;
-	if (!consumed[0]) {
+	if (!consumed[0])
 		throw new AppError("Recovery request is no longer pending.", 409);
-	}
 }
