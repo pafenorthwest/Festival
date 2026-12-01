@@ -596,7 +596,7 @@ jobs:
             'node_memory_MemAvailable_bytes' \
             'container_memory_working_set_bytes' \
             'pg_stat_database_numbackends' \
-            'pg_stat_checkpointer_num_timed' \
+            '{__name__=~"pg_stat_checkpointer_.*"}' \
             'festival_operational_failed_shopify_webhooks' \
             '{__name__=~"(loki_process_custom_)?festival_http_requests_total"}'
           do
@@ -614,7 +614,8 @@ jobs:
           results = data.get("data", {}).get("result", [])
           if not results:
               sys.exit(f"ERROR: No series received in prom-receiver for {expr}")
-          print(f"  OK {expr} -> {len(results)} series (sample value={results[0]['value'][1]})")
+          first_name = results[0].get("metric", {}).get("__name__", "<unnamed>")
+          print(f"  OK {expr} -> {len(results)} series (first __name__={first_name}, sample value={results[0]['value'][1]})")
           PY
           done
 
