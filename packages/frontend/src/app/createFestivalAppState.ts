@@ -61,6 +61,7 @@ function createShellSignals() {
 	const [isAuthResolved, setIsAuthResolved] = createSignal(false);
 	const [isSessionLoading, setIsSessionLoading] = createSignal(false);
 	const [isOrganizationLoading, setIsOrganizationLoading] = createSignal(false);
+	const [organizationError, setOrganizationError] = createSignal("");
 	const [signInModalKind, setSignInModalKind] =
 		createSignal<SignInModalKind | null>(null);
 	const [signInStep, setSignInStep] = createSignal<SignInStep>("method");
@@ -83,6 +84,7 @@ function createShellSignals() {
 		memberships,
 		needsEmailLinkConfirmation,
 		organization,
+		organizationError,
 		parentNavigationCollapsed,
 		parentNavigationOpen,
 		session,
@@ -96,6 +98,7 @@ function createShellSignals() {
 		setMemberships,
 		setNeedsEmailLinkConfirmation,
 		setOrganization,
+		setOrganizationError,
 		setParentNavigationCollapsed,
 		setParentNavigationOpen,
 		setSession,
@@ -192,6 +195,7 @@ export function createFestivalAppState() {
 
 	function resetOnboardingFlowState() {
 		signals.setOrganization(null);
+		signals.setOrganizationError("");
 		signals.setCreatedOrganizationSlug(null);
 		clearTimers();
 	}

@@ -151,6 +151,13 @@ const { CatalogRepertoireProvider } = (await import(
 )) as {
 	CatalogRepertoireProvider: (props: { children: () => DNode }) => DNode;
 };
+const { createFestivalDataLoaders } = (await import(
+	"@festival-win-dom/app/createFestivalDataLoaders.ts"
+)) as {
+	createFestivalDataLoaders: (state: unknown) => {
+		loadOrganization: (slug: string) => Promise<void>;
+	};
+};
 
 const flushUi = () => new Promise<void>((r) => setTimeout(r, 25));
 const originalFetch = globalThis.fetch;
@@ -225,6 +232,8 @@ function createHarnessApp(initialOrg: OrganizationRecord | null) {
 	const [organization, setOrganization] =
 		createSignal<OrganizationRecord | null>(initialOrg);
 	const [isOrganizationLoading, setIsOrganizationLoading] = createSignal(false);
+	const [organizationError, setOrganizationError] = createSignal("");
+	const [session, setSession] = createSignal({ authenticated: true });
 	const [isBusy, setIsBusy] = createSignal(false);
 	const [statusMessage, setStatusMessage] = createSignal("");
 	const [errorMessage, setErrorMessage] = createSignal("");
@@ -243,10 +252,14 @@ function createHarnessApp(initialOrg: OrganizationRecord | null) {
 			role: "Admin" as const,
 			showWelcome: false,
 		}),
+		session,
+		setSession,
 		organization,
 		setOrganization,
 		isOrganizationLoading,
 		setIsOrganizationLoading,
+		organizationError,
+		setOrganizationError,
 		isBusy,
 		setIsBusy,
 		statusMessage,
@@ -261,7 +274,11 @@ function createHarnessApp(initialOrg: OrganizationRecord | null) {
 	} as unknown as FestivalAppController & {
 		setOrganization: typeof setOrganization;
 		setIsOrganizationLoading: typeof setIsOrganizationLoading;
+		setOrganizationError: typeof setOrganizationError;
 	};
+	const loaders = createFestivalDataLoaders(app);
+	(app as unknown as Record<string, unknown>).loadOrganization =
+		loaders.loadOrganization;
 
 	return app;
 }
@@ -644,6 +661,134 @@ describe("Issue #458: Pacific registration window save and reload across non-UTC
 
 			expect(postCount).toBe(0);
 			expect(app.errorMessage()).toContain("timezone");
+		} finally {
+			dispose();
+		}
+	});
+
+	it("surfaces organization load failure with a Retry button and keeps window editing disabled until retry succeeds", async () => {
+		process.env.TZ = "America/New_York";
+		const persisted = makeFestival({
+			registrationOpensAt: "2027-01-12T20:00:00.000Z",
+			registrationClosesAt: "2027-02-17T07:59:00.000Z",
+		});
+		let orgAttempts = 0;
+
+		globalThis.fetch = ((input: string | URL | Request) => {
+			const url =
+				typeof input === "string"
+					? input
+					: input instanceof URL
+						? input.toString()
+						: input.url;
+			if (url.endsWith("/organizations/pafe")) {
+				orgAttempts += 1;
+				if (orgAttempts === 1) {
+					return Promise.resolve(
+						new Response(
+							JSON.stringify({
+								error: "Organization settings temporarily unavailable.",
+							}),
+							{
+								status: 503,
+								headers: { "Content-Type": "application/json" },
+							},
+						),
+					);
+				}
+				return Promise.resolve(
+					new Response(
+						JSON.stringify({
+							organization: makeOrg("America/Los_Angeles"),
+							membership: {
+								organizationId: "org-pafe",
+								organizationName: "PAFE",
+								organizationSlug: "pafe",
+								role: "Admin",
+								showWelcome: false,
+							},
+						}),
+						{
+							status: 200,
+							headers: { "Content-Type": "application/json" },
+						},
+					),
+				);
+			}
+			if (url.endsWith("/admin/festivals")) {
+				return Promise.resolve(
+					new Response(JSON.stringify({ festivals: [persisted] }), {
+						status: 200,
+						headers: { "Content-Type": "application/json" },
+					}),
+				);
+			}
+			return Promise.resolve(
+				new Response(JSON.stringify({ classSubtypes: [] }), {
+					status: 200,
+					headers: { "Content-Type": "application/json" },
+				}),
+			);
+		}) as typeof fetch;
+
+		const app = createHarnessApp(null);
+		const root = mkNode("div");
+		const dispose = solidDom.render(
+			() =>
+				FestivalShellProvider({
+					value: app,
+					children: () =>
+						CatalogRepertoireProvider({
+							children: () => RenderedAdminFestivalsPage({ app }),
+						}),
+				}),
+			root,
+		);
+
+		try {
+			await app.loadOrganization("pafe").catch(() => {});
+			await flushUi();
+
+			expect(app.isOrganizationLoading()).toBe(false);
+			expect(textOf(root)).toContain(
+				"Organization settings temporarily unavailable.",
+			);
+			const windowCell =
+				allEls(root).find((el) =>
+					String(el.props.class ?? "").includes("festival-registration-window"),
+				) ?? mkNode("span");
+			expect(textOf(windowCell)).not.toContain("Loading registration window");
+
+			const editButtonBeforeRetry = allEls(root).find(
+				(el) =>
+					el.tag === "button" && textOf(el).includes("Registration window"),
+			);
+			expect(editButtonBeforeRetry?.props.disabled).toBe(true);
+
+			clickButton(root, "Retry");
+			await flushUi();
+
+			expect(orgAttempts).toBe(2);
+			expect(textOf(root)).not.toContain(
+				"Organization settings temporarily unavailable.",
+			);
+			expect(textOf(windowCell)).toContain(
+				"2027-01-12 12:00 – 2027-02-16 23:59",
+			);
+			const editButtonAfterRetry = allEls(root).find(
+				(el) =>
+					el.tag === "button" && textOf(el).includes("Registration window"),
+			);
+			expect(editButtonAfterRetry?.props.disabled).toBe(false);
+
+			clickButton(root, "Registration window");
+			await flushUi();
+			expect(getInputValueByLabel(root, "Registration opens at")).toBe(
+				"2027-01-12T12:00",
+			);
+			expect(getInputValueByLabel(root, "Registration closes at")).toBe(
+				"2027-02-16T23:59",
+			);
 		} finally {
 			dispose();
 		}

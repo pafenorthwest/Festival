@@ -108,6 +108,7 @@ export function formatFestivalRegistrationWindow(
 	>,
 	timezone: string | null = "UTC",
 	now = new Date(),
+	unavailableText = "Loading registration window...",
 ): string {
 	const opensAt = festival.registrationOpensAt?.trim() ?? "";
 	const closesAt = festival.registrationClosesAt?.trim() ?? "";
@@ -115,12 +116,37 @@ export function formatFestivalRegistrationWindow(
 		return "Registration window not set (Closed)";
 	}
 	if (!timezone) {
-		return "Loading registration window...";
+		return unavailableText;
 	}
 	const open = isFestivalRegistrationOpen(festival, now, timezone);
 	const opensFormatted = formatRegistrationWindowTimestamp(opensAt, timezone);
 	const closesFormatted = formatRegistrationWindowTimestamp(closesAt, timezone);
 	return `${opensFormatted} – ${closesFormatted} (${open ? "Open" : "Closed"})`;
+}
+
+export function formatAdminFestivalWindow(
+	festival: Pick<
+		FestivalSummary,
+		"registrationOpensAt" | "registrationClosesAt"
+	>,
+	timezone: string | null,
+	orgLoadError: string,
+): string {
+	return formatFestivalRegistrationWindow(
+		festival,
+		timezone,
+		undefined,
+		orgLoadError
+			? "Registration window unavailable (organization timezone failed to load)."
+			: undefined,
+	);
+}
+
+export function toFestivalErrorMessage(
+	reason: unknown,
+	fallback: string,
+): string {
+	return reason instanceof Error ? reason.message : fallback;
 }
 
 export function buildRegistrationWindowPayload(

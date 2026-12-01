@@ -119,7 +119,8 @@ function createCatalogRepertoireState() {
 		);
 		if ((rawOpensAt || rawClosesAt) && !orgTimezone) {
 			shell.setErrorMessage(
-				"Organization timezone is still loading. Please try again in a moment.",
+				shell.organizationError?.() ||
+					"Organization timezone is still loading. Please try again in a moment.",
 			);
 			return;
 		}

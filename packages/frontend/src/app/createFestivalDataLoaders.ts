@@ -164,6 +164,7 @@ export function createFestivalDataLoaders(state: FestivalAppState) {
 		const requestId = ++latestOrganizationRequest;
 		const expectedUid = user.uid;
 		state.setIsOrganizationLoading(true);
+		state.setOrganizationError("");
 		try {
 			const token = await getIdToken(user);
 			if (
@@ -182,10 +183,23 @@ export function createFestivalDataLoaders(state: FestivalAppState) {
 				return;
 			}
 			state.setOrganization(response.organization);
+			state.setOrganizationError("");
 			state.setSession((current) => ({
 				...current,
 				membership: response.membership,
 			}));
+		} catch (error) {
+			if (
+				requestId === latestOrganizationRequest &&
+				(state.firebaseUser()?.uid ?? null) === expectedUid
+			) {
+				state.setOrganizationError(
+					error instanceof Error && error.message.trim()
+						? error.message
+						: "Organization timezone could not be loaded.",
+				);
+			}
+			throw error;
 		} finally {
 			if (requestId === latestOrganizationRequest) {
 				state.setIsOrganizationLoading(false);

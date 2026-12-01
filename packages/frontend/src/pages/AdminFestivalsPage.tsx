@@ -7,6 +7,7 @@ import { Button } from "../components/Button.js";
 import {
 	CreateFestivalForm,
 	FestivalRegistrationWindowEditor,
+	OrganizationTimezoneErrorBanner,
 } from "../components/FestivalRegistrationWindowEditor.js";
 import { useCatalogRepertoire } from "../domains/catalog/CatalogRepertoireContext.js";
 import {
@@ -18,8 +19,9 @@ import {
 } from "../lib/api.js";
 import { buildFestivalAdminClassesPath } from "../lib/routes.js";
 import {
-	formatFestivalRegistrationWindow,
+	formatAdminFestivalWindow,
 	resolveAppOrganizationTimezone,
+	toFestivalErrorMessage,
 } from "./adminFestivalsHelpers.js";
 
 export { updateFestivalRegistrationWindow };
@@ -50,6 +52,8 @@ export function AdminFestivalsPage(props: AdminFestivalsPageProps) {
 	);
 	const currentSlug = () => (props.app.route() as { slug: string }).slug;
 	const orgTimezone = () => resolveAppOrganizationTimezone(props.app);
+	const orgLoadError = () =>
+		orgTimezone() ? "" : (props.app.organizationError?.() ?? "");
 
 	createEffect(() => {
 		const route = props.app.route();
@@ -79,9 +83,7 @@ export function AdminFestivalsPage(props: AdminFestivalsPageProps) {
 				setClassSubtypesByFestival(Object.fromEntries(entries));
 			} catch (reason) {
 				setSubtypeError(
-					reason instanceof Error
-						? reason.message
-						: "Class subtypes could not be loaded.",
+					toFestivalErrorMessage(reason, "Class subtypes could not be loaded."),
 				);
 			} finally {
 				setIsLoadingSubtypes(false);
@@ -130,9 +132,7 @@ export function AdminFestivalsPage(props: AdminFestivalsPageProps) {
 			setEditingSubtypeId(null);
 		} catch (reason) {
 			setSubtypeError(
-				reason instanceof Error
-					? reason.message
-					: "Class subtype could not be updated.",
+				toFestivalErrorMessage(reason, "Class subtype could not be updated."),
 			);
 		} finally {
 			setIsUpdatingSubtype(false);
@@ -167,9 +167,7 @@ export function AdminFestivalsPage(props: AdminFestivalsPageProps) {
 			setRequiredSubtypeDraft("");
 		} catch (reason) {
 			setSubtypeError(
-				reason instanceof Error
-					? reason.message
-					: "Class subtype could not be created.",
+				toFestivalErrorMessage(reason, "Class subtype could not be created."),
 			);
 		} finally {
 			setIsCreatingSubtype(false);
@@ -216,15 +214,31 @@ export function AdminFestivalsPage(props: AdminFestivalsPageProps) {
 						<p>Festival dates for this organization.</p>
 					</div>
 				</header>
+				<OrganizationTimezoneErrorBanner
+					error={orgLoadError()}
+					isRetrying={Boolean(props.app.isOrganizationLoading?.())}
+					onRetry={() =>
+						void props.app.loadOrganization(currentSlug()).catch(() => {})
+					}
+				/>
 				<div class="festival-list">
 					<For each={catalog.festivals()}>
 						{(festival) => {
 							const hasClassSubtypes = () =>
 								(classSubtypesByFestival()[festival.shortName] ?? []).length >
 								0;
+							const classesPath = () =>
+								buildFestivalAdminClassesPath(
+									currentSlug(),
+									festival.shortName,
+								);
 							const windowSummary = () =>
 								festival.registrationOpensAt && festival.registrationClosesAt
-									? formatFestivalRegistrationWindow(festival, orgTimezone())
+									? formatAdminFestivalWindow(
+											festival,
+											orgTimezone(),
+											orgLoadError(),
+										)
 									: "Registration window not set (Closed)";
 							return (
 								<div class="festival-row">
@@ -260,18 +274,8 @@ export function AdminFestivalsPage(props: AdminFestivalsPageProps) {
 												? undefined
 												: `class-subtypes-required-${festival.shortName}`
 										}
-										data-preload-path={buildFestivalAdminClassesPath(
-											currentSlug(),
-											festival.shortName,
-										)}
-										onClick={() =>
-											props.app.navigate(
-												buildFestivalAdminClassesPath(
-													currentSlug(),
-													festival.shortName,
-												),
-											)
-										}
+										data-preload-path={classesPath()}
+										onClick={() => props.app.navigate(classesPath())}
 									>
 										<span aria-hidden="true">🎓</span> Classes
 									</Button>

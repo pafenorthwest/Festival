@@ -278,3 +278,25 @@ export function CreateFestivalForm(props: CreateFestivalFormProps) {
 		</>
 	);
 }
+
+export function OrganizationTimezoneErrorBanner(props: {
+	error: string;
+	isRetrying: boolean;
+	onRetry: () => void;
+}) {
+	return (
+		<Show when={props.error}>
+			<div class="banner error-banner" role="alert">
+				<span>{props.error}</span>
+				<Button
+					type="button"
+					variant="secondary"
+					disabled={props.isRetrying}
+					onClick={props.onRetry}
+				>
+					Retry
+				</Button>
+			</div>
+		</Show>
+	);
+}
