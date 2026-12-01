@@ -299,7 +299,6 @@ describe("Issue #505: registration draft preservation", () => {
 
 	it("preserves saved pieces, unsaved piece inputs, instrument, and accompanist across in-session navigation away and back", async () => {
 		installBrowserStubs("/org/pafe/festival/spring-2026/register/class/cls-1");
-		stubDocument("visible");
 		installRegistrationMocks();
 		const app = setupControllerWithWorkspace();
 		const { mounted, setActiveView } = mountViewSignal(app, {
@@ -358,7 +357,6 @@ describe("Issue #505: registration draft preservation", () => {
 
 	it("preserves birthdayDraft on workspace view when navigating to cart and back", async () => {
 		installBrowserStubs("/org/pafe/festival/spring-2026/register");
-		stubDocument("visible");
 		installRegistrationMocks({ hasCurrentValidAgeSnapshot: false });
 		const app = setupControllerWithWorkspace();
 		const { mounted, setActiveView } = mountViewSignal(app, {
@@ -397,7 +395,6 @@ describe("Issue #505: registration draft preservation", () => {
 
 	it("clears unsaved piece inputs via explicit Clear button while keeping saved pieces intact across navigation", async () => {
 		installBrowserStubs("/org/pafe/festival/spring-2026/register/class/cls-1");
-		stubDocument("visible");
 		installRegistrationMocks();
 		const app = setupControllerWithWorkspace();
 		const { mounted, setActiveView } = mountViewSignal(app, {
@@ -456,7 +453,6 @@ describe("Issue #505: registration draft preservation", () => {
 
 	it("starts empty on a fresh browser restart / tab restore even when sessionStorage contains arbitrary data", async () => {
 		installBrowserStubs("/org/pafe/festival/spring-2026/register/class/cls-1");
-		stubDocument("visible");
 		installRegistrationMocks();
 
 		globalThis.sessionStorage.setItem(
@@ -512,7 +508,6 @@ describe("Issue #505: registration draft preservation", () => {
 
 	it("empties piece inputs when editing a saved piece and clicking Clear while keeping Piece 1 intact", async () => {
 		installBrowserStubs("/org/pafe/festival/spring-2026/register/class/cls-1");
-		stubDocument("visible");
 		installRegistrationMocks();
 		const app = setupControllerWithWorkspace();
 		const { mounted } = mountViewSignal(app, {
@@ -587,7 +582,6 @@ describe("Issue #505: registration draft preservation", () => {
 
 	it("preserves FestivalWaitlistCard fields across closing, navigating away, and reopening for the same (childId, classId)", async () => {
 		installBrowserStubs("/org/pafe/festival/spring-2026/register");
-		stubDocument("visible");
 		installRegistrationMocks({ classAvailability: "waitlist" });
 		const app = setupControllerWithWorkspace();
 		const { mounted, setActiveView } = mountViewSignal(app, {
@@ -683,7 +677,6 @@ describe("Issue #505: registration draft preservation", () => {
 
 	it("preserves child-b birthdayDraft when switching performers while child-a age verification is pending", async () => {
 		installBrowserStubs("/org/pafe/festival/spring-2026/register");
-		stubDocument("visible");
 		installRegistrationMocks();
 
 		let childAVerified = false;
@@ -785,7 +778,6 @@ describe("Issue #505: registration draft preservation", () => {
 
 	it("preserves class A registration draft when switching from class A waitlist to class B waitlist in workspace", async () => {
 		installBrowserStubs("/org/pafe/festival/spring-2026/register/class/cls-1");
-		stubDocument("visible");
 		installRegistrationMocks();
 
 		let classesAreWaitlist = false;
