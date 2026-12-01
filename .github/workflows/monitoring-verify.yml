@@ -161,6 +161,7 @@ jobs:
       - name: Full container stack smoke, integration, and resource budget verification
         run: |
           set -euo pipefail
+          mkdir -p /tmp/monitoring-verify-out
 
           echo "=== 1. Create Festival network and start PostgreSQL 17 ==="
           docker network create festival-cloud_default
@@ -335,16 +336,16 @@ jobs:
           sleep 10
 
           alloy_cid="$(docker compose --env-file /tmp/monitoring-test/.env -f /tmp/monitoring-test/compose.yml ps -q alloy)"
-          alloy_metrics="$(
-            docker run --rm --network "container:${alloy_cid}" \
-              curlimages/curl:8.11.1 -sf http://127.0.0.1:12345/metrics
-          )"
+          docker run --rm --network "container:${alloy_cid}" \
+            curlimages/curl:8.11.1 -sf http://127.0.0.1:12345/metrics \
+            > /tmp/monitoring-verify-out/alloy-metrics.txt
 
-          python3 - <<'PY' "$alloy_metrics"
+          python3 - <<'PY' /tmp/monitoring-verify-out/alloy-metrics.txt
           import re
           import sys
 
-          metrics_text = sys.argv[1]
+          with open(sys.argv[1], encoding="utf-8") as fh:
+              metrics_text = fh.read()
           counter_re = re.compile(
               r'^(?P<name>(?:loki_process_custom_)?festival_http_requests_total)\{(?P<labels>[^}]+)\}\s+(?P<val>[0-9.eE+-]+)$',
               re.MULTILINE,
@@ -383,24 +384,24 @@ jobs:
           PY
 
           echo "=== 9. Concern 7: PostgreSQL 17 exporter metrics and zero collector errors ==="
-          pg_metrics="$(
-            docker run --rm --network festival-monitoring_monitoring_internal \
-              curlimages/curl:8.11.1 -sf http://postgres-exporter:9187/metrics
-          )"
+          docker run --rm --network festival-monitoring_monitoring_internal \
+            curlimages/curl:8.11.1 -sf http://postgres-exporter:9187/metrics \
+            > /tmp/monitoring-verify-out/pg-metrics.txt
 
           pg_exporter_cid="$(docker compose --env-file /tmp/monitoring-test/.env -f /tmp/monitoring-test/compose.yml ps -q postgres-exporter)"
-          pg_exporter_logs="$(docker logs "$pg_exporter_cid" 2>&1)"
-          echo "$pg_exporter_logs"
-          if echo "$pg_exporter_logs" | grep -Eqi "pg_stat_bgwriter|does not exist|column .* not"; then
+          docker logs "$pg_exporter_cid" > /tmp/monitoring-verify-out/pg-logs.txt 2>&1
+          cat /tmp/monitoring-verify-out/pg-logs.txt
+          if grep -Eqi "pg_stat_bgwriter|does not exist|column .* not" /tmp/monitoring-verify-out/pg-logs.txt; then
             echo "ERROR: postgres-exporter logged PG17 compatibility/column errors!" >&2
             exit 1
           fi
 
-          python3 - <<'PY' "$pg_metrics"
+          python3 - <<'PY' /tmp/monitoring-verify-out/pg-metrics.txt
           import re
           import sys
 
-          text = sys.argv[1]
+          with open(sys.argv[1], encoding="utf-8") as fh:
+              text = fh.read()
           required_prefixes = [
               "pg_stat_bgwriter_",
               "pg_stat_checkpointer_",
@@ -599,12 +600,14 @@ jobs:
             'festival_operational_failed_shopify_webhooks' \
             '{__name__=~"(loki_process_custom_)?festival_http_requests_total"}'
           do
-            resp="$(query_prom "$metric_query")"
-            python3 - <<'PY' "$metric_query" "$resp"
+            query_prom "$metric_query" > /tmp/monitoring-verify-out/prom-query.json
+            python3 - <<'PY' "$metric_query" /tmp/monitoring-verify-out/prom-query.json
           import json
           import sys
 
-          expr, raw = sys.argv[1], sys.argv[2]
+          expr = sys.argv[1]
+          with open(sys.argv[2], encoding="utf-8") as fh:
+              raw = fh.read()
           data = json.loads(raw)
           if data.get("status") != "success":
               sys.exit(f"ERROR: Prometheus query failed for {expr}: {raw}")
@@ -704,14 +707,15 @@ jobs:
           )"
           echo "Proxy stats after recovery: $stats_after"
 
-          fresh_resp="$(query_prom 'node_memory_MemAvailable_bytes')"
-          python3 - <<'PY' "$stats_before" "$stats_after" "$fresh_resp" "$outage_start_ts"
+          query_prom 'node_memory_MemAvailable_bytes' > /tmp/monitoring-verify-out/fresh-resp.json
+          python3 - <<'PY' "$stats_before" "$stats_after" /tmp/monitoring-verify-out/fresh-resp.json "$outage_start_ts"
           import json
           import sys
 
           before = json.loads(sys.argv[1])
           after = json.loads(sys.argv[2])
-          fresh = json.loads(sys.argv[3])
+          with open(sys.argv[3], encoding="utf-8") as fh:
+              fresh = json.load(fh)
           outage_start_ts = float(sys.argv[4])
 
           if after["rejected"] <= before["rejected"]:
@@ -776,4 +780,4 @@ jobs:
           fi
           docker rm -f festival-cloud-postgres-1 festival-cloud-frontend-1 prom-receiver remote-write-proxy 2>/dev/null || true
           docker network rm festival-cloud_default 2>/dev/null || true
-          rm -rf /tmp/monitoring-test /tmp/promtool-test /tmp/nginx-test /tmp/prom-receiver /tmp/rw-proxy
+          rm -rf /tmp/monitoring-test /tmp/monitoring-verify-out /tmp/promtool-test /tmp/nginx-test /tmp/prom-receiver /tmp/rw-proxy
