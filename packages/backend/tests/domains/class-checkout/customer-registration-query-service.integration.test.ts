@@ -344,11 +344,11 @@ describe("CustomerRegistrationQueryService integration", () => {
 					'child-1', 'int-1', 'discarded', NOW()
 				);
 				INSERT INTO ${schema}.class_registration_transitions (
-					id, organization_id, registration_id, festival_id, festival_class_id,
+					organization_id, registration_id, festival_id, festival_class_id,
 					from_state, to_state, actor_type, actor_id, reason
 				) VALUES
-					('tr-1', 'org-1', 'ent-discarded', 'fest-1', 'cls-b', NULL, 'draft', 'parent', 'cust-1', NULL),
-					('tr-2', 'org-1', 'ent-discarded', 'fest-1', 'cls-b', 'draft', 'discarded', 'parent', 'cust-1', 'Started over');
+					('org-1', 'ent-discarded', 'fest-1', 'cls-b', NULL, 'draft', 'parent', 'cust-1', NULL),
+					('org-1', 'ent-discarded', 'fest-1', 'cls-b', 'draft', 'discarded', 'parent', 'cust-1', 'Started over');
 			`);
 			const invalidator = new DomainCacheInvalidator();
 			const { service } = buildService(schema, invalidator);
