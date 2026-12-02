@@ -56,19 +56,20 @@ async function findLinkedOrEligibleRegistrationTx(
 	schema: string,
 	item: CreateClassEntitlementInput,
 ): Promise<Record<string, unknown> | null> {
-	if (item.checkoutIntentLineId) {
+	let linkedId = item.classRegistrationId?.trim() || null;
+	if (!linkedId && item.checkoutIntentLineId) {
 		const lineRows = (await tx.unsafe(
 			`SELECT class_registration_id FROM ${schema}.checkout_intent_lines WHERE id = $1`,
 			[item.checkoutIntentLineId],
 		)) as Array<{ class_registration_id: string | null }>;
-		const linkedId = lineRows[0]?.class_registration_id;
-		if (linkedId) {
-			const linkedRows = (await tx.unsafe(
-				`SELECT ${CLASS_ENTITLEMENT_COLUMNS} FROM ${schema}.class_registrations WHERE organization_id = $1 AND id = $2 FOR UPDATE`,
-				[item.organizationId, linkedId],
-			)) as Array<Record<string, unknown>>;
-			if (linkedRows[0]) return linkedRows[0];
-		}
+		linkedId = lineRows[0]?.class_registration_id ?? null;
+	}
+	if (linkedId) {
+		const linkedRows = (await tx.unsafe(
+			`SELECT ${CLASS_ENTITLEMENT_COLUMNS} FROM ${schema}.class_registrations WHERE organization_id = $1 AND id = $2 FOR UPDATE`,
+			[item.organizationId, linkedId],
+		)) as Array<Record<string, unknown>>;
+		if (linkedRows[0]) return linkedRows[0];
 	}
 	const eligibleRows = (await tx.unsafe(
 		`SELECT ${CLASS_ENTITLEMENT_COLUMNS}

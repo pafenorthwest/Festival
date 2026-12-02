@@ -136,6 +136,8 @@ export function buildValidatedLineData(params: {
 	accompanistGrant: AccompanistMembershipGrant | null;
 	pieces: RepertoirePiece[];
 	instrument: ClassRegistrationSnapshot["instrument"];
+	classRegistrationId?: string;
+	bypassWindowAndCapacity: boolean;
 }) {
 	return {
 		child: params.child,
@@ -144,6 +146,8 @@ export function buildValidatedLineData(params: {
 		teacherMembershipId: params.teacherGrant.id,
 		accompanistMembershipId: params.accompanistGrant?.id ?? null,
 		currencyCode: params.currencyCode,
+		classRegistrationId: params.classRegistrationId,
+		bypassWindowAndCapacity: params.bypassWindowAndCapacity,
 		registrationSnapshot: captureLineRegistrationSnapshot({
 			festivalId: params.festivalClass.festivalId,
 			festivalClass: params.festivalClass,

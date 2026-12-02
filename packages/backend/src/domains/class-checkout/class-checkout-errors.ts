@@ -17,6 +17,7 @@ export interface StartClassCheckoutInput {
 	customerId: string;
 	sessionId: string;
 	idempotencyKey: string;
+	classRegistrationId?: string;
 	festivalClassId?: string;
 	childId?: string;
 	divisionId?: string;
@@ -224,6 +225,9 @@ export function normalizeClassCheckoutLineInputs(
 	}
 	return [
 		{
+			...(input.classRegistrationId
+				? { classRegistrationId: input.classRegistrationId }
+				: {}),
 			festivalClassId: input.festivalClassId,
 			childId: input.childId,
 			teacherId: input.teacherId,
@@ -243,6 +247,7 @@ export function classCheckoutRequestSnapshot(input: StartClassCheckoutInput) {
 		sessionId: input.sessionId,
 		divisionId: input.divisionId ?? null,
 		lineItems: normalizeClassCheckoutLineInputs(input).map((item) => ({
+			classRegistrationId: item.classRegistrationId ?? null,
 			festivalClassId: item.festivalClassId,
 			childId: item.childId,
 			teacherId: item.teacherId,

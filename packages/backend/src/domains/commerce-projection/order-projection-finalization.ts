@@ -10,6 +10,7 @@ import {
 	CLASS_ENTITLEMENT_COLUMNS,
 	classEntitlementFromRow,
 } from "./class-entitlement-repository.js";
+import { preValidateClassRegistrationsTx } from "./order-projection-class-guard-tx.js";
 import { insertClassEntitlementsTx } from "./order-projection-class-tx.js";
 import {
 	insertMembershipGrantTx,
@@ -356,13 +357,36 @@ async function prepareFinalizedStateTx(
 	input: FinalizeDecisionInput,
 	initialClassInputs: CreateClassEntitlementInput[],
 ) {
-	const guarded = await applyClassExecutionGuardTx(
+	let guarded = await applyClassExecutionGuardTx(
 		tx,
 		schema,
 		input.decision,
 		input.grant,
 		initialClassInputs,
 	);
+	if (
+		guarded.finalDecision.status === "approved" &&
+		guarded.classInputs.length > 0
+	) {
+		const preValidation = await preValidateClassRegistrationsTx(
+			tx,
+			schema,
+			guarded.finalDecision.organizationId,
+			guarded.classInputs,
+		);
+		if (preValidation.conflictReason) {
+			guarded = {
+				finalDecision: {
+					...guarded.finalDecision,
+					status: "needs_review",
+					reasonCode: preValidation.conflictReason,
+				},
+				grantInput: undefined,
+				classInputs: [],
+				execution: guarded.execution,
+			};
+		}
+	}
 	const prepared: {
 		decision: FinalizeDecisionInput["decision"];
 		grant?: CreateEntitlementGrantSnapshotInput;

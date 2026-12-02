@@ -20,6 +20,7 @@ import { ShopifyOrderProjectionService } from "../commerce/shopify-order-project
 import { ShopifyWebhookService } from "../commerce/shopify-webhook-service.js";
 import type { AppEnv } from "../config/env.js";
 import type { CustomerAccountRepository } from "../customer/customer-account-repository.js";
+import type { ClassRegistrationRepository } from "../domains/class-registration/index.js";
 import type { OrganizationRepository } from "../repo/organization-repository.js";
 import { AdminClassShopifySync } from "../services/admin-class-shopify-sync.js";
 import { ShopifyAdminApiClient } from "../shopify/admin-api-client.js";
@@ -196,6 +197,7 @@ export async function createCommerceProjectionComposition(params: {
 	repository: OrganizationRepository;
 	checkoutRepository: CheckoutRepository;
 	customerAccountRepository: CustomerAccountRepository | undefined;
+	classRegistrationRepository?: ClassRegistrationRepository;
 }): Promise<CommerceProjectionComposition> {
 	const {
 		options,
@@ -203,6 +205,7 @@ export async function createCommerceProjectionComposition(params: {
 		repository,
 		checkoutRepository,
 		customerAccountRepository,
+		classRegistrationRepository,
 	} = params;
 	const infra = createShopifyInfra(env, repository);
 	const commerceRepository =
@@ -212,7 +215,17 @@ export async function createCommerceProjectionComposition(params: {
 			: new InMemoryMembershipCommerceRepository(
 					repository,
 					checkoutRepository,
+					classRegistrationRepository,
 				));
+	if (
+		options.commerceRepository instanceof
+			InMemoryMembershipCommerceRepository &&
+		classRegistrationRepository
+	) {
+		options.commerceRepository.setClassRegistrationRepository(
+			classRegistrationRepository,
+		);
+	}
 	await commerceRepository.ensureReady();
 
 	const catalogServices = createShopifyCatalogServices(

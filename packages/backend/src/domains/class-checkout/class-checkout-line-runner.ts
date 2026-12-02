@@ -8,6 +8,7 @@ import {
 	type RegistrationCatalogValue,
 	type RepertoirePiece,
 } from "@festival/common";
+import type { ClassRegistrationRepository } from "../class-registration/index.js";
 import type { CheckoutRepository } from "./checkout-types.js";
 import {
 	classCheckoutRequestFingerprint,
@@ -19,6 +20,7 @@ import {
 	resolveFestivalByShortNameLookup,
 	resolveLinePiecesAndInstrument,
 } from "./class-checkout-line-helpers.js";
+import { resolveLineRegistrationPolicy } from "./class-checkout-registration-policy.js";
 import {
 	calculateTotalAmount,
 	resolveFestivalClassConfiguration,
@@ -49,6 +51,8 @@ export interface ValidatedClassLineData {
 	accompanistMembershipId: string | null;
 	currencyCode: string;
 	registrationSnapshot: ClassRegistrationSnapshot;
+	classRegistrationId?: string;
+	bypassWindowAndCapacity: boolean;
 }
 
 export interface ClassLineValidationDeps {
@@ -57,6 +61,7 @@ export interface ClassLineValidationDeps {
 	customers: CheckoutCustomerIdentityPort;
 	teachers: CheckoutTeacherDirectoryPort;
 	repertoire?: CheckoutRepertoireReadPort;
+	classRegistrations?: ClassRegistrationRepository;
 	now: () => Date;
 }
 
@@ -218,6 +223,12 @@ async function validateSingleClassLine(
 		line.childId,
 		maps,
 	);
+	const registrationPolicy = await resolveLineRegistrationPolicy(
+		deps.classRegistrations,
+		input,
+		line,
+		festivalId,
+	);
 	const festivalClass = await resolveValidatedClassForLine(
 		deps,
 		input,
@@ -256,6 +267,8 @@ async function validateSingleClassLine(
 		accompanistGrant,
 		pieces,
 		instrument,
+		classRegistrationId: registrationPolicy.classRegistrationId,
+		bypassWindowAndCapacity: registrationPolicy.bypassWindowAndCapacity,
 	});
 }
 
@@ -441,6 +454,7 @@ export async function createClassCheckoutIntent(
 			lineType: "class_entry",
 			festivalClassId: line.festivalClass.id,
 			childId: line.child.id,
+			classRegistrationId: line.classRegistrationId ?? null,
 			shopifyProductGid: line.festivalClass.shopifyProductGid,
 			shopifyVariantGid: line.festivalClass.shopifyVariantGid,
 			amount: line.festivalClass.price,

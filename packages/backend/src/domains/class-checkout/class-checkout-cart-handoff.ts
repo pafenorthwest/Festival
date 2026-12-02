@@ -75,7 +75,10 @@ export function buildMultiLineCapacityCheck(
 		catalog?: CheckoutCatalogReadPort;
 	},
 	organizationId: string,
-	lines: Array<{ festivalClass: FestivalClassConfiguration }>,
+	lines: Array<{
+		festivalClass: FestivalClassConfiguration;
+		bypassWindowAndCapacity?: boolean;
+	}>,
 ): (() => Promise<AppError | null>) | undefined {
 	if (!deps.commerce) return undefined;
 	const commerce = deps.commerce;
@@ -84,6 +87,7 @@ export function buildMultiLineCapacityCheck(
 		{ festivalClass: FestivalClassConfiguration; count: number }
 	>();
 	for (const line of lines) {
+		if (line.bypassWindowAndCapacity) continue;
 		const existing = seatDemandByClass.get(line.festivalClass.id);
 		if (existing) existing.count += 1;
 		else

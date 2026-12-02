@@ -49,6 +49,7 @@ export interface CheckoutIntentLineRow {
 	line_type: string;
 	festival_class_id: string | null;
 	child_id: string | null;
+	class_registration_id?: string | null;
 	offering_id: string | null;
 	shopify_product_gid: string;
 	shopify_variant_gid: string;
@@ -106,6 +107,7 @@ export function mapCheckoutIntentLineRow(
 		lineType: row.line_type,
 		festivalClassId: row.festival_class_id,
 		childId: row.child_id,
+		classRegistrationId: row.class_registration_id ?? null,
 		offeringId: row.offering_id,
 		shopifyProductGid: row.shopify_product_gid,
 		shopifyVariantGid: row.shopify_variant_gid,

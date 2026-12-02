@@ -20,6 +20,7 @@ import {
 	type StartClassCheckoutInput,
 	silentClassCheckoutFailureLogger,
 } from "../domains/class-checkout/index.js";
+import type { ClassRegistrationRepository } from "../domains/class-registration/index.js";
 import type { RepertoireRepository } from "../repertoire/repertoire-repository.js";
 import type { OrganizationRepository } from "../repo/organization-repository.js";
 import type { CheckoutRepository } from "./checkout-repository.js";
@@ -119,6 +120,7 @@ export class ClassCheckoutService {
 		now: () => Date = () => new Date(),
 		failureLogger: ClassCheckoutFailureLogger = silentClassCheckoutFailureLogger,
 		repertoire?: RepertoireRepository,
+		classRegistrations?: ClassRegistrationRepository,
 	) {
 		this.domain = new ClassCheckoutExecutionService({
 			organizations,
@@ -129,6 +131,7 @@ export class ClassCheckoutService {
 			storefront: adaptStorefront(storefront),
 			commerce,
 			repertoire,
+			classRegistrations,
 			now,
 			failureLogger,
 		});

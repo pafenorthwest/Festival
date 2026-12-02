@@ -6,6 +6,7 @@ import type {
 	EntitlementClass,
 } from "@festival/common";
 import type { CheckoutRepository } from "../checkout/checkout-repository.js";
+import type { ClassRegistrationRepository } from "../domains/class-registration/index.js";
 import {
 	type ClassEntitlementFilter,
 	type FinalizeDecisionInput,
@@ -183,9 +184,29 @@ export class InMemoryMembershipCommerceRepository
 	constructor(
 		organizations: OrganizationRepository,
 		checkout?: CheckoutRepository,
-		now: () => Date = () => new Date(),
+		nowOrRegistrations?: (() => Date) | ClassRegistrationRepository,
+		classRegistrations?: ClassRegistrationRepository,
 	) {
-		this.state = createInMemoryCommerceState(organizations, checkout, now);
+		const now =
+			typeof nowOrRegistrations === "function"
+				? nowOrRegistrations
+				: () => new Date();
+		const resolvedRegistrations =
+			typeof nowOrRegistrations === "function"
+				? classRegistrations
+				: nowOrRegistrations;
+		this.state = createInMemoryCommerceState(
+			organizations,
+			checkout,
+			now,
+			resolvedRegistrations,
+		);
+	}
+
+	setClassRegistrationRepository(
+		classRegistrations: ClassRegistrationRepository | undefined,
+	): void {
+		this.state.classRegistrations = classRegistrations;
 	}
 
 	async ensureReady(): Promise<void> {}

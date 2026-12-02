@@ -5,6 +5,7 @@ import type {
 	EntitlementGrantSnapshot,
 } from "@festival/common";
 import type { CheckoutRepository } from "../checkout/checkout-repository.js";
+import type { ClassRegistrationRepository } from "../domains/class-registration/index.js";
 import type { OrganizationRepository } from "../repo/organization-repository.js";
 import type {
 	MembershipDecisionAuditRecord,
@@ -39,6 +40,7 @@ export interface InMemoryCommerceState {
 	readonly reconciliationRuns: MembershipReconciliationRun[];
 	readonly organizations: OrganizationRepository;
 	readonly checkout?: CheckoutRepository;
+	classRegistrations?: ClassRegistrationRepository;
 	readonly now: () => Date;
 }
 
@@ -46,6 +48,7 @@ export function createInMemoryCommerceState(
 	organizations: OrganizationRepository,
 	checkout?: CheckoutRepository,
 	now: () => Date = () => new Date(),
+	classRegistrations?: ClassRegistrationRepository,
 ): InMemoryCommerceState {
 	const state: InMemoryCommerceState = {
 		deliveries: new Map(),
@@ -62,6 +65,7 @@ export function createInMemoryCommerceState(
 		reconciliationRuns: [],
 		organizations,
 		checkout,
+		classRegistrations,
 		now,
 	};
 	checkout?.setClassCheckoutPaymentEvidenceLookup?.(

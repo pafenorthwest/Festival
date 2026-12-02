@@ -409,6 +409,7 @@ export type CreateClassEntitlementInput = Omit<
 	createdAt?: string;
 	updatedAt?: string;
 	checkoutIntentLineId?: string | null;
+	classRegistrationId?: string | null;
 	admittedCartReference?: string | null;
 	capacityAtAllocation?: number | null;
 	placedCountBeforeAllocation?: number | null;

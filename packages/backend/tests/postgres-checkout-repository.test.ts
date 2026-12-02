@@ -6,6 +6,7 @@ async function source() {
 	const files = [
 		"../src/domains/class-checkout/checkout-intent-repository.ts",
 		"../src/domains/class-checkout/checkout-intent-queries.ts",
+		"../src/domains/class-checkout/checkout-intent-registration-queries.ts",
 		"../src/domains/class-checkout/checkout-intent-helpers.ts",
 		"../src/domains/class-checkout/registration-metadata-queries.ts",
 	];

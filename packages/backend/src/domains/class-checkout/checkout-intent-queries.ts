@@ -18,6 +18,13 @@ import {
 	mapCheckoutIntentRow,
 	resolveExistingOutcome,
 } from "./checkout-intent-helpers.js";
+import {
+	acquireIntentLocksTx,
+	collectLineRegistrationIds,
+	insertIntentLinesTx,
+	linkIntentLinesToRegistrationsTx,
+	lockAndValidateIntentRegistrationsTx,
+} from "./checkout-intent-registration-queries.js";
 import { buildIntentLineRecords } from "./checkout-line-helpers.js";
 import {
 	type CheckoutCartRecord,
@@ -46,9 +53,9 @@ export async function loadIntentLines(
 ): Promise<CheckoutIntentLineItemRecord[]> {
 	const rows = (await runner.unsafe(
 		`SELECT id, checkout_intent_id, line_index, line_type, festival_class_id,
-			child_id, offering_id, shopify_product_gid, shopify_variant_gid,
-			amount, currency_code, division_id, division_name_snapshot,
-			created_at::text
+			child_id, class_registration_id, offering_id, shopify_product_gid,
+			shopify_variant_gid, amount, currency_code, division_id,
+			division_name_snapshot, created_at::text
 		FROM ${schema}.checkout_intent_lines
 		WHERE checkout_intent_id = $1
 		ORDER BY line_index ASC`,
@@ -122,38 +129,6 @@ export async function queryIntentByKey(
 	return ensureIntentLines(mapCheckoutIntentRow(rows[0], lines));
 }
 
-async function insertIntentLinesTx(
-	tx: SqlRunner,
-	schema: string,
-	lines: CheckoutIntentLineItemRecord[],
-): Promise<void> {
-	for (const line of lines) {
-		await tx.unsafe(
-			`INSERT INTO ${schema}.checkout_intent_lines (
-				id, checkout_intent_id, line_index, line_type,
-				festival_class_id, child_id, offering_id,
-				shopify_product_gid, shopify_variant_gid,
-				amount, currency_code, division_id, division_name_snapshot
-			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
-			[
-				line.id,
-				line.checkoutIntentId,
-				line.lineIndex,
-				line.lineType,
-				line.festivalClassId,
-				line.childId,
-				line.offeringId,
-				line.shopifyProductGid,
-				line.shopifyVariantGid,
-				line.amount,
-				line.currencyCode,
-				line.divisionId,
-				line.divisionNameSnapshot,
-			],
-		);
-	}
-}
-
 async function hasActiveMembershipGrantTx(
 	tx: SqlRunner,
 	schema: string,
@@ -187,9 +162,8 @@ export async function createIntentTx(
 	nowIso: string,
 	classExecutions?: ClassCheckoutExecutionRepository,
 ): Promise<CheckoutIntentOutcome> {
-	await tx.unsafe("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
-		`${input.organizationId}:${input.customerId}`,
-	]);
+	const registrationIds = collectLineRegistrationIds(input);
+	await acquireIntentLocksTx(tx, schema, input, registrationIds);
 	if (
 		input.entitlementClass &&
 		(await hasActiveMembershipGrantTx(
@@ -245,6 +219,9 @@ export async function createIntentTx(
 	)) as Array<{ id: string }>;
 	if (activeRows.length > 0) {
 		return { kind: "in_progress" };
+	}
+	if (registrationIds.length > 0) {
+		await lockAndValidateIntentRegistrationsTx(tx, schema, input);
 	}
 	return insertIntentAndExecutionTx(tx, schema, input, intentType);
 }
@@ -310,6 +287,13 @@ async function insertIntentAndExecutionTx(
 	const intent = await insertIntentRowTx(tx, schema, input, intentType);
 	const lines = buildIntentLineRecords(intent, input.lines);
 	await insertIntentLinesTx(tx, schema, lines);
+	await linkIntentLinesToRegistrationsTx(
+		tx,
+		schema,
+		intent.organizationId,
+		intent.id,
+		lines,
+	);
 	if (input.classExecution) {
 		await prepareExecutionTx(tx, schema, {
 			organizationId: intent.organizationId,

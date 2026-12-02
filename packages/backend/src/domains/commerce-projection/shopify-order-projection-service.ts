@@ -274,7 +274,7 @@ export class ShopifyOrderProjectionService {
 				{
 					customerId: intent.customerId,
 					checkoutIntentId: intent.id,
-					status: buildReviewOrRejectStatus(validated.reason),
+					status: "needs_review",
 					reasonCode: validated.reason ?? "upstream_invalid",
 				},
 				projection,

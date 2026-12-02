@@ -315,6 +315,7 @@ export function buildMultiLineClassEntitlements(input: {
 				childId: intentLine.childId ?? input.intent.childId ?? "",
 				checkoutIntentId: input.intent.id,
 				checkoutIntentLineId: intentLine.id,
+				classRegistrationId: intentLine.classRegistrationId ?? null,
 				shopifyOrderGid: input.order.id,
 				shopifyOrderLineGid: orderLine.id,
 				paidAmountCents: Number(paidMinor ?? 0n),
@@ -353,6 +354,10 @@ export function buildSingleLineClassEntitlement(input: {
 		childId: input.intent.childId,
 		checkoutIntentId: input.intent.id,
 		checkoutIntentLineId: input.correlatedLine?.intentLine.id ?? null,
+		classRegistrationId:
+			input.correlatedLine?.intentLine.classRegistrationId ??
+			input.intent.lines?.[0]?.classRegistrationId ??
+			null,
 		shopifyOrderGid: input.order.id,
 		shopifyOrderLineGid: orderLine.id,
 		paidAmountCents: Number(paidMinor ?? 0n),

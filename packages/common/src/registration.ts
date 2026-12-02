@@ -380,6 +380,7 @@ export interface EvaluateRegistrationEligibilityResponse {
 
 const StartClassCheckoutLineItemSchema = v.object({
 	id: v.optional(v.string()),
+	classRegistrationId: v.optional(nonEmptyText("Class registration ID", 120)),
 	childId: nonEmptyText("Child ID", 200),
 	festivalClassId: nonEmptyText("Festival class ID", 200),
 	classId: v.optional(v.string()),
@@ -393,6 +394,7 @@ const StartClassCheckoutLineItemSchema = v.object({
 });
 
 export const StartClassCheckoutInputSchema = v.object({
+	classRegistrationId: v.optional(nonEmptyText("Class registration ID", 120)),
 	festivalClassId: v.optional(v.string()),
 	childId: v.optional(v.string()),
 	teacherId: v.optional(v.string()),

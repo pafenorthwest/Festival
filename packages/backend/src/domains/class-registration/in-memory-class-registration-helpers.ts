@@ -11,6 +11,19 @@ import type {
 	ClassRegistrationDetailsRecord,
 } from "./types.js";
 
+export type InMemoryBlockingCheckoutChecker = (
+	organizationId: string,
+	registrationId: string,
+	checkoutIntentId: string | null,
+) => boolean | Promise<boolean>;
+
+export type InMemoryLockRunner = <T>(work: () => Promise<T>) => Promise<T>;
+
+export interface InMemoryClassRegistrationRepositoryOptions {
+	hasBlockingCheckout?: InMemoryBlockingCheckoutChecker;
+	withLock?: InMemoryLockRunner;
+}
+
 export interface InMemoryClassConfig {
 	festivalId: string;
 	capacity: number;
@@ -23,6 +36,7 @@ export interface InMemoryRegistrationStore {
 	details: Map<string, ClassRegistrationDetailsRecord>;
 	classes: Map<string, InMemoryClassConfig>;
 	blockingCheckouts: Set<string>;
+	hasBlockingCheckout?: InMemoryBlockingCheckoutChecker;
 	nextTransitionId(): string;
 }
 
@@ -65,11 +79,23 @@ export function assertInMemoryOwner(
 	}
 }
 
-export function assertInMemoryNotCheckoutBlocked(
+export async function assertInMemoryNotCheckoutBlocked(
 	store: InMemoryRegistrationStore,
-	registrationId: string,
-): void {
-	if (store.blockingCheckouts.has(registrationId)) {
+	record: Pick<
+		ClassRegistrationRecord,
+		"id" | "organizationId" | "checkoutIntentId"
+	>,
+): Promise<void> {
+	const blocked =
+		store.blockingCheckouts.has(record.id) ||
+		Boolean(
+			await store.hasBlockingCheckout?.(
+				record.organizationId,
+				record.id,
+				record.checkoutIntentId,
+			),
+		);
+	if (blocked) {
 		throw new AppError(
 			"Registration cannot be modified while an active checkout or unresolved payment exists.",
 			409,

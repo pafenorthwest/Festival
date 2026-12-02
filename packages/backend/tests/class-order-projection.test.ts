@@ -1109,11 +1109,11 @@ describe("Class Order Projection and Entitlements", () => {
 			f.customer.id,
 		);
 		expect(decisions).toMatchObject([
-			{ status: "rejected", reasonCode: "offering_mismatch" },
+			{ status: "needs_review", reasonCode: "offering_mismatch" },
 		]);
 	});
 
-	it("rejects order on mismatched paid price", async () => {
+	it("routes order on mismatched paid price to needs_review", async () => {
 		const f = await fixture();
 		const mismatched = paidClassOrder(f.intent.correlationId, {
 			paidAmount: "10.00", // Intent amount is "50.00"
@@ -1138,11 +1138,11 @@ describe("Class Order Projection and Entitlements", () => {
 			f.customer.id,
 		);
 		expect(decisions).toMatchObject([
-			{ status: "rejected", reasonCode: "payment_mismatch" },
+			{ status: "needs_review", reasonCode: "payment_mismatch" },
 		]);
 	});
 
-	it("rejects order on mismatched currency code", async () => {
+	it("routes order on mismatched currency code to needs_review", async () => {
 		const f = await fixture();
 		const mismatched = paidClassOrder(f.intent.correlationId, {
 			paidCurrencyCode: "CAD", // Intent currency is "USD"
@@ -1167,7 +1167,7 @@ describe("Class Order Projection and Entitlements", () => {
 			f.customer.id,
 		);
 		expect(decisions).toMatchObject([
-			{ status: "rejected", reasonCode: "payment_mismatch" },
+			{ status: "needs_review", reasonCode: "payment_mismatch" },
 		]);
 	});
 
@@ -1366,7 +1366,7 @@ describe("Class Order Projection and Entitlements", () => {
 			f.customer.id,
 		);
 		expect(decisions).toMatchObject([
-			{ status: "rejected", reasonCode: "customer_mismatch" },
+			{ status: "needs_review", reasonCode: "customer_mismatch" },
 		]);
 	});
 

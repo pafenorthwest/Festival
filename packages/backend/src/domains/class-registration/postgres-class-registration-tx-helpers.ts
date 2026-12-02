@@ -37,6 +37,48 @@ export function assertParentOwnership(
 	}
 }
 
+export async function acquireClassCapacityLockTx(
+	tx: SqlRunner,
+	schema: string,
+): Promise<void> {
+	await tx.unsafe("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
+		`${schema}:class-capacity-cutoff`,
+	]);
+}
+
+export async function acquireClassRegistrationAdvisoryLocksTx(
+	tx: SqlRunner,
+	organizationId: string,
+	registrationIds: readonly (string | null | undefined)[],
+): Promise<void> {
+	const uniqueSortedIds = [
+		...new Set(
+			registrationIds
+				.map((id) => (typeof id === "string" ? id.trim() : ""))
+				.filter((id) => id.length > 0),
+		),
+	].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+	for (const id of uniqueSortedIds) {
+		await tx.unsafe("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
+			`${organizationId}:class-registration:${id}`,
+		]);
+	}
+}
+
+export async function lockClassRegistrationTx(
+	tx: SqlRunner,
+	schema: string,
+	organizationId: string,
+	registrationIds: readonly (string | null | undefined)[],
+): Promise<void> {
+	await acquireClassCapacityLockTx(tx, schema);
+	await acquireClassRegistrationAdvisoryLocksTx(
+		tx,
+		organizationId,
+		registrationIds,
+	);
+}
+
 export async function assertNoBlockingCheckoutTx(
 	tx: SqlRunner,
 	schema: string,

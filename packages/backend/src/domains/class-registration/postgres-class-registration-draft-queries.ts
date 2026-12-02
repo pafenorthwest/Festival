@@ -11,6 +11,7 @@ import {
 	assertParentOwnership,
 	insertTransitionTx,
 	isPgUniqueViolation,
+	lockClassRegistrationTx,
 	lockCollaborativeClassTx,
 	upsertRegistrationDetailsTx,
 } from "./postgres-class-registration-tx-helpers.js";
@@ -92,6 +93,9 @@ export async function changeDraftClassTx(
 	schema: string,
 	input: ChangeDraftClassInput,
 ): Promise<ClassRegistrationMutationResult> {
+	await lockClassRegistrationTx(tx, schema, input.organizationId, [
+		input.registrationId,
+	]);
 	const existing = (await tx.unsafe(
 		`SELECT festival_id, festival_class_id, parent_customer_id, state, checkout_intent_id
 		 FROM ${schema}.class_registrations
@@ -167,6 +171,9 @@ export async function submitDraftToWaitlistTx(
 	schema: string,
 	input: SubmitDraftToWaitlistInput,
 ): Promise<ClassRegistrationMutationResult> {
+	await lockClassRegistrationTx(tx, schema, input.organizationId, [
+		input.registrationId,
+	]);
 	const lockedRows = (await tx.unsafe(
 		`SELECT ${REGISTRATION_SELECT_COLUMNS}
 		 FROM ${schema}.class_registrations
@@ -229,6 +236,9 @@ export async function discardDraftTx(
 			400,
 		);
 	}
+	await lockClassRegistrationTx(tx, schema, input.organizationId, [
+		input.registrationId,
+	]);
 	const lockedRows = (await tx.unsafe(
 		`SELECT ${REGISTRATION_SELECT_COLUMNS}
 		 FROM ${schema}.class_registrations

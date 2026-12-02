@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
-import type {
+import {
 	AppError,
-	ClassRegistrationMetadata,
-	ClassRegistrationSnapshot,
-	RepertoirePiece,
+	type ClassRegistrationMetadata,
+	type ClassRegistrationSnapshot,
+	normalizeClassRegistrationSnapshot,
+	type RepertoirePiece,
 } from "@festival/common";
-import { normalizeClassRegistrationSnapshot } from "@festival/common";
 import {
 	assertSafeExecutionSnapshot,
 	buildIntentLineRecords,
@@ -19,6 +19,7 @@ import {
 	isAbandonedCartCleared,
 	repertoireItemsFromLegacyPieces,
 } from "../domains/class-checkout/index.js";
+import type { ClassRegistrationRepository } from "../domains/class-registration/index.js";
 import type { InMemoryClassCheckoutExecutionRepository } from "./class-checkout-execution.js";
 
 export interface InMemoryCheckoutStore {
@@ -26,6 +27,7 @@ export interface InMemoryCheckoutStore {
 	intents: Map<string, CheckoutIntentRecord>;
 	registrationMetadata: Map<string, ClassRegistrationMetadata>;
 	classExecutions: InMemoryClassCheckoutExecutionRepository;
+	classRegistrations?: ClassRegistrationRepository;
 	now: () => Date;
 	hasPaymentEvidence: (intent: CheckoutIntentRecord) => boolean;
 }
@@ -141,8 +143,10 @@ export async function createInMemoryCheckoutIntent(
 			intent.expiresAtIso > nowIso,
 	);
 	if (active) return { kind: "in_progress" };
+	await validateInMemoryIntentRegistrations(store, record);
 	const value = buildInMemoryIntentRecord(record, nowIso);
 	store.intents.set(value.id, value);
+	await linkInMemoryIntentRegistrations(store, record.organizationId, value);
 	if (record.classExecution) {
 		await store.classExecutions.prepare({
 			organizationId: record.organizationId,
@@ -152,6 +156,81 @@ export async function createInMemoryCheckoutIntent(
 		});
 	}
 	return { kind: "created", intent: { ...value } };
+}
+
+async function validateInMemoryIntentRegistrations(
+	store: InMemoryCheckoutStore,
+	record: CreateCheckoutIntentInput,
+): Promise<void> {
+	if (!store.classRegistrations) return;
+	for (const line of record.lines ?? []) {
+		const registrationId = line.classRegistrationId?.trim();
+		if (!registrationId) continue;
+		const reg = await store.classRegistrations.findById(
+			record.organizationId,
+			registrationId,
+		);
+		if (!reg) {
+			throw new AppError(
+				"Class registration not found.",
+				404,
+				"registration_not_found",
+			);
+		}
+		if (reg.parentCustomerId !== record.customerId) {
+			throw new AppError(
+				"You are not authorized to purchase this class registration.",
+				403,
+				"registration_forbidden",
+			);
+		}
+		if (reg.state === "registered") {
+			throw new AppError(
+				"Child is already registered for this class.",
+				409,
+				"already_registered",
+			);
+		}
+		if (reg.state !== "draft" && reg.state !== "available_for_registration") {
+			throw new AppError(
+				"Registration is not eligible for purchase.",
+				409,
+				"registration_not_purchasable",
+			);
+		}
+		if (reg.festivalClassId !== (line.festivalClassId ?? null)) {
+			throw new AppError(
+				"Registration class has changed; refresh your cart.",
+				409,
+				"registration_class_changed",
+			);
+		}
+		if (reg.childId !== (line.childId ?? null)) {
+			throw new AppError(
+				"Registration does not match checkout line.",
+				409,
+				"registration_mismatch",
+			);
+		}
+	}
+}
+
+async function linkInMemoryIntentRegistrations(
+	store: InMemoryCheckoutStore,
+	organizationId: string,
+	intent: CheckoutIntentRecord,
+): Promise<void> {
+	if (!store.classRegistrations) return;
+	for (const line of intent.lines ?? []) {
+		const registrationId = line.classRegistrationId?.trim();
+		if (!registrationId) continue;
+		await store.classRegistrations.linkCheckoutIntent({
+			organizationId,
+			registrationId,
+			checkoutIntentId: intent.id,
+			checkoutIntentLineId: line.id,
+		});
+	}
 }
 
 export async function attachInMemoryCart(

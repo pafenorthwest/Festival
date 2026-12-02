@@ -7,8 +7,10 @@ import {
 	type SqlRunner,
 } from "./postgres-class-registration-read-queries.js";
 import {
+	acquireClassCapacityLockTx,
 	insertTransitionTx,
 	isPgUniqueViolation,
+	lockClassRegistrationTx,
 	upsertRegistrationDetailsTx,
 } from "./postgres-class-registration-tx-helpers.js";
 import {
@@ -25,6 +27,13 @@ export async function confirmVerifiedPaymentTx(
 	schema: string,
 	input: ConfirmVerifiedPaymentInput,
 ): Promise<ClassRegistrationMutationResult> {
+	if (input.registrationId) {
+		await lockClassRegistrationTx(tx, schema, input.organizationId, [
+			input.registrationId,
+		]);
+	} else {
+		await acquireClassCapacityLockTx(tx, schema);
+	}
 	const existingOrderRows = (await tx.unsafe(
 		`SELECT ${REGISTRATION_SELECT_COLUMNS}
 		 FROM ${schema}.class_registrations

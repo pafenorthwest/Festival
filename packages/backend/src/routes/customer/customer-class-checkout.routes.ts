@@ -38,7 +38,7 @@ const UUID_REGEX =
 	/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 const ALLOWED_CHECKOUT_FIELDS =
-	"childId,festivalClassId,teacherId,divisionId,accompanistId,accompanistOption,pieces,instrument,instrumentId,festivalId,festivalShortName,organizationSlug,lineItems".split(
+	"childId,festivalClassId,classRegistrationId,teacherId,divisionId,accompanistId,accompanistOption,pieces,instrument,instrumentId,festivalId,festivalShortName,organizationSlug,lineItems".split(
 		",",
 	);
 
@@ -234,7 +234,12 @@ function buildCheckoutInput(options: {
 		childId: payload.childId as string,
 		teacherId: payload.teacherId as string,
 		pieces: payload.pieces as RepertoirePiece[],
-		...pickDefined(payload, ["divisionId", "accompanistId", "instrumentId"]),
+		...pickDefined(payload, [
+			"divisionId",
+			"accompanistId",
+			"instrumentId",
+			"classRegistrationId",
+		]),
 	};
 }
 

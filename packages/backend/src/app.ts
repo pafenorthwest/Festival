@@ -147,6 +147,7 @@ async function composeAppDependencies(
 		repository: tenantOrgRepos.repository,
 		checkoutRepository: checkoutRepos.checkoutRepository,
 		customerAccountRepository: customerRepos.customerAccountRepository,
+		classRegistrationRepository: checkoutRepos.classRegistrationRepository,
 	});
 	const catalogRepertoire = await createCatalogRepertoireComposition({
 		options,

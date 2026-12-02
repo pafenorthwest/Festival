@@ -11,7 +11,10 @@ import {
 	assertInMemoryOwner,
 	buildInMemoryRegistrationRecord,
 	createInMemoryRegistrationStore,
+	type InMemoryBlockingCheckoutChecker,
 	type InMemoryClassConfig,
+	type InMemoryClassRegistrationRepositoryOptions,
+	type InMemoryLockRunner,
 	requireInMemoryRecord,
 	saveInMemoryDetails,
 } from "./in-memory-class-registration-helpers.js";
@@ -43,12 +46,37 @@ import type {
 	WithdrawRegistrationInput,
 } from "./types.js";
 
-export type { InMemoryClassConfig };
+export type {
+	InMemoryBlockingCheckoutChecker,
+	InMemoryClassConfig,
+	InMemoryClassRegistrationRepositoryOptions,
+	InMemoryLockRunner,
+};
 
 export class InMemoryClassRegistrationRepository
 	implements ClassRegistrationRepository
 {
 	private readonly store = createInMemoryRegistrationStore();
+	private lockRunner?: InMemoryLockRunner;
+
+	constructor(options?: InMemoryClassRegistrationRepositoryOptions) {
+		this.store.hasBlockingCheckout = options?.hasBlockingCheckout;
+		this.lockRunner = options?.withLock;
+	}
+
+	setBlockingCheckoutChecker(
+		checker: InMemoryBlockingCheckoutChecker | undefined,
+	): void {
+		this.store.hasBlockingCheckout = checker;
+	}
+
+	setLockRunner(runner: InMemoryLockRunner | undefined): void {
+		this.lockRunner = runner;
+	}
+
+	private runWithLock<T>(work: () => Promise<T>): Promise<T> {
+		return this.lockRunner ? this.lockRunner(work) : work();
+	}
 
 	registerClass(
 		organizationId: string,
@@ -189,183 +217,197 @@ export class InMemoryClassRegistrationRepository
 			}));
 	}
 
-	async createDraft(
+	createDraft(
 		input: CreateDraftRegistrationInput,
 	): Promise<ClassRegistrationMutationResult> {
-		return createInMemoryDraft(this.store, input);
+		return this.runWithLock(async () => createInMemoryDraft(this.store, input));
 	}
 
-	async changeDraftClass(
+	changeDraftClass(
 		input: ChangeDraftClassInput,
 	): Promise<ClassRegistrationMutationResult> {
-		return changeInMemoryDraftClass(this.store, input);
+		return this.runWithLock(() => changeInMemoryDraftClass(this.store, input));
 	}
 
-	async submitDraftToWaitlist(
+	submitDraftToWaitlist(
 		input: SubmitDraftToWaitlistInput,
 	): Promise<ClassRegistrationMutationResult> {
-		return submitInMemoryDraftToWaitlist(this.store, input);
+		return this.runWithLock(() =>
+			submitInMemoryDraftToWaitlist(this.store, input),
+		);
 	}
 
-	async discardDraft(
+	discardDraft(
 		input: DiscardDraftInput,
 	): Promise<ClassRegistrationMutationResult> {
-		return discardInMemoryDraft(this.store, input);
+		return this.runWithLock(() => discardInMemoryDraft(this.store, input));
 	}
 
-	async createWaitlistRegistration(
+	createWaitlistRegistration(
 		input: CreateWaitlistRegistrationInput,
 	): Promise<ClassRegistrationMutationResult> {
-		assertValidClassRegistrationTransition(null, "waitlist");
-		assertInMemoryOwner(input.actor, input.parentCustomerId);
-		assertInMemoryNoDuplicate(
-			this.store,
-			input.organizationId,
-			input.festivalId,
-			input.festivalClassId,
-			input.childId,
-		);
-		const now = new Date().toISOString();
-		const record = buildInMemoryRegistrationRecord({
-			organizationId: input.organizationId,
-			festivalId: input.festivalId,
-			festivalClassId: input.festivalClassId,
-			parentCustomerId: input.parentCustomerId,
-			childId: input.childId,
-			state: "waitlist",
-			now,
+		return this.runWithLock(async () => {
+			assertValidClassRegistrationTransition(null, "waitlist");
+			assertInMemoryOwner(input.actor, input.parentCustomerId);
+			assertInMemoryNoDuplicate(
+				this.store,
+				input.organizationId,
+				input.festivalId,
+				input.festivalClassId,
+				input.childId,
+			);
+			const now = new Date().toISOString();
+			const record = buildInMemoryRegistrationRecord({
+				organizationId: input.organizationId,
+				festivalId: input.festivalId,
+				festivalClassId: input.festivalClassId,
+				parentCustomerId: input.parentCustomerId,
+				childId: input.childId,
+				state: "waitlist",
+				now,
+			});
+			record.queuedAt = now;
+			this.store.records.set(record.id, record);
+			if (input.details) {
+				saveInMemoryDetails(this.store, record, input.details, now);
+			}
+			const transition = appendInMemoryTransition(
+				this.store,
+				record,
+				null,
+				"waitlist",
+				input.actor,
+			);
+			return { registration: { ...record }, transition };
 		});
-		record.queuedAt = now;
-		this.store.records.set(record.id, record);
-		if (input.details) {
-			saveInMemoryDetails(this.store, record, input.details, now);
-		}
-		const transition = appendInMemoryTransition(
-			this.store,
-			record,
-			null,
-			"waitlist",
-			input.actor,
-		);
-		return { registration: { ...record }, transition };
 	}
 
-	async offerWaitlistRegistration(
+	offerWaitlistRegistration(
 		input: OfferWaitlistRegistrationInput,
 	): Promise<ClassRegistrationMutationResult> {
-		if (input.actor.actorType === "parent") {
-			throw new AppError(
-				"Only festival administrators can offer waitlist registrations.",
-				403,
+		return this.runWithLock(async () => {
+			if (input.actor.actorType === "parent") {
+				throw new AppError(
+					"Only festival administrators can offer waitlist registrations.",
+					403,
+				);
+			}
+			const record = requireInMemoryRecord(
+				this.store,
+				input.organizationId,
+				input.registrationId,
 			);
-		}
-		const record = requireInMemoryRecord(
-			this.store,
-			input.organizationId,
-			input.registrationId,
-		);
-		assertValidClassRegistrationTransition(
-			record.state,
-			"available_for_registration",
-		);
-		const now = new Date().toISOString();
-		record.state = "available_for_registration";
-		record.offeredAt = now;
-		record.updatedAt = now;
-		const transition = appendInMemoryTransition(
-			this.store,
-			record,
-			"waitlist",
-			"available_for_registration",
-			input.actor,
-			input.reason?.trim() || null,
-		);
-		return { registration: { ...record }, transition };
+			assertValidClassRegistrationTransition(
+				record.state,
+				"available_for_registration",
+			);
+			const now = new Date().toISOString();
+			record.state = "available_for_registration";
+			record.offeredAt = now;
+			record.updatedAt = now;
+			const transition = appendInMemoryTransition(
+				this.store,
+				record,
+				"waitlist",
+				"available_for_registration",
+				input.actor,
+				input.reason?.trim() || null,
+			);
+			return { registration: { ...record }, transition };
+		});
 	}
 
-	async reverseOffer(
+	reverseOffer(
 		input: ReverseOfferInput,
 	): Promise<ClassRegistrationMutationResult> {
-		if (input.actor.actorType === "parent") {
-			throw new AppError(
-				"Only festival administrators can reverse registration offers.",
-				403,
+		return this.runWithLock(async () => {
+			if (input.actor.actorType === "parent") {
+				throw new AppError(
+					"Only festival administrators can reverse registration offers.",
+					403,
+				);
+			}
+			const record = requireInMemoryRecord(
+				this.store,
+				input.organizationId,
+				input.registrationId,
 			);
-		}
-		const record = requireInMemoryRecord(
-			this.store,
-			input.organizationId,
-			input.registrationId,
-		);
-		assertValidClassRegistrationTransition(record.state, "waitlist");
-		assertInMemoryNotCheckoutBlocked(this.store, record.id);
-		record.state = "waitlist";
-		record.updatedAt = new Date().toISOString();
-		const transition = appendInMemoryTransition(
-			this.store,
-			record,
-			"available_for_registration",
-			"waitlist",
-			input.actor,
-			input.reason?.trim() || null,
-		);
-		return { registration: { ...record }, transition };
+			assertValidClassRegistrationTransition(record.state, "waitlist");
+			await assertInMemoryNotCheckoutBlocked(this.store, record);
+			record.state = "waitlist";
+			record.updatedAt = new Date().toISOString();
+			const transition = appendInMemoryTransition(
+				this.store,
+				record,
+				"available_for_registration",
+				"waitlist",
+				input.actor,
+				input.reason?.trim() || null,
+			);
+			return { registration: { ...record }, transition };
+		});
 	}
 
-	async withdraw(
+	withdraw(
 		input: WithdrawRegistrationInput,
 	): Promise<ClassRegistrationMutationResult> {
-		const record = requireInMemoryRecord(
-			this.store,
-			input.organizationId,
-			input.registrationId,
-		);
-		assertInMemoryOwner(input.actor, record.parentCustomerId);
-		if (record.state === "withdrawn") {
-			return {
-				registration: { ...record },
-				transition: null,
-				idempotent: true,
-			};
-		}
-		const prior = record.state;
-		assertValidClassRegistrationTransition(prior, "withdrawn");
-		if (prior !== "registered") {
-			assertInMemoryNotCheckoutBlocked(this.store, record.id);
-		}
-		const now = new Date().toISOString();
-		record.state = "withdrawn";
-		record.withdrawnAt = now;
-		record.updatedAt = now;
-		const transition = appendInMemoryTransition(
-			this.store,
-			record,
-			prior,
-			"withdrawn",
-			input.actor,
-			input.reason?.trim() || null,
-		);
-		return { registration: { ...record }, transition };
+		return this.runWithLock(async () => {
+			const record = requireInMemoryRecord(
+				this.store,
+				input.organizationId,
+				input.registrationId,
+			);
+			assertInMemoryOwner(input.actor, record.parentCustomerId);
+			if (record.state === "withdrawn") {
+				return {
+					registration: { ...record },
+					transition: null,
+					idempotent: true,
+				};
+			}
+			const prior = record.state;
+			assertValidClassRegistrationTransition(prior, "withdrawn");
+			if (prior !== "registered") {
+				await assertInMemoryNotCheckoutBlocked(this.store, record);
+			}
+			const now = new Date().toISOString();
+			record.state = "withdrawn";
+			record.withdrawnAt = now;
+			record.updatedAt = now;
+			const transition = appendInMemoryTransition(
+				this.store,
+				record,
+				prior,
+				"withdrawn",
+				input.actor,
+				input.reason?.trim() || null,
+			);
+			return { registration: { ...record }, transition };
+		});
 	}
 
-	async confirmVerifiedPayment(
+	confirmVerifiedPayment(
 		input: ConfirmVerifiedPaymentInput,
 	): Promise<ClassRegistrationMutationResult> {
-		return confirmInMemoryVerifiedPayment(this.store, input);
+		return this.runWithLock(async () =>
+			confirmInMemoryVerifiedPayment(this.store, input),
+		);
 	}
 
-	async linkCheckoutIntent(
+	linkCheckoutIntent(
 		input: LinkCheckoutIntentInput,
 	): Promise<ClassRegistrationRecord> {
-		const record = requireInMemoryRecord(
-			this.store,
-			input.organizationId,
-			input.registrationId,
-		);
-		record.checkoutIntentId = input.checkoutIntentId;
-		record.checkoutIntentLineId =
-			input.checkoutIntentLineId ?? record.checkoutIntentLineId;
-		record.updatedAt = new Date().toISOString();
-		return { ...record };
+		return this.runWithLock(async () => {
+			const record = requireInMemoryRecord(
+				this.store,
+				input.organizationId,
+				input.registrationId,
+			);
+			record.checkoutIntentId = input.checkoutIntentId;
+			record.checkoutIntentLineId =
+				input.checkoutIntentLineId ?? record.checkoutIntentLineId;
+			record.updatedAt = new Date().toISOString();
+			return { ...record };
+		});
 	}
 }

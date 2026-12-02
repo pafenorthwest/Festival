@@ -24,6 +24,7 @@ import {
 import type {
 	MembershipCommerceRepository,
 	MembershipDecisionAuditRecord,
+	MembershipReasonCode,
 	MembershipValidationDecision,
 	ResolveDecisionManuallyInput,
 } from "./membership-commerce-repository.js";
@@ -124,10 +125,123 @@ async function checkIndexReplay(
 	return undefined;
 }
 
+async function preValidateInMemoryClassRegistrations(
+	state: InMemoryCommerceState,
+	input: FinalizeInput,
+	classInputs: CreateClassEntitlementInput[],
+): Promise<{
+	conflictReason?: MembershipReasonCode;
+	resolvedRegistrationIds: Array<string | null>;
+}> {
+	const classRegistrations = state.classRegistrations;
+	if (!classRegistrations || classInputs.length === 0) {
+		return { resolvedRegistrationIds: classInputs.map(() => null) };
+	}
+	const orgId = input.decision.organizationId;
+	const intent =
+		input.decision.checkoutIntentId && state.checkout?.findIntentById
+			? await state.checkout.findIntentById(
+					orgId,
+					input.decision.checkoutIntentId,
+				)
+			: null;
+	const resolvedRegistrationIds: Array<string | null> = [];
+	for (const item of classInputs) {
+		const explicitRegId =
+			item.classRegistrationId?.trim() ||
+			intent?.lines
+				?.find((l) => l.id === item.checkoutIntentLineId)
+				?.classRegistrationId?.trim() ||
+			null;
+		const existingLineEntId = state.classEntitlementsByLine.get(
+			`${orgId}\u0000${item.shopifyOrderLineGid}`,
+		);
+		const existingLineEnt = existingLineEntId
+			? state.classEntitlements.get(existingLineEntId)
+			: undefined;
+		if (
+			existingLineEnt &&
+			existingLineEnt.festivalId === item.festivalId &&
+			existingLineEnt.festivalClassId === item.festivalClassId &&
+			existingLineEnt.childId === item.childId &&
+			existingLineEnt.parentCustomerId === item.parentCustomerId
+		) {
+			resolvedRegistrationIds.push(explicitRegId);
+			continue;
+		}
+		if (explicitRegId) {
+			const reg = await classRegistrations.findById(orgId, explicitRegId);
+			if (
+				reg &&
+				reg.shopifyOrderLineGid === item.shopifyOrderLineGid &&
+				reg.festivalId === item.festivalId &&
+				reg.festivalClassId === item.festivalClassId &&
+				reg.childId === item.childId &&
+				reg.parentCustomerId === item.parentCustomerId
+			) {
+				resolvedRegistrationIds.push(explicitRegId);
+				continue;
+			}
+			if (
+				!reg ||
+				reg.parentCustomerId !== item.parentCustomerId ||
+				reg.festivalClassId !== item.festivalClassId ||
+				reg.childId !== item.childId ||
+				reg.state === "discarded" ||
+				reg.state === "withdrawn" ||
+				reg.state === "waitlist"
+			) {
+				return { conflictReason: "policy_mismatch", resolvedRegistrationIds };
+			}
+			if (
+				reg.state === "registered" &&
+				reg.shopifyOrderLineGid !== item.shopifyOrderLineGid
+			) {
+				return {
+					conflictReason: "duplicate_purchase",
+					resolvedRegistrationIds,
+				};
+			}
+			resolvedRegistrationIds.push(explicitRegId);
+			continue;
+		}
+		const active = await classRegistrations.findActiveByChildAndClass(
+			orgId,
+			item.festivalId,
+			item.festivalClassId,
+			item.childId,
+		);
+		if (active) {
+			if (active.state === "waitlist") {
+				return { conflictReason: "policy_mismatch", resolvedRegistrationIds };
+			}
+			if (
+				active.state === "registered" &&
+				active.shopifyOrderLineGid !== item.shopifyOrderLineGid
+			) {
+				return {
+					conflictReason: "duplicate_purchase",
+					resolvedRegistrationIds,
+				};
+			}
+			resolvedRegistrationIds.push(
+				active.state === "draft" ||
+					active.state === "available_for_registration"
+					? active.id
+					: null,
+			);
+			continue;
+		}
+		resolvedRegistrationIds.push(null);
+	}
+	return { resolvedRegistrationIds };
+}
+
 async function applyApprovedEntities(
 	state: InMemoryCommerceState,
 	input: FinalizeInput,
 	classInputs: CreateClassEntitlementInput[],
+	resolvedRegistrationIds: Array<string | null>,
 ) {
 	if (input.decision.status !== "approved") {
 		if (input.grant || classInputs.length > 0) {
@@ -155,9 +269,38 @@ async function applyApprovedEntities(
 	let classEntitlements: ClassEntitlement[] | undefined;
 	if (classInputs.length > 0) {
 		classEntitlements = [];
-		for (const ci of classInputs) {
+		for (let i = 0; i < classInputs.length; i += 1) {
+			const ci = classInputs[i];
+			if (!ci) continue;
 			assertValidClassEntitlementInput(ci);
-			const ce = createClassEntitlementInStore(state, ci);
+			let entitlementInput = ci;
+			if (state.classRegistrations) {
+				const confirmed = await state.classRegistrations.confirmVerifiedPayment(
+					{
+						organizationId: ci.organizationId,
+						registrationId: resolvedRegistrationIds[i] ?? undefined,
+						festivalId: ci.festivalId,
+						festivalClassId: ci.festivalClassId,
+						parentCustomerId: ci.parentCustomerId,
+						childId: ci.childId,
+						checkoutIntentId: ci.checkoutIntentId,
+						checkoutIntentLineId: ci.checkoutIntentLineId ?? null,
+						shopifyOrderGid: ci.shopifyOrderGid,
+						shopifyOrderLineGid: ci.shopifyOrderLineGid,
+						paidAmountCents: ci.paidAmountCents,
+						paidCurrencyCode: ci.paidCurrencyCode,
+						admittedCartReference: ci.admittedCartReference ?? null,
+						actor: {
+							actorType: "system",
+							actorId: "shopify_order_projection",
+						},
+					},
+				);
+				if (!ci.id) {
+					entitlementInput = { ...ci, id: confirmed.registration.id };
+				}
+			}
+			const ce = createClassEntitlementInStore(state, entitlementInput);
 			classEntitlements.push(ce);
 			if (state.checkout && ci.checkoutIntentId) {
 				await state.checkout.linkRegistrationMetadataToEntitlement({
@@ -174,6 +317,7 @@ async function applyApprovedEntities(
 async function finalizeDecisionInternal(
 	state: InMemoryCommerceState,
 	input: FinalizeInput,
+	resolvedRegistrationIds: Array<string | null>,
 ) {
 	if (input.classEntitlement && input.classEntitlements !== undefined) {
 		throw new Error(
@@ -202,6 +346,7 @@ async function finalizeDecisionInternal(
 		state,
 		input,
 		classInputs,
+		resolvedRegistrationIds,
 	);
 	const decision: MembershipValidationDecision = {
 		...input.decision,
@@ -242,7 +387,7 @@ async function runFinalizeWithRollback(
 				rawInput.decision.checkoutIntentId,
 			)
 		: null;
-	const input =
+	let input =
 		execution &&
 		(execution.checkpoint !== "attached" || execution.state === "rejected")
 			? {
@@ -257,12 +402,47 @@ async function runFinalizeWithRollback(
 					classEntitlements: undefined,
 				}
 			: rawInput;
-	const classInputs =
+	let classInputs =
 		input.classEntitlements ??
 		(input.classEntitlement ? [input.classEntitlement] : []);
+	let resolvedRegistrationIds: Array<string | null> = classInputs.map(
+		() => null,
+	);
+	if (
+		input.decision.status === "approved" &&
+		classInputs.length > 0 &&
+		state.classRegistrations
+	) {
+		const preValidation = await preValidateInMemoryClassRegistrations(
+			state,
+			input,
+			classInputs,
+		);
+		if (preValidation.conflictReason) {
+			input = {
+				...input,
+				decision: {
+					...input.decision,
+					status: "needs_review" as const,
+					reasonCode: preValidation.conflictReason,
+				},
+				grant: undefined,
+				classEntitlement: undefined,
+				classEntitlements: undefined,
+			};
+			classInputs = [];
+			resolvedRegistrationIds = [];
+		} else {
+			resolvedRegistrationIds = preValidation.resolvedRegistrationIds;
+		}
+	}
 	const snap = captureInMemoryFinalizationSnapshot(state, input, classInputs);
 	try {
-		const res = await finalizeDecisionInternal(state, input);
+		const res = await finalizeDecisionInternal(
+			state,
+			input,
+			resolvedRegistrationIds,
+		);
 		if (execution && !res.existing && input.decision.checkoutIntentId) {
 			await state.checkout?.classExecutions?.observePayment({
 				organizationId: input.decision.organizationId,

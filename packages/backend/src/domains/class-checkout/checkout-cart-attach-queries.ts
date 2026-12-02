@@ -21,16 +21,31 @@ async function verifyClassEntryCapacityTx(
 	fallback: { festival_class_id: string | null; child_id: string | null },
 ): Promise<AppError | null> {
 	const lineRows = (await tx.unsafe(
-		`SELECT festival_class_id, child_id
-		FROM ${schema}.checkout_intent_lines
-		WHERE checkout_intent_id = $1 AND line_type = 'class_entry'
-		ORDER BY line_index ASC`,
-		[intentId],
-	)) as Array<{ festival_class_id: string | null; child_id: string | null }>;
-	const lines = (lineRows.length > 0 ? lineRows : [fallback]).map((r) => ({
-		festivalClassId: String(r.festival_class_id ?? ""),
-		childId: String(r.child_id ?? ""),
-	}));
+		`SELECT cil.festival_class_id, cil.child_id, cr.state AS registration_state
+		FROM ${schema}.checkout_intent_lines cil
+		LEFT JOIN ${schema}.class_registrations cr
+			ON cr.id = cil.class_registration_id
+			AND cr.organization_id = $2
+		WHERE cil.checkout_intent_id = $1 AND cil.line_type = 'class_entry'
+		ORDER BY cil.line_index ASC`,
+		[intentId, organizationId],
+	)) as Array<{
+		festival_class_id: string | null;
+		child_id: string | null;
+		registration_state?: string | null;
+	}>;
+	const sourceRows: Array<{
+		festival_class_id: string | null;
+		child_id: string | null;
+		registration_state?: string | null;
+	}> = lineRows.length > 0 ? lineRows : [fallback];
+	const lines = sourceRows
+		.filter((r) => r.registration_state !== "available_for_registration")
+		.map((r) => ({
+			festivalClassId: String(r.festival_class_id ?? ""),
+			childId: String(r.child_id ?? ""),
+		}));
+	if (lines.length === 0) return null;
 	const classIds = [...new Set(lines.map((l) => l.festivalClassId))];
 	const configs = (await tx.unsafe(
 		`SELECT id, organization_id, festival_id, capacity, is_active

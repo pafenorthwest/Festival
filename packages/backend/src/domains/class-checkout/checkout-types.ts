@@ -52,6 +52,7 @@ export interface CheckoutIntentLineItemRecord {
 	lineType: string;
 	festivalClassId: string | null;
 	childId: string | null;
+	classRegistrationId?: string | null;
 	offeringId: string | null;
 	shopifyProductGid: string;
 	shopifyVariantGid: string;
@@ -123,6 +124,7 @@ export interface CreateCheckoutIntentLineInput {
 	lineType?: string;
 	festivalClassId?: string | null;
 	childId?: string | null;
+	classRegistrationId?: string | null;
 	offeringId?: string | null;
 	shopifyProductGid: string;
 	shopifyVariantGid: string;

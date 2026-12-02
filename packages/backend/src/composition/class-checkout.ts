@@ -33,6 +33,7 @@ import {
 	type RegistrationChangeRepository,
 } from "../registration/registration-change-repository.js";
 import type { RepertoireRepository } from "../repertoire/index.js";
+import { withInMemoryCapacityLock } from "../repo/in-memory-capacity-lock.js";
 import type { OrganizationRepository } from "../repo/organization-repository.js";
 import type { ShopifySecretKeyring } from "../shopify/encryption.js";
 import type { PublicMembershipProductService } from "../shopify/public-membership-product-service.js";
@@ -110,6 +111,23 @@ export async function createClassCheckoutRepositories(
 	) {
 		await classRegistrationRepository.ensureReady();
 	}
+	if (
+		checkoutRepository instanceof InMemoryCheckoutRepository &&
+		classRegistrationRepository instanceof InMemoryClassRegistrationRepository
+	) {
+		checkoutRepository.setClassRegistrationRepository(
+			classRegistrationRepository,
+		);
+		classRegistrationRepository.setLockRunner(withInMemoryCapacityLock);
+		classRegistrationRepository.setBlockingCheckoutChecker(
+			(orgId, regId, intentId) =>
+				checkoutRepository.hasBlockingCheckoutForRegistration(
+					orgId,
+					regId,
+					intentId,
+				),
+		);
+	}
 	return {
 		checkoutRepository,
 		registrationChangeRepository,
@@ -164,6 +182,7 @@ function createCheckoutServices(params: {
 					undefined,
 					consoleClassCheckoutFailureLogger,
 					repertoireRepository,
+					repositories.classRegistrationRepository,
 				)
 			: undefined);
 	const pendingClassCheckoutService =

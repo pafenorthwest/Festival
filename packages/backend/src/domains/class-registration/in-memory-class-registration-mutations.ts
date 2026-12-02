@@ -92,10 +92,10 @@ export function createInMemoryDraft(
 	return { registration: { ...record }, transition };
 }
 
-export function changeInMemoryDraftClass(
+export async function changeInMemoryDraftClass(
 	store: InMemoryRegistrationStore,
 	input: ChangeDraftClassInput,
-): ClassRegistrationMutationResult {
+): Promise<ClassRegistrationMutationResult> {
 	const record = requireInMemoryRecord(
 		store,
 		input.organizationId,
@@ -105,7 +105,7 @@ export function changeInMemoryDraftClass(
 	if (record.state !== "draft") {
 		throw new AppError("Only Draft registrations can change class.", 409);
 	}
-	assertInMemoryNotCheckoutBlocked(store, record.id);
+	await assertInMemoryNotCheckoutBlocked(store, record);
 	const cfg = store.classes.get(
 		`${input.organizationId}:${input.newFestivalClassId}`,
 	);
@@ -129,10 +129,10 @@ export function changeInMemoryDraftClass(
 	return { registration: { ...record }, transition: null };
 }
 
-export function submitInMemoryDraftToWaitlist(
+export async function submitInMemoryDraftToWaitlist(
 	store: InMemoryRegistrationStore,
 	input: SubmitDraftToWaitlistInput,
-): ClassRegistrationMutationResult {
+): Promise<ClassRegistrationMutationResult> {
 	const record = requireInMemoryRecord(
 		store,
 		input.organizationId,
@@ -140,7 +140,7 @@ export function submitInMemoryDraftToWaitlist(
 	);
 	assertInMemoryOwner(input.actor, record.parentCustomerId);
 	assertValidClassRegistrationTransition(record.state, "waitlist");
-	assertInMemoryNotCheckoutBlocked(store, record.id);
+	await assertInMemoryNotCheckoutBlocked(store, record);
 	const now = new Date().toISOString();
 	record.state = "waitlist";
 	record.queuedAt = record.queuedAt ?? now;
@@ -156,10 +156,10 @@ export function submitInMemoryDraftToWaitlist(
 	return { registration: { ...record }, transition };
 }
 
-export function discardInMemoryDraft(
+export async function discardInMemoryDraft(
 	store: InMemoryRegistrationStore,
 	input: DiscardDraftInput,
-): ClassRegistrationMutationResult {
+): Promise<ClassRegistrationMutationResult> {
 	const reason = input.reason?.trim() || null;
 	if (input.actor.actorType === "admin" && !reason) {
 		throw new AppError(
@@ -174,7 +174,7 @@ export function discardInMemoryDraft(
 	);
 	assertInMemoryOwner(input.actor, record.parentCustomerId);
 	assertValidClassRegistrationTransition(record.state, "discarded");
-	assertInMemoryNotCheckoutBlocked(store, record.id);
+	await assertInMemoryNotCheckoutBlocked(store, record);
 	const now = new Date().toISOString();
 	record.state = "discarded";
 	record.discardedAt = now;
