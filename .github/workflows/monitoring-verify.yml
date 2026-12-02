@@ -768,7 +768,7 @@ jobs:
               o_cpu, o_mem = outage.get(svc, ("N/A", "N/A"))
               print(f"| `{svc}` Mem (CPU) | {s_mem} ({s_cpu}) | {o_mem} ({o_cpu}) | <= {budget} |")
           print(f"| Alloy WAL Disk Usage | - | {wal_size} | Bounded (30m WAL) |")
-          print(f"| PostgreSQL `operational_counts()` | {pg_exec_time} | - | Fast indexed scan |")
+          print(f"| PostgreSQL `operational_counts()` | {pg_exec_time} | - | Low-latency scan (~4 ms on 2,000 rows) |")
           print(f"| Remote Write Recovery | forwarded={before['forwarded']} | rejected={after['rejected']}, recovered forwarded={after['forwarded']} | Zero OOM / 0 restarts |")
           PY
 

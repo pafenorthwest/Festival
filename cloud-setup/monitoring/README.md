@@ -12,14 +12,14 @@ Deploy this stack **after Stage 4 (`v0.4.3` production rollout) stabilization**.
 - **Zero host ports**: All 3 containers (`docker-socket-proxy`, `postgres-exporter`, `alloy`) publish `0` host ports. Telemetry flows outbound only over HTTPS `remote_write` to Grafana Cloud.
 - **Scoped Docker discovery**: `docker-socket-proxy` exposes read-only container and network endpoints (`CONTAINERS: 1`, `NETWORKS: 1`) required by Alloy Docker discovery without mounting the raw Docker socket into Alloy.
 - **PostgreSQL 17 exporter compatibility**: Runs `prometheuscommunity/postgres-exporter:v0.17.1` with `--extend.query-path` and `--collector.stat_checkpointer` for PostgreSQL 17 compatibility.
-- **Low RAM footprint & bounded buffering**: Designed for low memory overhead on a 2 GB host (136 MB combined container memory ceiling: `16m` proxy, `24m` postgres-exporter, `96m` alloy; `COMPOSE_PARALLEL_LIMIT=1` serial image pulls). `config.alloy` configures bounded `wal` and `queue_config` limits to protect the 96 MiB Alloy memory cap during `remote_write` interruptions.
+- **Low RAM footprint & bounded buffering**: Designed for low memory overhead on a 2 GB host (136 MiB combined container memory ceiling: `16m` proxy, `24m` postgres-exporter, `96m` alloy; `COMPOSE_PARALLEL_LIMIT=1` serial image pulls). `config.alloy` configures bounded `wal` and `queue_config` limits to protect the 96 MiB Alloy memory cap during `remote_write` interruptions.
 - **Privacy & PII boundary**: Zero log lines, zero client IP addresses, and zero user/order PII leave the host, matching `PrivacyPolicyPage.tsx`. Nginx access logs are parsed locally in Alloy into bounded counters/histograms (`method`, `route_group`, `status_class`) and dropped (`forward_to = []`).
 - **Least-privilege Postgres role & credential scoping**: `festival_monitor` holds `pg_monitor` plus `EXECUTE` on a single `SECURITY DEFINER` function `monitoring.operational_counts()` in a dedicated `monitoring` schema. It has zero direct access to `orgs.*` tables and does not affect `--schema=orgs` parity checks. `FESTIVAL_MONITOR_PASSWORD` is passed only to `postgres-exporter` (never to `alloy` or `docker-socket-proxy`), and `01-postgres-monitor-role.sql` never echoes the password during provisioning or rotation.
 - **Zero impact on `/opt/Festival`**: Installing or running `/opt/monitoring` never modifies `/opt/Festival` (`git diff --quiet` stays clean) and never alters `cloud-setup/.env` or `cloud-setup/02-validate-env.sh`.
 
 ## Integration Verification & Resource Budget
 
-Measured end-to-end in CI via `.github/workflows/monitoring-verify.yml` (Run `46668114602` on `ubuntu-latest`) using pinned `grafana/alloy:v1.5.1`, `tecnativa/docker-socket-proxy:0.3.0`, `prometheuscommunity/postgres-exporter:v0.17.1`, and `postgres:17-alpine` (17.12.0):
+Representative CI baseline measured end-to-end via `.github/workflows/monitoring-verify.yml` (baseline Run `46668114602` on `ubuntu-latest`) using pinned `grafana/alloy:v1.5.1`, `tecnativa/docker-socket-proxy:0.3.0`, `prometheuscommunity/postgres-exporter:v0.17.1`, and `postgres:17-alpine` (17.12.0):
 
 | Container | Steady Memory | 45s HTTP 503 Outage | Memory Cap | CPU | Notes |
 | --- | --- | --- | --- | --- | --- |
