@@ -176,12 +176,12 @@ jobs:
             -c max_connections=200
 
           for _ in $(seq 1 30); do
-            if docker exec festival-cloud-postgres-1 pg_isready -U festivaladmin -d festival_octv3_db >/dev/null 2>&1; then
+            if docker exec festival-cloud-postgres-1 pg_isready -h 127.0.0.1 -U festivaladmin -d festival_octv3_db >/dev/null 2>&1; then
               break
             fi
             sleep 1
           done
-          docker exec festival-cloud-postgres-1 pg_isready -U festivaladmin -d festival_octv3_db
+          docker exec festival-cloud-postgres-1 pg_isready -h 127.0.0.1 -U festivaladmin -d festival_octv3_db
 
           echo "=== 2. Load PostgreSQL 17 schema and seed representative data ==="
           docker exec -i festival-cloud-postgres-1 \
