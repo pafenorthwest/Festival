@@ -170,4 +170,193 @@ describe("apiRequestSecurity", () => {
 		});
 		expect(oversized.status).toBe(413);
 	});
+
+	it("rejects missing Content-Type header with 415 when a non-empty body is present", async () => {
+		const app = createTestApp();
+		const cases = [
+			["POST", "/api/organizations/pafe/customer/children"],
+			["PUT", "/api/organizations/pafe/customer/children/1"],
+			["PATCH", "/api/organizations/pafe/customer/profile"],
+			["DELETE", "/api/organizations/pafe/admin/invites/1"],
+		] as const;
+
+		for (const [method, path] of cases) {
+			const req = new Request(`http://localhost${path}`, {
+				method,
+				body: new TextEncoder().encode('{"ok":true}'),
+			});
+			expect(req.headers.get("content-type")).toBeNull();
+			const res = await app.request(req);
+			expect(res.status).toBe(415);
+		}
+	});
+
+	it("enforces body-size cap on streaming ReadableStream bodies without Content-Length", async () => {
+		const app = createTestApp();
+		const makeStream = (chunks: Uint8Array[]) =>
+			new ReadableStream<Uint8Array>({
+				start(controller) {
+					for (const chunk of chunks) {
+						controller.enqueue(chunk);
+					}
+					controller.close();
+				},
+			});
+
+		const validBytes = new TextEncoder().encode(
+			JSON.stringify({ data: "a".repeat(1024) }),
+		);
+		const validReq = new Request(
+			"http://localhost/api/organizations/pafe/customer/children",
+			{
+				method: "POST",
+				headers: JSON_UTF8_HEADERS,
+				body: makeStream([validBytes.slice(0, 512), validBytes.slice(512)]),
+			},
+		);
+		expect(validReq.headers.get("content-length")).toBeNull();
+		const validRes = await app.request(validReq);
+		expect(validRes.status).toBe(200);
+
+		const half = Math.ceil((MAX_API_BODY_BYTES + 1) / 2);
+		const oversizedReq = new Request(
+			"http://localhost/api/organizations/pafe/customer/children",
+			{
+				method: "POST",
+				headers: JSON_UTF8_HEADERS,
+				body: makeStream([
+					new Uint8Array(half).fill(0x61),
+					new Uint8Array(half).fill(0x62),
+				]),
+			},
+		);
+		expect(oversizedReq.headers.get("content-length")).toBeNull();
+		const oversizedRes = await app.request(oversizedReq);
+		expect(oversizedRes.status).toBe(413);
+	});
+
+	it("enforces exact MAX_API_BODY_BYTES boundary (200 at exact limit, 413 at +1 byte)", async () => {
+		const app = createTestApp();
+		const wrapper = '{"d":""}';
+		const exactPayload = JSON.stringify({
+			d: "x".repeat(MAX_API_BODY_BYTES - wrapper.length),
+		});
+		expect(new TextEncoder().encode(exactPayload).byteLength).toBe(
+			MAX_API_BODY_BYTES,
+		);
+
+		const exactRes = await app.request(
+			"/api/organizations/pafe/customer/children",
+			{
+				method: "POST",
+				headers: JSON_UTF8_HEADERS,
+				body: exactPayload,
+			},
+		);
+		expect(exactRes.status).toBe(200);
+
+		const overPayload = JSON.stringify({
+			d: "x".repeat(MAX_API_BODY_BYTES - wrapper.length + 1),
+		});
+		expect(new TextEncoder().encode(overPayload).byteLength).toBe(
+			MAX_API_BODY_BYTES + 1,
+		);
+
+		const overRes = await app.request(
+			"/api/organizations/pafe/customer/children",
+			{
+				method: "POST",
+				headers: JSON_UTF8_HEADERS,
+				body: overPayload,
+			},
+		);
+		expect(overRes.status).toBe(413);
+	});
+
+	it("rejects spoofed small Content-Length with an oversized ReadableStream body (413)", async () => {
+		const app = createTestApp();
+		const stream = new ReadableStream<Uint8Array>({
+			start(controller) {
+				controller.enqueue(new Uint8Array(MAX_API_BODY_BYTES + 1).fill(0x78));
+				controller.close();
+			},
+		});
+		const req = new Request(
+			"http://localhost/api/organizations/pafe/customer/children",
+			{
+				method: "POST",
+				headers: {
+					...JSON_UTF8_HEADERS,
+					"Content-Length": "10",
+				},
+				body: stream,
+			},
+		);
+		const res = await app.request(req);
+		expect(res.status).toBe(413);
+	});
+
+	it("rejects malformed or comma-merged Content-Length headers with 400", async () => {
+		const app = createTestApp();
+		for (const headerValue of ["10, 999999", "10abc"]) {
+			const res = await app.request(
+				"/api/organizations/pafe/customer/children",
+				{
+					method: "POST",
+					headers: {
+						...JSON_UTF8_HEADERS,
+						"Content-Length": headerValue,
+					},
+					body: JSON.stringify({ ok: true }),
+				},
+			);
+			expect(res.status).toBe(400);
+		}
+	});
+
+	it("normalizes mixed-case media types and rejects comma-joined Content-Type", async () => {
+		const app = createTestApp();
+		const path = "/api/organizations/pafe/customer/children";
+
+		const multipartRes = await app.request(path, {
+			method: "POST",
+			headers: { "Content-Type": "MULTIPART/FORM-DATA; Boundary=abc" },
+			body: MULTIPART_BODY,
+		});
+		expect(multipartRes.status).toBe(415);
+
+		const octetRes = await app.request(path, {
+			method: "POST",
+			headers: { "Content-Type": "Application/Octet-Stream" },
+			body: "binary",
+		});
+		expect(octetRes.status).toBe(415);
+
+		const jsonRes = await app.request(path, {
+			method: "POST",
+			headers: { "Content-Type": "APPLICATION/JSON" },
+			body: JSON.stringify({ ok: true }),
+		});
+		expect(jsonRes.status).toBe(200);
+
+		const commaJoinedRes = await app.request(path, {
+			method: "POST",
+			headers: { "Content-Type": "application/json, text/plain" },
+			body: JSON.stringify({ ok: true }),
+		});
+		expect(commaJoinedRes.status).toBe(415);
+	});
+
+	it("rejects non-POST methods to customer/logout with application/x-www-form-urlencoded (415)", async () => {
+		const app = createTestApp();
+		const path = "/api/organizations/pafe/customer/logout";
+		for (const method of ["PUT", "PATCH", "DELETE"] as const) {
+			const res = await app.request(path, {
+				method,
+				headers: { "Content-Type": "application/x-www-form-urlencoded" },
+				body: "csrfToken=valid-csrf",
+			});
+			expect(res.status).toBe(415);
+		}
+	});
 });

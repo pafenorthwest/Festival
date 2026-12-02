@@ -13,16 +13,26 @@ export function parseMediaType(header: string | undefined): string {
 	return (header ?? "").split(";", 1)[0]?.trim().toLowerCase() ?? "";
 }
 
-async function requestBodyIsTooLarge(c: Context): Promise<boolean> {
-	const declaredSize = Number.parseInt(
-		c.req.header("content-length") ?? "0",
-		10,
-	);
+export function parseContentLength(header: string | undefined): number | null {
+	if (header === undefined) {
+		return 0;
+	}
+	const trimmed = header.trim();
+	if (!/^\d+$/.test(trimmed)) {
+		return null;
+	}
+	return Number(trimmed);
+}
+
+async function requestBodyIsTooLarge(
+	c: Context,
+	declaredSize: number,
+): Promise<boolean> {
 	if (declaredSize > MAX_API_BODY_BYTES) {
 		return true;
 	}
 
-	if (!c.req.raw.body || declaredSize > 0) {
+	if (!c.req.raw.body) {
 		return false;
 	}
 
@@ -53,17 +63,18 @@ export function apiRequestSecurity(): MiddlewareHandler {
 			return c.json({ error: "File uploads are not supported." }, 415);
 		}
 
-		const declaredSize = Number.parseInt(
-			c.req.header("content-length") ?? "0",
-			10,
-		);
+		const declaredSize = parseContentLength(c.req.header("content-length"));
+		if (declaredSize === null) {
+			return c.json({ error: "Invalid Content-Length header." }, 400);
+		}
 		const hasBody = c.req.raw.body !== null || declaredSize > 0;
 		if (MUTATING_METHODS.has(c.req.method) && hasBody) {
-			if (await requestBodyIsTooLarge(c)) {
+			if (await requestBodyIsTooLarge(c, declaredSize)) {
 				return c.json({ error: "Request body is too large." }, 413);
 			}
 
 			const isCustomerLogout =
+				c.req.method === "POST" &&
 				/^\/api\/organizations\/[^/]+\/customer\/logout$/.test(c.req.path);
 			if (isCustomerLogout) {
 				if (mediaType !== "application/x-www-form-urlencoded") {
