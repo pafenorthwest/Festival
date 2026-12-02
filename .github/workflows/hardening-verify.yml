@@ -261,12 +261,12 @@ jobs:
             postgres:17-alpine
 
           for _ in $(seq 1 30); do
-            if docker exec hardening-test-postgres pg_isready -U festivaladmin -d festival_octv3_db >/dev/null 2>&1; then
+            if docker exec hardening-test-postgres pg_isready -h 127.0.0.1 -U festivaladmin -d festival_octv3_db >/dev/null 2>&1; then
               break
             fi
             sleep 1
           done
-          docker exec hardening-test-postgres pg_isready -U festivaladmin -d festival_octv3_db
+          docker exec hardening-test-postgres pg_isready -h 127.0.0.1 -U festivaladmin -d festival_octv3_db
 
           docker exec -i hardening-test-postgres \
             psql -X -U festivaladmin -d festival_octv3_db -v ON_ERROR_STOP=1 \
