@@ -40,7 +40,7 @@ The owner can add the group to the cart while gathering members. An ensemble bel
 
 The owner can choose Remove from cart on a blocked ensemble. Keep the saved group, its join code, and roster so the owner can return later. Recheck the remaining cart and let eligible classes proceed once all checkout blockers are cleared.
 
-The owner can discard a Draft and start over when there is no valid checkout. Clear the Draft and its cart line, deactivate its code, and end its roster memberships. Once the registration is waitlisted, offered, or registered, use the class withdrawal workflow to close the group and preserve its roster, registration, and payment history.
+The owning parent can discard a Draft, and an authorized festival admin can explicitly discard an abandoned Draft blocking a Collaborative change or class subtype reassignment under the shared lifecycle. Both paths use the registration lock and are blocked while checkout is valid or payment is unresolved. Move the registration to terminal Discarded, remove its cart line, deactivate its code, and end active roster memberships without deleting their history. Retain the original registration ID, checkout links, and transition history. Starting over creates a fresh registration ID and code. Route any late payment to staff review against the discarded record without confirming it. Once the registration is waitlisted, offered, or registered, use the class withdrawal workflow to close the group and preserve its roster, registration, and payment history.
 
 ## Roster changes
 
@@ -50,12 +50,12 @@ While a valid Shopify checkout is open, pause all joins and keep the selected cl
 
 The admin report shows the class, group name, primary performer, roster, current count, configured minimum and maximum, and registration status. Include the owning parent’s email address and phone number for follow-up.
 
-Ensemble scheduling is deferred to a future release.
+Ensemble scheduling reuses the [Phase 4 scheduling workflow](class-registration/phase-4-reports-and-scheduling.md) as an in-scope fast follow under [#495](https://github.com/pafenorthwest/Festival/issues/495), after Solo and Concerto. It is not a January 12 Ensemble registration dependency.
 
 ## Acceptance criteria
 
 - The server creates a Draft only for a class with Collaborative enabled on its subclass. The registration keeps its ID through a Draft class correction, eligible waitlist submission, any purchase offer, and verified full payment for either a direct purchase or an offer.
-- The code works as soon as it is issued and the roster survives unfinished checkout. A valid checkout blocks Draft waitlist submission and discard. An allowed discard clears the Draft’s cart line and closes its code.
+- The code works as soon as it is issued and the roster survives unfinished checkout. A valid checkout blocks Draft waitlist submission. Valid checkout or unresolved payment blocks either discard path. An authorized discard removes the cart line, closes the code and active roster memberships, and retains the terminal registration and checkout history. A stale cart cannot revive it.
 - Codes are unique per organization and festival while active, and join attempts are rate-limited. A joining household sees the group name, total count, and its own children. The owner can replace the default group name before sharing the code. Verified full payment, withdrawal, and discard each close the code.
 - The roster counts each student once and enforces the configured maximum. A mixed cart shows which ensemble blocks checkout and how many performers are needed. Reaching the minimum clears the size blocker; a separate age-band blocker remains until resolved. Removing the line clears that ensemble’s cart blockers. Removing it leaves the saved group and roster intact.
 - The owner pays once per registration. Before payment, only the student’s parent or guardian, the owning parent, or an authorized admin can remove an additional performer, subject to the checkout rules.
