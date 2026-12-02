@@ -116,6 +116,7 @@ export class InMemoryClassRegistrationRepository
 				(r) =>
 					r.organizationId === organizationId &&
 					r.parentCustomerId === parentCustomerId &&
+					r.state !== "discarded" &&
 					(festivalId === undefined || r.festivalId === festivalId),
 			)
 			.map((r) => ({ ...r }));

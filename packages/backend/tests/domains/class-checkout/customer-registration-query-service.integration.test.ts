@@ -330,4 +330,63 @@ describe("CustomerRegistrationQueryService integration", () => {
 			).toEqual(["Composer Anna", "Arranger Bob"]);
 		},
 	);
+
+	postgresTest(
+		"excludes discarded drafts from SQL customer class registrations while preserving row, checkout_intent_id, and transition history",
+		async () => {
+			const schema = await seedQueryFixture();
+			await sql.unsafe(`
+				INSERT INTO ${schema}.class_registrations (
+					id, organization_id, festival_id, festival_class_id, parent_customer_id,
+					child_id, checkout_intent_id, state, discarded_at
+				) VALUES (
+					'ent-discarded', 'org-1', 'fest-1', 'cls-b', 'cust-1',
+					'child-1', 'int-1', 'discarded', NOW()
+				);
+				INSERT INTO ${schema}.class_registration_transitions (
+					id, organization_id, registration_id, festival_id, festival_class_id,
+					from_state, to_state, actor_type, actor_id, reason
+				) VALUES
+					('tr-1', 'org-1', 'ent-discarded', 'fest-1', 'cls-b', NULL, 'draft', 'parent', 'cust-1', NULL),
+					('tr-2', 'org-1', 'ent-discarded', 'fest-1', 'cls-b', 'draft', 'discarded', 'parent', 'cust-1', 'Started over');
+			`);
+			const invalidator = new DomainCacheInvalidator();
+			const { service } = buildService(schema, invalidator);
+
+			const response = await service.listClassRegistrations(
+				"fest-org",
+				"sess-1",
+				"spring",
+			);
+			expect(response.registrations.map((r) => r.entitlement.id)).toEqual([
+				"ent-1",
+				"ent-3",
+			]);
+
+			const preservedRows = (await sql.unsafe(
+				`SELECT id, state, checkout_intent_id, discarded_at
+				 FROM ${schema}.class_registrations
+				 WHERE organization_id = 'org-1' AND id = 'ent-discarded'`,
+			)) as Array<{
+				id: string;
+				state: string;
+				checkout_intent_id: string | null;
+				discarded_at: string | Date | null;
+			}>;
+			expect(preservedRows).toHaveLength(1);
+			expect(preservedRows[0]?.state).toBe("discarded");
+			expect(preservedRows[0]?.checkout_intent_id).toBe("int-1");
+			expect(preservedRows[0]?.discarded_at).not.toBeNull();
+
+			const transitions = (await sql.unsafe(
+				`SELECT from_state, to_state
+				 FROM ${schema}.class_registration_transitions
+				 WHERE organization_id = 'org-1' AND registration_id = 'ent-discarded'
+				 ORDER BY occurred_at ASC, id ASC`,
+			)) as Array<{ from_state: string | null; to_state: string }>;
+			expect(
+				transitions.map((t) => `${t.from_state ?? "*"}->${t.to_state}`),
+			).toEqual(["*->draft", "draft->discarded"]);
+		},
+	);
 });

@@ -144,11 +144,15 @@ export async function listClassRegistrationsFromPorts(
 		targetFestival: FestivalRecord | null;
 	},
 ): Promise<CustomerClassRegistrationsResponse> {
-	const entitlements = await deps.commerce.listClassEntitlements({
-		organizationId: params.organizationId,
-		parentCustomerId: params.customerId,
-		...(params.targetFestival ? { festivalId: params.targetFestival.id } : {}),
-	});
+	const entitlements = (
+		await deps.commerce.listClassEntitlements({
+			organizationId: params.organizationId,
+			parentCustomerId: params.customerId,
+			...(params.targetFestival
+				? { festivalId: params.targetFestival.id }
+				: {}),
+		})
+	).filter((entitlement) => entitlement.status !== "revoked");
 	if (entitlements.length === 0) {
 		return { registrations: [] };
 	}

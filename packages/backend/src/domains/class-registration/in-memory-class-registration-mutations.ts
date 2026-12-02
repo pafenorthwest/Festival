@@ -190,6 +190,126 @@ export function discardInMemoryDraft(
 	return { registration: { ...record }, transition };
 }
 
+interface InMemoryAllocationSnapshot {
+	capacityAtAllocation: number | null;
+	placedCountBeforeAllocation: number;
+	now: string;
+}
+
+function getInMemoryAllocationSnapshot(
+	store: InMemoryRegistrationStore,
+	organizationId: string,
+	festivalClassId: string,
+): InMemoryAllocationSnapshot {
+	const cfg = store.classes.get(`${organizationId}:${festivalClassId}`);
+	let placedCountBeforeAllocation = 0;
+	for (const row of store.records.values()) {
+		if (
+			row.organizationId === organizationId &&
+			row.festivalClassId === festivalClassId &&
+			row.state === "registered"
+		) {
+			placedCountBeforeAllocation += 1;
+		}
+	}
+	return {
+		capacityAtAllocation: cfg ? cfg.capacity : null,
+		placedCountBeforeAllocation,
+		now: new Date().toISOString(),
+	};
+}
+
+function confirmExistingInMemoryRegistration(
+	store: InMemoryRegistrationStore,
+	input: ConfirmVerifiedPaymentInput & { registrationId: string },
+	allocation: InMemoryAllocationSnapshot,
+): ClassRegistrationMutationResult {
+	const record = requireInMemoryRecord(
+		store,
+		input.organizationId,
+		input.registrationId,
+	);
+	if (isTerminalClassRegistrationState(record.state)) {
+		throw new AppError(
+			`Cannot confirm verified payment for terminal registration state '${record.state}': manual payment review required.`,
+			409,
+		);
+	}
+	const prior = record.state;
+	assertValidClassRegistrationTransition(prior, "registered");
+	record.state = "registered";
+	record.registeredAt = allocation.now;
+	record.checkoutIntentId = input.checkoutIntentId ?? record.checkoutIntentId;
+	record.checkoutIntentLineId =
+		input.checkoutIntentLineId ?? record.checkoutIntentLineId;
+	record.shopifyOrderGid = input.shopifyOrderGid;
+	record.shopifyOrderLineGid = input.shopifyOrderLineGid;
+	record.paidAmountCents = input.paidAmountCents;
+	record.paidCurrencyCode = input.paidCurrencyCode;
+	record.admittedCartReference =
+		input.admittedCartReference ?? record.admittedCartReference;
+	record.capacityAtAllocation = allocation.capacityAtAllocation;
+	record.placedCountBeforeAllocation = allocation.placedCountBeforeAllocation;
+	record.updatedAt = allocation.now;
+	if (input.details) {
+		saveInMemoryDetails(store, record, input.details, allocation.now);
+	}
+	const transition = appendInMemoryTransition(
+		store,
+		record,
+		prior,
+		"registered",
+		input.actor,
+	);
+	return { registration: { ...record }, transition };
+}
+
+function createRegisteredInMemoryRecord(
+	store: InMemoryRegistrationStore,
+	input: ConfirmVerifiedPaymentInput,
+	allocation: InMemoryAllocationSnapshot,
+): ClassRegistrationMutationResult {
+	assertValidClassRegistrationTransition(null, "registered");
+	assertInMemoryNoDuplicate(
+		store,
+		input.organizationId,
+		input.festivalId,
+		input.festivalClassId,
+		input.childId,
+	);
+	const record = buildInMemoryRegistrationRecord({
+		organizationId: input.organizationId,
+		festivalId: input.festivalId,
+		festivalClassId: input.festivalClassId,
+		parentCustomerId: input.parentCustomerId,
+		childId: input.childId,
+		state: "registered",
+		now: allocation.now,
+	});
+	record.registeredAt = allocation.now;
+	record.checkoutIntentId = input.checkoutIntentId ?? null;
+	record.checkoutIntentLineId = input.checkoutIntentLineId ?? null;
+	record.shopifyOrderGid = input.shopifyOrderGid;
+	record.shopifyOrderLineGid = input.shopifyOrderLineGid;
+	record.paidAmountCents = input.paidAmountCents;
+	record.paidCurrencyCode = input.paidCurrencyCode;
+	record.admittedCartReference = input.admittedCartReference ?? null;
+	record.capacityAtAllocation = allocation.capacityAtAllocation;
+	record.placedCountBeforeAllocation = allocation.placedCountBeforeAllocation;
+	store.records.set(record.id, record);
+	if (input.details) {
+		saveInMemoryDetails(store, record, input.details, allocation.now);
+	}
+	const transition = appendInMemoryTransition(
+		store,
+		record,
+		null,
+		"registered",
+		input.actor,
+	);
+	return { registration: { ...record }, transition };
+}
+
 export function confirmInMemoryVerifiedPayment(
 	store: InMemoryRegistrationStore,
 	input: ConfirmVerifiedPaymentInput,
@@ -206,67 +326,17 @@ export function confirmInMemoryVerifiedPayment(
 			};
 		}
 	}
-	const now = new Date().toISOString();
-	if (input.registrationId) {
-		const record = requireInMemoryRecord(
-			store,
-			input.organizationId,
-			input.registrationId,
-		);
-		if (isTerminalClassRegistrationState(record.state)) {
-			throw new AppError(
-				`Cannot confirm verified payment for terminal registration state '${record.state}': manual payment review required.`,
-				409,
-			);
-		}
-		const prior = record.state;
-		assertValidClassRegistrationTransition(prior, "registered");
-		record.state = "registered";
-		record.registeredAt = now;
-		record.shopifyOrderGid = input.shopifyOrderGid;
-		record.shopifyOrderLineGid = input.shopifyOrderLineGid;
-		record.paidAmountCents = input.paidAmountCents;
-		record.paidCurrencyCode = input.paidCurrencyCode;
-		record.updatedAt = now;
-		const transition = appendInMemoryTransition(
-			store,
-			record,
-			prior,
-			"registered",
-			input.actor,
-		);
-		return { registration: { ...record }, transition };
-	}
-	assertValidClassRegistrationTransition(null, "registered");
-	assertInMemoryNoDuplicate(
+	const allocation = getInMemoryAllocationSnapshot(
 		store,
 		input.organizationId,
-		input.festivalId,
 		input.festivalClassId,
-		input.childId,
 	);
-	const record = buildInMemoryRegistrationRecord({
-		organizationId: input.organizationId,
-		festivalId: input.festivalId,
-		festivalClassId: input.festivalClassId,
-		parentCustomerId: input.parentCustomerId,
-		childId: input.childId,
-		state: "registered",
-		now,
-	});
-	record.registeredAt = now;
-	record.shopifyOrderGid = input.shopifyOrderGid;
-	record.shopifyOrderLineGid = input.shopifyOrderLineGid;
-	record.paidAmountCents = input.paidAmountCents;
-	record.paidCurrencyCode = input.paidCurrencyCode;
-	store.records.set(record.id, record);
-	if (input.details) saveInMemoryDetails(store, record, input.details, now);
-	const transition = appendInMemoryTransition(
-		store,
-		record,
-		null,
-		"registered",
-		input.actor,
-	);
-	return { registration: { ...record }, transition };
+	if (input.registrationId) {
+		return confirmExistingInMemoryRegistration(
+			store,
+			{ ...input, registrationId: input.registrationId },
+			allocation,
+		);
+	}
+	return createRegisteredInMemoryRecord(store, input, allocation);
 }

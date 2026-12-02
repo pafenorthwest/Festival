@@ -305,7 +305,9 @@ export class CustomerRegistrationLegacyHelper {
 					timezone: organization.timezone || "UTC",
 					children,
 					festivals,
-					entitlements,
+					entitlements: entitlements.filter(
+						(entitlement) => entitlement.status !== "revoked",
+					),
 					nowMs: this.oauth.now().getTime(),
 				},
 			),

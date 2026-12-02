@@ -497,6 +497,30 @@ describe("class-registration lifecycle integration (Postgres 17)", () => {
 					expiredCheckout.intentId,
 				);
 
+				// Discarded draft is excluded from normal family listByParent, but preserved for findById and audit history
+				const parentListing = await ctx.regRepo.listByParent(
+					ctx.orgId,
+					ctx.parentAId,
+					ctx.festivalAId,
+				);
+				expect(parentListing.map((r) => r.id)).not.toContain(
+					draft3.registration.id,
+				);
+				expect(parentListing.map((r) => r.id)).toContain(
+					draft1.registration.id,
+				);
+				expect(parentListing.map((r) => r.id)).toContain(
+					draft2.registration.id,
+				);
+				const preservedDraft3 = await ctx.regRepo.findById(
+					ctx.orgId,
+					draft3.registration.id,
+				);
+				expect(preservedDraft3?.state).toBe("discarded");
+				expect(preservedDraft3?.checkoutIntentId).toBe(
+					expiredCheckout.intentId,
+				);
+
 				const history = await ctx.regRepo.listTransitions(
 					ctx.orgId,
 					draft3.registration.id,

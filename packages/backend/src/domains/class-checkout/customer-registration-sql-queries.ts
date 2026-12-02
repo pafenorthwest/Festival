@@ -93,7 +93,6 @@ export async function queryClassRegistrationsJoinedSql(
 				WHEN 'waitlist' THEN 'waitlisted'
 				WHEN 'available_for_registration' THEN 'waitlisted'
 				WHEN 'withdrawn' THEN 'cancelled'
-				WHEN 'discarded' THEN 'revoked'
 				ELSE 'revoked'
 			END AS e_status,
 			e.created_at AS e_created_at, e.updated_at AS e_updated_at,
@@ -120,7 +119,7 @@ export async function queryClassRegistrationsJoinedSql(
 		LEFT JOIN ${safeSchema}.registration_metadata m ON m.class_registration_id = e.id AND m.organization_id = e.organization_id
 		LEFT JOIN ${safeSchema}.registration_repertoire_items ri ON ri.registration_metadata_id = m.id AND ri.organization_id = e.organization_id
 		LEFT JOIN ${safeSchema}.registration_repertoire_item_contributors ric ON ric.registration_repertoire_item_id = ri.id AND ric.organization_id = e.organization_id
-		WHERE e.organization_id = $1 AND e.parent_customer_id = $2 AND ($3::text IS NULL OR e.festival_id = $3)
+		WHERE e.organization_id = $1 AND e.parent_customer_id = $2 AND e.state <> 'discarded' AND ($3::text IS NULL OR e.festival_id = $3)
 		ORDER BY e.created_at DESC, e.id ASC, ri.display_order ASC, ric.position ASC`,
 		[organizationId, parentCustomerId, festivalId ?? null],
 	)) as JoinedRegistrationRow[];

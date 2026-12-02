@@ -2,11 +2,14 @@ import { describe, expect, it } from "bun:test";
 import type { AuthenticatedUser } from "@festival/common";
 import { createApp } from "../../../src/app.js";
 import type { AuthVerifier } from "../../../src/auth/types.js";
+import { InMemoryCheckoutRepository } from "../../../src/checkout/checkout-repository.js";
+import { InMemoryMembershipCommerceRepository } from "../../../src/commerce/membership-commerce-repository.js";
 import {
 	CUSTOMER_SESSION_COOKIE,
 	CustomerAccountService,
 } from "../../../src/customer/customer-account-service.js";
 import { InMemoryCustomerAccountRepository } from "../../../src/customer/in-memory-customer-account-repository.js";
+import { CustomerRegistrationQueryService } from "../../../src/domains/class-checkout/index.js";
 import {
 	ClassRegistrationService,
 	InMemoryClassRegistrationRepository,
@@ -117,11 +120,19 @@ async function setupRouteTestContext() {
 		"test",
 	);
 	if (!keyring) throw new Error("Missing test keyring.");
+	const checkoutRepo = new InMemoryCheckoutRepository();
+	const commerceRepo = new InMemoryMembershipCommerceRepository(
+		orgRepo,
+		checkoutRepo,
+		() => now,
+	);
 	const customerAccountService = new CustomerAccountService(
 		customerRepo,
 		orgRepo,
 		keyring,
 		{ publicOrigin: PUBLIC_ORIGIN, now: () => now },
+		commerceRepo,
+		checkoutRepo,
 	);
 
 	const authVerifier = new FakeAuth({
@@ -143,13 +154,19 @@ async function setupRouteTestContext() {
 
 	return {
 		app,
+		orgRepo,
+		customerRepo,
+		commerceRepo,
+		checkoutRepo,
 		organization,
 		festival,
 		otherFestival,
 		owner,
 		otherCustomer,
+		regRepo,
 		regService,
 		changesRepo,
+		now,
 	};
 }
 
@@ -429,5 +446,127 @@ describe("Class Registration Lifecycle Routes", () => {
 		);
 		expect(ownerDiscard.status).toBe(200);
 		expect((await ownerDiscard.json()).registration.state).toBe("discarded");
+	});
+
+	it("excludes discarded drafts from listByParent and customer/class-registrations while preserving findById and transition history", async () => {
+		const ctx = await setupRouteTestContext();
+		const draft = await ctx.regService.createDraft({
+			organizationId: ctx.organization.id,
+			festivalId: ctx.festival.id,
+			festivalClassId: "class-collab",
+			parentCustomerId: ctx.owner.id,
+			childId: "child-1",
+			actor: { actorType: "parent", actorId: ctx.owner.id },
+		});
+		const waitlist = await ctx.regService.createWaitlistRegistration({
+			organizationId: ctx.organization.id,
+			festivalId: ctx.festival.id,
+			festivalClassId: "class-solo",
+			parentCustomerId: ctx.owner.id,
+			childId: "child-1",
+			actor: { actorType: "parent", actorId: ctx.owner.id },
+		});
+
+		const base = `/api/organizations/${ctx.organization.slug}/customer/class-registrations`;
+		const discardRes = await ctx.app.request(
+			`${base}/${draft.registration.id}/discard`,
+			{
+				method: "POST",
+				headers: {
+					Cookie: `${CUSTOMER_SESSION_COOKIE}=owner-token`,
+					"X-CSRF-Token": OWNER_CSRF,
+					Origin: PUBLIC_ORIGIN,
+					"Content-Type": "application/json",
+				},
+				body: JSON.stringify({}),
+			},
+		);
+		expect(discardRes.status).toBe(200);
+
+		// Excluded from normal family listByParent, but preserved for ID/audit lookup
+		const parentRegs = await ctx.regService.listByParent(
+			ctx.organization.id,
+			ctx.owner.id,
+			ctx.festival.id,
+		);
+		expect(parentRegs.map((r) => r.id)).toEqual([waitlist.registration.id]);
+
+		const preserved = await ctx.regService.findById(
+			ctx.organization.id,
+			draft.registration.id,
+		);
+		expect(preserved?.state).toBe("discarded");
+		expect(preserved?.discardedAt).not.toBeNull();
+		const history = await ctx.regService.listTransitions(
+			ctx.organization.id,
+			draft.registration.id,
+		);
+		expect(history.map((t) => `${t.fromState ?? "*"}->${t.toState}`)).toEqual([
+			"*->draft",
+			"draft->discarded",
+		]);
+
+		// Seed confirmed + discarded (represented as revoked) entitlements in commerce repo
+		await ctx.commerceRepo.createClassEntitlement({
+			id: "ent-confirmed",
+			organizationId: ctx.organization.id,
+			festivalId: ctx.festival.id,
+			festivalClassId: "class-solo",
+			parentCustomerId: ctx.owner.id,
+			childId: "child-1",
+			checkoutIntentId: "intent-1",
+			shopifyOrderGid: "gid://shopify/Order/1",
+			shopifyOrderLineGid: "gid://shopify/LineItem/1",
+			paidAmountCents: 3500,
+			paidCurrencyCode: "USD",
+			status: "confirmed",
+		});
+		await ctx.commerceRepo.createClassEntitlement({
+			id: draft.registration.id,
+			organizationId: ctx.organization.id,
+			festivalId: ctx.festival.id,
+			festivalClassId: "class-collab",
+			parentCustomerId: ctx.owner.id,
+			childId: "child-1",
+			checkoutIntentId: "intent-discarded",
+			shopifyOrderGid: "gid://shopify/Order/discarded",
+			shopifyOrderLineGid: "gid://shopify/LineItem/discarded",
+			paidAmountCents: 0,
+			paidCurrencyCode: "USD",
+			status: "revoked",
+		});
+
+		// Route GET .../customer/class-registrations excludes discarded/revoked
+		const routeListRes = await ctx.app.request(base, {
+			headers: {
+				Cookie: `${CUSTOMER_SESSION_COOKIE}=owner-token`,
+			},
+		});
+		expect(routeListRes.status).toBe(200);
+		const routeBody = (await routeListRes.json()) as {
+			registrations: Array<{ entitlement: { id: string } }>;
+		};
+		expect(routeBody.registrations.map((r) => r.entitlement.id)).toEqual([
+			"ent-confirmed",
+		]);
+
+		// Port-backed CustomerRegistrationQueryService also excludes discarded/revoked
+		const queryService = new CustomerRegistrationQueryService({
+			organizations: ctx.orgRepo,
+			catalog: ctx.orgRepo,
+			customers: ctx.customerRepo,
+			teachers: ctx.orgRepo,
+			commerce: ctx.commerceRepo,
+			checkout: ctx.checkoutRepo,
+			now: () => ctx.now,
+		});
+		const portRes = await queryService.listClassRegistrations(
+			ctx.organization.slug,
+			"owner-token",
+			ctx.festival.shortName,
+		);
+		expect(portRes.registrations.map((r) => r.entitlement.id)).toEqual([
+			"ent-confirmed",
+		]);
 	});
 });

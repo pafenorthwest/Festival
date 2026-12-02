@@ -241,6 +241,7 @@ export async function queryClassRegistrationsByParent(
 		 FROM ${schema}.class_registrations
 		 WHERE organization_id = $1
 		   AND parent_customer_id = $2
+		   AND state <> 'discarded'
 		   AND ($3::text IS NULL OR festival_id = $3)
 		 ORDER BY created_at ASC, id ASC`,
 		[organizationId, parentCustomerId, festivalId ?? null],
