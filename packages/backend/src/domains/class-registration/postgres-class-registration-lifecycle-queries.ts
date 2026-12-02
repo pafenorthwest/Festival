@@ -92,6 +92,9 @@ export async function offerWaitlistRegistrationTx(
 			403,
 		);
 	}
+	await lockClassRegistrationTx(tx, schema, input.organizationId, [
+		input.registrationId,
+	]);
 	const lockedRows = (await tx.unsafe(
 		`SELECT ${REGISTRATION_SELECT_COLUMNS}
 		 FROM ${schema}.class_registrations
@@ -249,6 +252,9 @@ export async function linkCheckoutIntentTx(
 	schema: string,
 	input: LinkCheckoutIntentInput,
 ) {
+	await lockClassRegistrationTx(tx, schema, input.organizationId, [
+		input.registrationId,
+	]);
 	const rows = (await tx.unsafe(
 		`UPDATE ${schema}.class_registrations
 		 SET checkout_intent_id = $3,

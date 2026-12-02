@@ -232,8 +232,8 @@ export async function createPhase2PostgresFixture({
 		checkoutIntentId: `teacher-intent-${teacherSuffix}`,
 		shopifyOrderGid: `gid://shopify/Order/teacher-${teacherSuffix}`,
 		shopifyOrderLineGid: `gid://shopify/LineItem/teacher-${teacherSuffix}`,
-		startsOn: "2020-01-01",
-		endsOn: "2035-01-01",
+		startsOn: new Date(now.getTime() - DAY_MS).toISOString().slice(0, 10),
+		endsOn: new Date(now.getTime() + 364 * DAY_MS).toISOString().slice(0, 10),
 		status: "active",
 		verifiedIdentityEmail: "teacher@example.com",
 	});
