@@ -17,8 +17,9 @@ export interface InsertRegistrationMetadataInput {
 	id: string;
 	organizationId: string;
 	festivalId: string;
-	checkoutIntentId: string;
+	checkoutIntentId?: string | null;
 	checkoutIntentLineId?: string | null;
+	classRegistrationId?: string | null;
 	teacherMembershipId: string;
 	accompanistMembershipId: string | null;
 	repertoireJson: RepertoirePiece[];
@@ -30,9 +31,10 @@ export interface RegistrationMetadataRow {
 	id: string;
 	organization_id: string;
 	festival_id: string;
-	checkout_intent_id: string;
+	checkout_intent_id: string | null;
 	checkout_intent_line_id?: string | null;
 	class_entitlement_id?: string | null;
+	class_registration_id?: string | null;
 	teacher_membership_id: string;
 	accompanist_membership_id?: string | null;
 	repertoire_json: unknown;
@@ -124,9 +126,10 @@ export function mapRegistrationMetadataRow(
 		id: row.id,
 		organizationId: row.organization_id,
 		festivalId: row.festival_id,
-		checkoutIntentId: row.checkout_intent_id,
+		checkoutIntentId: row.checkout_intent_id ?? "",
 		checkoutIntentLineId: row.checkout_intent_line_id ?? null,
-		classEntitlementId: row.class_entitlement_id ?? null,
+		classEntitlementId:
+			row.class_registration_id ?? row.class_entitlement_id ?? null,
 		teacherMembershipId: row.teacher_membership_id,
 		accompanistMembershipId: row.accompanist_membership_id ?? null,
 		repertoireJson,
@@ -202,16 +205,17 @@ export async function insertRegistrationMetadataQuery(
 		const rows = (await tx.unsafe(
 			`INSERT INTO ${safeSchema}.registration_metadata (
 				id, organization_id, festival_id, checkout_intent_id,
-				checkout_intent_line_id, teacher_membership_id,
+				checkout_intent_line_id, class_registration_id, teacher_membership_id,
 				accompanist_membership_id, repertoire_json, registration_snapshot
-			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::jsonb)
+			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10::jsonb)
 			RETURNING *`,
 			[
 				params.id,
 				params.organizationId,
 				params.festivalId,
-				params.checkoutIntentId,
+				params.checkoutIntentId ?? null,
 				params.checkoutIntentLineId ?? null,
+				params.classRegistrationId ?? null,
 				params.teacherMembershipId,
 				params.accompanistMembershipId ?? null,
 				params.repertoireJson,
@@ -302,8 +306,8 @@ export async function linkRegistrationMetadataToEntitlementQuery(
 	if (params.checkoutIntentLineId) {
 		await runner.unsafe(
 			`UPDATE ${safeSchema}.registration_metadata
-			SET class_entitlement_id = $1
-			WHERE checkout_intent_line_id = $2 AND class_entitlement_id IS NULL`,
+			SET class_registration_id = $1
+			WHERE checkout_intent_line_id = $2 AND class_registration_id IS NULL`,
 			[params.classEntitlementId, params.checkoutIntentLineId],
 		);
 		return;
@@ -311,10 +315,10 @@ export async function linkRegistrationMetadataToEntitlementQuery(
 	if (!params.checkoutIntentId) return;
 	await runner.unsafe(
 		`UPDATE ${safeSchema}.registration_metadata
-		SET class_entitlement_id = $1
+		SET class_registration_id = $1
 		WHERE checkout_intent_id = $2
 			AND checkout_intent_line_id IS NULL
-			AND class_entitlement_id IS NULL`,
+			AND class_registration_id IS NULL`,
 		[params.classEntitlementId, params.checkoutIntentId],
 	);
 }
@@ -369,7 +373,7 @@ export async function queryRegistrationMetadataByEntitlementIds(
 	const safeSchema = validateCheckoutSchemaName(schema);
 	const metaRows = (await sql.unsafe(
 		`SELECT * FROM ${safeSchema}.registration_metadata
-		WHERE organization_id = $1 AND class_entitlement_id = ANY($2::text[])`,
+		WHERE organization_id = $1 AND class_registration_id = ANY($2::text[])`,
 		[organizationId, sql.array([...classEntitlementIds], "text")],
 	)) as RegistrationMetadataRow[];
 	if (metaRows.length === 0) return new Map();
@@ -396,9 +400,10 @@ export async function queryRegistrationMetadataByEntitlementIds(
 	const itemsByMeta = mapItemsByMetadata(itemRows, contributorsByItem);
 	const byEntitlement = new Map<string, ClassRegistrationMetadata>();
 	for (const row of metaRows) {
-		if (!row.class_entitlement_id) continue;
+		const registrationId = row.class_registration_id;
+		if (!registrationId) continue;
 		byEntitlement.set(
-			row.class_entitlement_id,
+			registrationId,
 			mapRegistrationMetadataRow(row, itemsByMeta.get(row.id) ?? []),
 		);
 	}

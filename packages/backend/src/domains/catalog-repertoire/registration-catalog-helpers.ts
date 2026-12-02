@@ -279,7 +279,7 @@ export async function reorderCatalogValuesTx(
 	}
 	return (await runner.unsafe(
 		`SELECT id, organization_id, kind, display_name, is_active, display_order,
-				required_subtype_id, created_at, updated_at
+				required_subtype_id, collaborative, created_at, updated_at
 		 FROM ${schema}.registration_catalog_values
 		 WHERE organization_id = $1 AND kind = $2
 		 ORDER BY display_order ASC, id ASC`,

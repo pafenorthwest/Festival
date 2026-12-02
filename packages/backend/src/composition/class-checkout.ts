@@ -17,12 +17,16 @@ import { PostgresCheckoutRecoveryRepository } from "../checkout/postgres-checkou
 import { PostgresCheckoutRepository } from "../checkout/postgres-checkout-repository.js";
 import { ShopifyMembershipCheckoutClient } from "../checkout/shopify-membership-checkout-client.js";
 import { ShopifyPendingCheckoutOrders } from "../checkout/shopify-pending-checkout-orders.js";
-import type { ClassEntitlementRepository } from "../commerce/class-entitlement-repository.js";
 import type { MembershipCommerceRepository } from "../commerce/membership-commerce-repository.js";
 import type { AppEnv } from "../config/env.js";
 import type { CustomerAccountRepository } from "../customer/customer-account-repository.js";
 import { PendingClassCheckoutService } from "../domains/class-checkout/pending-class-checkout-service.js";
-import { DropTransferService } from "../registration/drop-transfer-service.js";
+import {
+	type ClassRegistrationRepository,
+	ClassRegistrationService,
+	InMemoryClassRegistrationRepository,
+	PostgresClassRegistrationRepository,
+} from "../domains/class-registration/index.js";
 import {
 	InMemoryRegistrationChangeRepository,
 	PostgresRegistrationChangeRepository,
@@ -44,13 +48,14 @@ export interface ClassCheckoutRepositories {
 	registrationChangeRepository: RegistrationChangeRepository;
 	checkoutRecoveryRepository: CheckoutRecoveryRepository;
 	waitlistRepository: WaitlistRepository;
+	classRegistrationRepository: ClassRegistrationRepository;
 }
 
 export interface ClassCheckoutComposition extends ClassCheckoutRepositories {
 	membershipCheckoutService: MembershipCheckoutService | undefined;
 	classCheckoutService: ClassCheckoutService | undefined;
 	pendingClassCheckoutService: PendingClassCheckoutService | undefined;
-	dropTransferService: DropTransferService | undefined;
+	classRegistrationService: ClassRegistrationService;
 	checkoutRecoveryService: CheckoutRecoveryService;
 	waitlistService: WaitlistService | undefined;
 }
@@ -95,11 +100,22 @@ export async function createClassCheckoutRepositories(
 	if (waitlistRepository instanceof PostgresWaitlistRepository) {
 		await waitlistRepository.ensureReady();
 	}
+	const classRegistrationRepository =
+		options.classRegistrationRepository ??
+		(env.databaseSchema
+			? new PostgresClassRegistrationRepository(env.databaseSchema)
+			: new InMemoryClassRegistrationRepository());
+	if (
+		classRegistrationRepository instanceof PostgresClassRegistrationRepository
+	) {
+		await classRegistrationRepository.ensureReady();
+	}
 	return {
 		checkoutRepository,
 		registrationChangeRepository,
 		checkoutRecoveryRepository,
 		waitlistRepository,
+		classRegistrationRepository,
 	};
 }
 
@@ -187,32 +203,21 @@ function createCheckoutServices(params: {
 
 function createRegistrationServices(params: {
 	options: CreateAppOptions;
-	env: AppEnv;
 	repositories: ClassCheckoutRepositories;
 	repository: OrganizationRepository;
 	customerAccountRepository: CustomerAccountRepository | undefined;
 	commerceRepository: MembershipCommerceRepository;
-	classEntitlementRepository: ClassEntitlementRepository;
 }) {
 	const {
 		options,
-		env,
 		repositories,
 		repository,
 		customerAccountRepository,
 		commerceRepository,
-		classEntitlementRepository,
 	} = params;
-	const dropTransferService =
-		options.dropTransferService !== undefined
-			? options.dropTransferService
-			: env.enableDropTransfer
-				? new DropTransferService({
-						entitlements: classEntitlementRepository,
-						changes: repositories.registrationChangeRepository,
-						classQuery: repository,
-					})
-				: undefined;
+	const classRegistrationService =
+		options.classRegistrationService ??
+		new ClassRegistrationService(repositories.classRegistrationRepository);
 	const waitlistService =
 		options.waitlistService ??
 		(customerAccountRepository
@@ -225,17 +230,15 @@ function createRegistrationServices(params: {
 					entitlementRepository: commerceRepository,
 				})
 			: undefined);
-	return { dropTransferService, waitlistService };
+	return { classRegistrationService, waitlistService };
 }
 
 export function createClassCheckoutComposition(params: {
 	options: CreateAppOptions;
-	env: AppEnv;
 	repositories: ClassCheckoutRepositories;
 	repository: OrganizationRepository;
 	customerAccountRepository: CustomerAccountRepository | undefined;
 	commerceRepository: MembershipCommerceRepository;
-	classEntitlementRepository: ClassEntitlementRepository;
 	repertoireRepository: RepertoireRepository;
 	secretKeyring: ShopifySecretKeyring | undefined;
 	publicMembershipProductService: PublicMembershipProductService;

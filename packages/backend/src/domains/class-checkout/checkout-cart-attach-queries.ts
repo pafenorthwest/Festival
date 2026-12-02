@@ -40,8 +40,8 @@ async function verifyClassEntryCapacityTx(
 	)) as Array<Record<string, unknown>>;
 	const countRows = (await tx.unsafe(
 		`SELECT festival_class_id, COUNT(*)::int AS count
-		FROM ${schema}.class_entitlements
-		WHERE organization_id = $1 AND festival_class_id = ANY($2::text[]) AND status = 'confirmed'
+		FROM ${schema}.class_registrations
+		WHERE organization_id = $1 AND festival_class_id = ANY($2::text[]) AND state = 'registered'
 		GROUP BY festival_class_id`,
 		[organizationId, sql.array(classIds, "text")],
 	)) as Array<{ festival_class_id: string; count: number | string }>;

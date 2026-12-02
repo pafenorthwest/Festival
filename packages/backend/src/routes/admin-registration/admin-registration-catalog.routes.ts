@@ -146,7 +146,11 @@ async function handleCreateCatalogValue(
 	organizationService: OrganizationService,
 	options: {
 		kind: "class_subtype" | "instrument";
-		payload: { displayName: string; requiredSubtypeId?: string | null };
+		payload: {
+			displayName: string;
+			requiredSubtypeId?: string | null;
+			collaborative?: boolean;
+		};
 	},
 ) {
 	try {
@@ -156,6 +160,7 @@ async function handleCreateCatalogValue(
 				options.kind,
 				options.payload.displayName,
 				options.payload.requiredSubtypeId,
+				options.payload.collaborative,
 			);
 		return c.json(created, 201);
 	} catch (error) {
@@ -190,6 +195,7 @@ async function handleUpdateCatalogValue(
 			displayName?: string;
 			isActive?: boolean;
 			requiredSubtypeId?: string | null;
+			collaborative?: boolean;
 		};
 	},
 ) {
@@ -310,7 +316,7 @@ function buildCatalogCreateRoutes(
 			jsonValidator(
 				CreateClassSubtypeInputSchema,
 				allowedFieldsCheck(
-					["displayName", "requiredSubtypeId"],
+					["displayName", "requiredSubtypeId", "collaborative"],
 					"Registration catalog request",
 				),
 			),
@@ -393,7 +399,7 @@ function buildCatalogValuesRoutes(
 			jsonValidator(
 				UpdateClassSubtypeInputSchema,
 				allowedFieldsCheck(
-					["displayName", "isActive", "requiredSubtypeId"],
+					["displayName", "isActive", "requiredSubtypeId", "collaborative"],
 					"Registration catalog update request",
 				),
 			),

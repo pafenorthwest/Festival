@@ -68,6 +68,7 @@ export interface RegistrationCatalogValue {
 	isActive: boolean;
 	displayOrder: number;
 	requiredSubtypeId?: string | null;
+	collaborative: boolean;
 	createdAtIso: string;
 	updatedAtIso: string;
 }

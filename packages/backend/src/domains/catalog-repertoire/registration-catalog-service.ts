@@ -65,6 +65,7 @@ export class RegistrationCatalogService {
 		kind: RegistrationCatalogKind,
 		displayNameInput: unknown,
 		requiredSubtypeId?: unknown,
+		collaborative?: unknown,
 	) {
 		const created = await createCatalogValueImpl(
 			this.catalog,
@@ -72,6 +73,7 @@ export class RegistrationCatalogService {
 			kind,
 			displayNameInput,
 			requiredSubtypeId,
+			collaborative,
 		);
 		this.emitUpdated(tenant.organization.id, tenant.organization.slug);
 		return { value: created };
@@ -85,6 +87,7 @@ export class RegistrationCatalogService {
 			displayName?: unknown;
 			isActive?: unknown;
 			requiredSubtypeId?: unknown;
+			collaborative?: unknown;
 		},
 	) {
 		const value = await updateCatalogValueImpl(
@@ -155,6 +158,7 @@ export class RegistrationCatalogService {
 		festivalShortName: string,
 		value: unknown,
 		requiredSubtypeId?: unknown,
+		collaborative?: unknown,
 	) {
 		const festival = await this.divisionFestivals.findFestivalByShortName(
 			tenant.organization.id,
@@ -167,6 +171,7 @@ export class RegistrationCatalogService {
 			festival.id,
 			value,
 			requiredSubtypeId,
+			collaborative,
 		);
 		this.emitUpdated(
 			tenant.organization.id,

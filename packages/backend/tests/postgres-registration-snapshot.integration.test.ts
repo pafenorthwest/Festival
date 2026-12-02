@@ -107,14 +107,33 @@ integrationTest(
 				expect(stored[0]?.repertoire_type).toBe("array");
 				expect(stored[0]?.title).toBe("Original work");
 				expect(stored[0]?.contains).toBe(true);
+				const childId =
+					index === 0 ? fixture.id("child") : fixture.id(`child-${index}`);
+				if (index > 0) {
+					await sql.unsafe(
+						`INSERT INTO ${schema}.festival_children (id,organization_id,parent_customer_id,display_name,created_at) VALUES ($1,'${fixture.id("org")}','${fixture.id("parent")}',$2,NOW()) ON CONFLICT DO NOTHING`,
+						[childId, `Child ${index}`],
+					);
+				}
 				await sql.unsafe(
-					`INSERT INTO ${schema}.class_entitlements (id,organization_id,festival_id,festival_class_id,parent_customer_id,child_id,checkout_intent_id,checkout_intent_line_id,shopify_order_gid,shopify_order_line_gid,paid_amount_cents,paid_currency_code,status) VALUES ($1,'${fixture.id("org")}','${fixture.id("festival")}','${fixture.id("class")}','${fixture.id("parent")}','${fixture.id("child")}','${fixture.id("intent")}',$2,'${fixture.id("order")}',$3,5000,'USD','confirmed')`,
+					`INSERT INTO ${schema}.class_registrations (id,organization_id,festival_id,festival_class_id,parent_customer_id,child_id,checkout_intent_id,checkout_intent_line_id,shopify_order_gid,shopify_order_line_gid,paid_amount_cents,paid_currency_code,state,registered_at) VALUES ($1,'${fixture.id("org")}','${fixture.id("festival")}','${fixture.id("class")}','${fixture.id("parent")}',$4,'${fixture.id("intent")}',$2,'${fixture.id("order")}',$3,5000,'USD','registered',NOW())`,
 					[
 						fixture.id(`entitlement-${index}`),
 						fixture.id(`line-${index + 1}`),
 						fixture.id(`order-line-${index}`),
+						childId,
 					],
 				);
+				if (index === 0) {
+					await sql.unsafe(
+						`INSERT INTO ${schema}.class_entitlements (id,organization_id,festival_id,festival_class_id,parent_customer_id,child_id,checkout_intent_id,checkout_intent_line_id,shopify_order_gid,shopify_order_line_gid,paid_amount_cents,paid_currency_code,status) VALUES ($1,'${fixture.id("org")}','${fixture.id("festival")}','${fixture.id("class")}','${fixture.id("parent")}','${fixture.id("child")}','${fixture.id("intent")}',$2,'${fixture.id("order")}',$3,5000,'USD','confirmed')`,
+						[
+							fixture.id(`entitlement-${index}`),
+							fixture.id(`line-${index + 1}`),
+							fixture.id(`order-line-${index}`),
+						],
+					);
+				}
 				await repository.linkRegistrationMetadataToEntitlement({
 					checkoutIntentLineId: fixture.id(`line-${index + 1}`),
 					classEntitlementId: fixture.id(`entitlement-${index}`),

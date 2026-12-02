@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
-import type {
-	FestivalRecord,
-	OrganizationDivision,
-	RegistrationCatalogValue,
+import {
+	AppError,
+	type FestivalRecord,
+	type OrganizationDivision,
+	type RegistrationCatalogValue,
 } from "@festival/common";
 import type { InMemoryOrgState } from "./in-memory-org-state.js";
 import {
@@ -222,6 +223,7 @@ export function inMemListRegistrationCatalogValues(
 		.map(({ kind: _kind, normalizedName: _normalizedName, ...value }) => ({
 			...value,
 			requiredSubtypeId: value.requiredSubtypeId ?? null,
+			collaborative: Boolean(value.collaborative),
 		}));
 }
 
@@ -233,8 +235,12 @@ export function inMemCreateRegistrationCatalogValue(
 		displayName: string;
 		normalizedName: string;
 		requiredSubtypeId?: string | null;
+		collaborative?: boolean;
 	},
 ): RegistrationCatalogValue {
+	if (input.collaborative === true && input.kind !== "class_subtype") {
+		throw new AppError("Only class subtypes can be marked collaborative.", 400);
+	}
 	if (
 		[...state.registrationCatalogValues.values()].some(
 			(v) =>
@@ -268,12 +274,18 @@ export function inMemCreateRegistrationCatalogValue(
 		).length,
 		requiredSubtypeId:
 			input.kind === "class_subtype" ? input.requiredSubtypeId || null : null,
+		collaborative:
+			input.kind === "class_subtype" ? Boolean(input.collaborative) : false,
 		createdAtIso: now,
 		updatedAtIso: now,
 	};
 	state.registrationCatalogValues.set(record.id, record);
 	const { kind: _kind, normalizedName: _normalizedName, ...result } = record;
-	return { ...result, requiredSubtypeId: result.requiredSubtypeId ?? null };
+	return {
+		...result,
+		requiredSubtypeId: result.requiredSubtypeId ?? null,
+		collaborative: Boolean(result.collaborative),
+	};
 }
 
 export function inMemAssociateFestivalClassSubtype(
@@ -306,8 +318,12 @@ export function inMemUpdateRegistrationCatalogValue(
 		normalizedName?: string;
 		isActive?: boolean;
 		requiredSubtypeId?: string | null;
+		collaborative?: boolean;
 	},
 ): RegistrationCatalogValue | null {
+	if (input.collaborative === true && input.kind !== "class_subtype") {
+		throw new AppError("Only class subtypes can be marked collaborative.", 400);
+	}
 	const current = state.registrationCatalogValues.get(input.id);
 	if (
 		!current ||
@@ -344,11 +360,19 @@ export function inMemUpdateRegistrationCatalogValue(
 			input.requiredSubtypeId !== undefined
 				? input.requiredSubtypeId || null
 				: (current.requiredSubtypeId ?? null),
+		collaborative:
+			input.collaborative !== undefined
+				? input.collaborative
+				: Boolean(current.collaborative),
 		updatedAtIso: new Date().toISOString(),
 	};
 	state.registrationCatalogValues.set(updated.id, updated);
 	const { kind: _kind, normalizedName: _normalizedName, ...result } = updated;
-	return { ...result, requiredSubtypeId: result.requiredSubtypeId ?? null };
+	return {
+		...result,
+		requiredSubtypeId: result.requiredSubtypeId ?? null,
+		collaborative: Boolean(result.collaborative),
+	};
 }
 
 export function inMemReorderRegistrationCatalogValues(

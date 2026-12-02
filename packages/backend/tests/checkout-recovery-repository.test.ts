@@ -154,14 +154,14 @@ describe("PostgresCheckoutRecoveryRepository integration", () => {
 				) VALUES ('org-1', 'gid://shopify/Order/1', 'corr-order', NOW(), NOW())`,
 			);
 			await sql.unsafe(
-				`INSERT INTO ${schema}.class_entitlements (
+				`INSERT INTO ${schema}.class_registrations (
 					id, organization_id, festival_id, festival_class_id, parent_customer_id,
 					child_id, checkout_intent_id, shopify_order_gid, shopify_order_line_gid,
-					paid_amount_cents, paid_currency_code, status
+					paid_amount_cents, paid_currency_code, state
 				) VALUES (
 					'ce-1', 'org-1', 'fest-1', 'cls-1', 'cust-1',
 					'child-1', 'i-class-ent', 'gid://shopify/Order/2', 'gid://shopify/LineItem/2',
-					5000, 'USD', 'confirmed'
+					5000, 'USD', 'registered'
 				)`,
 			);
 			await sql.unsafe(

@@ -1,0 +1,202 @@
+import { randomUUID } from "node:crypto";
+import {
+	AppError,
+	type ClassRegistrationState,
+	type ClassRegistrationTransitionRecord,
+} from "@festival/common";
+import {
+	type ClassRegistrationTransitionRow,
+	mapTransitionRow,
+	type SqlRunner,
+} from "./postgres-class-registration-read-queries.js";
+import type {
+	ClassRegistrationActor,
+	ClassRegistrationDetailsInput,
+} from "./types.js";
+
+export function isPgUniqueViolation(
+	error: unknown,
+	constraintName?: string,
+): boolean {
+	if (!error || typeof error !== "object") return false;
+	const candidate = error as { code?: unknown; constraint?: unknown };
+	if (candidate.code !== "23505") return false;
+	if (!constraintName) return true;
+	return candidate.constraint === constraintName;
+}
+
+export function assertParentOwnership(
+	actor: ClassRegistrationActor,
+	parentCustomerId: string,
+): void {
+	if (actor.actorType === "parent" && actor.actorId !== parentCustomerId) {
+		throw new AppError(
+			"You are not authorized to modify this class registration.",
+			403,
+		);
+	}
+}
+
+export async function assertNoBlockingCheckoutTx(
+	tx: SqlRunner,
+	schema: string,
+	organizationId: string,
+	registrationId: string,
+	checkoutIntentId: string | null,
+): Promise<void> {
+	const rows = (await tx.unsafe(
+		`SELECT ci.id, ci.status
+		 FROM ${schema}.checkout_intents ci
+		 WHERE ci.organization_id = $1
+		   AND (
+		     ($2::text IS NOT NULL AND ci.id = $2)
+		     OR EXISTS (
+		       SELECT 1
+		       FROM ${schema}.checkout_intent_lines cil
+		       WHERE cil.checkout_intent_id = ci.id
+		         AND cil.class_registration_id = $3
+		     )
+		   )
+		   AND (
+		     ci.status = 'needs_review'
+		     OR (ci.status IN ('creating', 'ready', 'checkout_started') AND ci.expires_at > NOW())
+		   )
+		 LIMIT 1`,
+		[organizationId, checkoutIntentId, registrationId],
+	)) as Array<{ id: string; status: string }>;
+	if (rows[0]) {
+		throw new AppError(
+			"Registration cannot be modified while an active checkout or unresolved payment exists.",
+			409,
+		);
+	}
+}
+
+export async function insertTransitionTx(
+	tx: SqlRunner,
+	schema: string,
+	input: {
+		organizationId: string;
+		registrationId: string;
+		festivalId: string;
+		festivalClassId: string;
+		fromState: ClassRegistrationState | null;
+		toState: ClassRegistrationState;
+		actor: ClassRegistrationActor;
+		reason?: string | null;
+		metadata?: Record<string, unknown>;
+	},
+): Promise<ClassRegistrationTransitionRecord> {
+	const rows = (await tx.unsafe(
+		`INSERT INTO ${schema}.class_registration_transitions (
+			organization_id, registration_id, festival_id, festival_class_id,
+			from_state, to_state, actor_type, actor_id, reason, metadata, occurred_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, clock_timestamp())
+		RETURNING id, organization_id, registration_id, festival_id, festival_class_id,
+		          from_state, to_state, actor_type, actor_id, reason, metadata, occurred_at`,
+		[
+			input.organizationId,
+			input.registrationId,
+			input.festivalId,
+			input.festivalClassId,
+			input.fromState,
+			input.toState,
+			input.actor.actorType,
+			input.actor.actorId,
+			input.reason ?? null,
+			JSON.stringify(input.metadata ?? {}),
+		],
+	)) as ClassRegistrationTransitionRow[];
+	if (!rows[0]) throw new Error("Unable to record registration transition.");
+	return mapTransitionRow(rows[0]);
+}
+
+export async function upsertRegistrationDetailsTx(
+	tx: SqlRunner,
+	schema: string,
+	input: {
+		organizationId: string;
+		festivalId: string;
+		registrationId: string;
+		details: ClassRegistrationDetailsInput;
+	},
+): Promise<void> {
+	const existing = (await tx.unsafe(
+		`SELECT id
+		 FROM ${schema}.registration_metadata
+		 WHERE organization_id = $1 AND class_registration_id = $2
+		 LIMIT 1`,
+		[input.organizationId, input.registrationId],
+	)) as Array<{ id: string }>;
+	if (existing[0]) {
+		await tx.unsafe(
+			`UPDATE ${schema}.registration_metadata
+			 SET teacher_membership_id = $3,
+			     accompanist_membership_id = $4,
+			     repertoire_json = $5::jsonb,
+			     registration_snapshot = $6::jsonb
+			 WHERE organization_id = $1 AND id = $2`,
+			[
+				input.organizationId,
+				existing[0].id,
+				input.details.teacherMembershipId,
+				input.details.accompanistMembershipId ?? null,
+				JSON.stringify(input.details.repertoireJson),
+				input.details.registrationSnapshot
+					? JSON.stringify(input.details.registrationSnapshot)
+					: null,
+			],
+		);
+		return;
+	}
+	await tx.unsafe(
+		`INSERT INTO ${schema}.registration_metadata (
+			id, organization_id, festival_id, checkout_intent_id, checkout_intent_line_id,
+			class_registration_id, teacher_membership_id, accompanist_membership_id,
+			repertoire_json, registration_snapshot
+		) VALUES ($1, $2, $3, NULL, NULL, $4, $5, $6, $7::jsonb, $8::jsonb)`,
+		[
+			randomUUID(),
+			input.organizationId,
+			input.festivalId,
+			input.registrationId,
+			input.details.teacherMembershipId,
+			input.details.accompanistMembershipId ?? null,
+			JSON.stringify(input.details.repertoireJson),
+			input.details.registrationSnapshot
+				? JSON.stringify(input.details.registrationSnapshot)
+				: null,
+		],
+	);
+}
+
+export async function lockCollaborativeClassTx(
+	tx: SqlRunner,
+	schema: string,
+	organizationId: string,
+	festivalId: string,
+	festivalClassId: string,
+): Promise<void> {
+	const rows = (await tx.unsafe(
+		`SELECT c.id, v.collaborative
+		 FROM ${schema}.festival_class_configurations c
+		 INNER JOIN ${schema}.registration_catalog_values v
+		   ON v.id = c.class_subtype_id
+		  AND v.organization_id = c.organization_id
+		 WHERE c.organization_id = $1
+		   AND c.festival_id = $2
+		   AND c.id = $3
+		 FOR SHARE OF v, c`,
+		[organizationId, festivalId, festivalClassId],
+	)) as Array<{ id: string; collaborative: boolean }>;
+	const target = rows[0];
+	if (!target) {
+		throw new AppError("Festival class not found.", 404);
+	}
+	if (!target.collaborative) {
+		throw new AppError(
+			"Draft registrations are only allowed for classes whose subtype has Collaborative enabled.",
+			409,
+		);
+	}
+}

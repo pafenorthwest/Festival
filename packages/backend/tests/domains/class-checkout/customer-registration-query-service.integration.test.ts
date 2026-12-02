@@ -64,17 +64,17 @@ async function seedRegistrationsAndMetadata(schema: string) {
 		INSERT INTO ${schema}.shopify_order_projections (
 			organization_id, shopify_order_gid, correlation_id, fully_paid_at, created_at, updated_at
 		) VALUES ('org-1', 'gid://shopify/Order/1', 'c-1', '2027-01-15T12:00:00.000Z', NOW(), NOW());
-		INSERT INTO ${schema}.class_entitlements (
+		INSERT INTO ${schema}.class_registrations (
 			id, organization_id, festival_id, festival_class_id, parent_customer_id,
 			child_id, checkout_intent_id, shopify_order_gid, shopify_order_line_gid,
-			paid_amount_cents, paid_currency_code, status
+			paid_amount_cents, paid_currency_code, state, registered_at
 		) VALUES
-			('ent-1', 'org-1', 'fest-1', 'cls-a', 'cust-1', 'child-1', 'int-1', 'gid://shopify/Order/1', 'l1', 5000, 'USD', 'confirmed'),
-			('ent-2', 'org-1', 'fest-1', 'cls-a', 'cust-other', 'child-other', 'int-2', 'gid://shopify/Order/2', 'l2', 5000, 'USD', 'confirmed'),
-			('ent-3', 'org-1', 'fest-1', 'cls-b', 'cust-1', 'child-1', 'int-1', 'gid://shopify/Order/1', 'l3', 6000, 'USD', 'confirmed'),
-			('ent-4', 'org-2', 'fest-2', 'cls-2', 'cust-2', 'child-2', 'int-3', 'gid://shopify/Order/3', 'l4', 5000, 'USD', 'confirmed');
+			('ent-1', 'org-1', 'fest-1', 'cls-a', 'cust-1', 'child-1', 'int-1', 'gid://shopify/Order/1', 'l1', 5000, 'USD', 'registered', NOW()),
+			('ent-2', 'org-1', 'fest-1', 'cls-a', 'cust-other', 'child-other', 'int-2', 'gid://shopify/Order/2', 'l2', 5000, 'USD', 'registered', NOW()),
+			('ent-3', 'org-1', 'fest-1', 'cls-b', 'cust-1', 'child-1', 'int-1', 'gid://shopify/Order/1', 'l3', 6000, 'USD', 'registered', NOW()),
+			('ent-4', 'org-2', 'fest-2', 'cls-2', 'cust-2', 'child-2', 'int-3', 'gid://shopify/Order/3', 'l4', 5000, 'USD', 'registered', NOW());
 		INSERT INTO ${schema}.registration_metadata (
-			id, organization_id, festival_id, checkout_intent_id, class_entitlement_id,
+			id, organization_id, festival_id, checkout_intent_id, class_registration_id,
 			teacher_membership_id, repertoire_json, registration_snapshot
 		) VALUES (
 			'meta-1', 'org-1', 'fest-1', 'int-1', 'ent-1', 'tm-1',

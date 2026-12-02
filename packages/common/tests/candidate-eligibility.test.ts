@@ -20,18 +20,18 @@ function createSubtype(
 	id: string,
 	displayName: string,
 	requiredSubtypeId?: string,
+	collaborative = false,
 ): RegistrationCatalogValue {
 	return {
 		id,
-		type: "class_subtype",
-		code: id,
-		displayName,
 		organizationId: ORG_ID,
-		requiredSubtypeId: requiredSubtypeId ?? null,
+		displayName,
 		isActive: true,
-		sortOrder: 1,
-		createdAt: new Date().toISOString(),
-		updatedAt: new Date().toISOString(),
+		displayOrder: 1,
+		requiredSubtypeId: requiredSubtypeId ?? null,
+		collaborative,
+		createdAtIso: new Date().toISOString(),
+		updatedAtIso: new Date().toISOString(),
 	};
 }
 

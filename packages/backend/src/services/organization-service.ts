@@ -97,12 +97,14 @@ class OrganizationCatalogServiceFacade {
 		kind: "class_subtype" | "instrument",
 		value: unknown,
 		requiredSubtypeId?: unknown,
+		collaborative?: unknown,
 	) {
 		return this.registrationCatalogService.createRegistrationCatalogValueForTenant(
 			tenant,
 			kind,
 			value,
 			requiredSubtypeId,
+			collaborative,
 		);
 	}
 	updateRegistrationCatalogValueForTenant(
@@ -113,6 +115,7 @@ class OrganizationCatalogServiceFacade {
 			displayName?: unknown;
 			isActive?: unknown;
 			requiredSubtypeId?: unknown;
+			collaborative?: unknown;
 		},
 	) {
 		return this.registrationCatalogService.updateRegistrationCatalogValueForTenant(
@@ -220,12 +223,14 @@ class OrganizationCatalogServiceFacade {
 		festivalShortName: string,
 		value: unknown,
 		requiredSubtypeId?: unknown,
+		collaborative?: unknown,
 	) {
 		return this.registrationCatalogService.createFestivalClassSubtypeForTenant(
 			tenant,
 			festivalShortName,
 			value,
 			requiredSubtypeId,
+			collaborative,
 		);
 	}
 	createFestivalClass(

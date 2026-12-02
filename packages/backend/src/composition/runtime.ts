@@ -132,8 +132,7 @@ function mountApiRouter(app: Hono, deps: RuntimeDependencies): void {
 			customClaimsWriter: auth.customClaimsWriter,
 			repertoireRepository: catalogRepertoire.repertoireRepository,
 			repertoireService: catalogRepertoire.repertoireService,
-			dropTransferService: classCheckout.dropTransferService,
-			enableDropTransfer: Boolean(env.enableDropTransfer),
+			classRegistrationService: classCheckout.classRegistrationService,
 			registrationChangeRepository: classCheckout.registrationChangeRepository,
 			billingReconciliationService:
 				commerceProjection.billingReconciliationService,

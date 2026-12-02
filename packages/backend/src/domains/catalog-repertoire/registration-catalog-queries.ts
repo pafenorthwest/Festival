@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
-import type {
-	FestivalClassCapacityAuditRecord,
-	FestivalClassConfiguration,
-	RegistrationCatalogValue,
+import {
+	AppError,
+	type FestivalClassCapacityAuditRecord,
+	type FestivalClassConfiguration,
+	type RegistrationCatalogValue,
 } from "@festival/common";
 import { sql } from "bun";
 import {
@@ -28,7 +29,7 @@ export async function queryRegistrationCatalogValues(
 ): Promise<RegistrationCatalogValue[]> {
 	const rows = (await runner.unsafe(
 		`SELECT id, organization_id, kind, display_name, is_active, display_order,
-				required_subtype_id, created_at, updated_at
+				required_subtype_id, collaborative, created_at, updated_at
 		 FROM ${schema}.registration_catalog_values
 		 WHERE organization_id = $1 AND kind = $2 AND ($3::boolean = FALSE OR is_active)
 		 ORDER BY display_order ASC, id ASC`,
@@ -46,7 +47,7 @@ export async function queryFestivalClassSubtypes(
 ): Promise<RegistrationCatalogValue[]> {
 	const rows = (await runner.unsafe(
 		`SELECT v.id, v.organization_id, v.kind, v.display_name, v.is_active, v.display_order,
-				v.required_subtype_id, v.created_at, v.updated_at
+				v.required_subtype_id, v.collaborative, v.created_at, v.updated_at
 		 FROM ${schema}.registration_catalog_values v
 		 INNER JOIN ${schema}.festival_class_subtypes scoped
 		   ON scoped.class_subtype_id = v.id
@@ -70,8 +71,12 @@ export async function insertRegistrationCatalogValue(
 		displayName: string;
 		normalizedName: string;
 		requiredSubtypeId?: string | null;
+		collaborative?: boolean;
 	},
 ): Promise<RegistrationCatalogValue> {
+	if (input.collaborative === true && input.kind !== "class_subtype") {
+		throw new AppError("Only class subtypes can be marked collaborative.", 400);
+	}
 	if (input.requiredSubtypeId) {
 		await validateSubtypeDependencyInDb(runner, schema, {
 			organizationId: input.organizationId,
@@ -81,12 +86,12 @@ export async function insertRegistrationCatalogValue(
 	}
 	const rows = (await runner.unsafe(
 		`INSERT INTO ${schema}.registration_catalog_values
-		   (id, organization_id, kind, display_name, normalized_name, display_order, required_subtype_id)
-		 SELECT $1, $2, $3, $4, $5, COUNT(*)::integer, $6
+		   (id, organization_id, kind, display_name, normalized_name, display_order, required_subtype_id, collaborative)
+		 SELECT $1, $2, $3, $4, $5, COUNT(*)::integer, $6, $7
 		 FROM ${schema}.registration_catalog_values
 		 WHERE organization_id = $2 AND kind = $3
 		 RETURNING id, organization_id, kind, display_name, is_active, display_order,
-				required_subtype_id, created_at, updated_at`,
+				required_subtype_id, collaborative, created_at, updated_at`,
 		[
 			randomUUID(),
 			input.organizationId,
@@ -94,6 +99,7 @@ export async function insertRegistrationCatalogValue(
 			input.displayName,
 			input.normalizedName,
 			input.requiredSubtypeId ?? null,
+			input.collaborative ?? false,
 		],
 	)) as RegistrationCatalogRow[];
 	if (!rows[0]) throw new Error("Unable to create registration catalog value.");
@@ -111,8 +117,12 @@ export async function patchRegistrationCatalogValue(
 		normalizedName?: string;
 		isActive?: boolean;
 		requiredSubtypeId?: string | null;
+		collaborative?: boolean;
 	},
 ): Promise<RegistrationCatalogValue | null> {
+	if (input.collaborative === true && input.kind !== "class_subtype") {
+		throw new AppError("Only class subtypes can be marked collaborative.", 400);
+	}
 	if (input.requiredSubtypeId) {
 		await validateSubtypeDependencyInDb(runner, schema, {
 			organizationId: input.organizationId,
@@ -128,10 +138,11 @@ export async function patchRegistrationCatalogValue(
 			normalized_name = COALESCE($5, normalized_name),
 			is_active = COALESCE($6, is_active),
 			required_subtype_id = CASE WHEN $7::boolean THEN $8 ELSE required_subtype_id END,
+			collaborative = COALESCE($9, collaborative),
 			updated_at = NOW()
 		 WHERE organization_id = $1 AND kind = $2 AND id = $3
 		 RETURNING id, organization_id, kind, display_name, is_active, display_order,
-				required_subtype_id, created_at, updated_at`,
+				required_subtype_id, collaborative, created_at, updated_at`,
 		[
 			input.organizationId,
 			input.kind,
@@ -141,9 +152,58 @@ export async function patchRegistrationCatalogValue(
 			input.isActive ?? null,
 			input.requiredSubtypeId !== undefined,
 			input.requiredSubtypeId ?? null,
+			input.collaborative ?? null,
 		],
 	)) as RegistrationCatalogRow[];
 	return rows[0] ? mapRegistrationCatalogValue(rows[0]) : null;
+}
+
+export async function patchRegistrationCatalogValueWithDraftGuard(
+	schema: string,
+	input: {
+		organizationId: string;
+		kind: RegistrationCatalogKind;
+		id: string;
+		displayName?: string;
+		normalizedName?: string;
+		isActive?: boolean;
+		requiredSubtypeId?: string | null;
+		collaborative?: boolean;
+	},
+): Promise<RegistrationCatalogValue | null> {
+	return sql.begin(async (tx) => {
+		const lockedRows = (await tx.unsafe(
+			`SELECT id, collaborative
+			 FROM ${schema}.registration_catalog_values
+			 WHERE organization_id = $1 AND kind = 'class_subtype' AND id = $2
+			 FOR UPDATE`,
+			[input.organizationId, input.id],
+		)) as Array<{ id: string; collaborative: boolean }>;
+		const locked = lockedRows[0];
+		if (!locked) return null;
+		if (locked.collaborative) {
+			const draftRows = (await tx.unsafe(
+				`SELECT EXISTS (
+					SELECT 1
+					FROM ${schema}.class_registrations r
+					INNER JOIN ${schema}.festival_class_configurations c
+					  ON c.id = r.festival_class_id
+					 AND c.organization_id = r.organization_id
+					WHERE r.organization_id = $1
+					  AND c.class_subtype_id = $2
+					  AND r.state = 'draft'
+				) AS has_drafts`,
+				[input.organizationId, input.id],
+			)) as Array<{ has_drafts: boolean }>;
+			if (draftRows[0]?.has_drafts) {
+				throw new AppError(
+					"Cannot disable Collaborative while active Draft registrations exist for classes using this subtype.",
+					409,
+				);
+			}
+		}
+		return patchRegistrationCatalogValue(tx, schema, input);
+	});
 }
 
 export async function queryFestivalClassesByIds(

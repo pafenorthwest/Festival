@@ -492,3 +492,5 @@ export const TransferRegistrationBodySchema = v.pipe(
 export const PromoteWaitlistBodySchema = v.object({
 	reason: v.optional(v.nullable(v.string())),
 });
+
+export * from "./class-registration-lifecycle.js";

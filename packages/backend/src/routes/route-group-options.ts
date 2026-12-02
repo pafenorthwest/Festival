@@ -14,7 +14,7 @@ import type { CustomerAccountService } from "../customer/customer-account-servic
 import type { CustomerAvailabilityService } from "../customer/customer-availability-service.js";
 import type { RepertoireService } from "../domains/catalog-repertoire/index.js";
 import type { PendingClassCheckoutService } from "../domains/class-checkout/pending-class-checkout-service.js";
-import type { DropTransferService } from "../registration/drop-transfer-service.js";
+import type { ClassRegistrationService } from "../domains/class-registration/index.js";
 import type { RegistrationChangeRepository } from "../registration/registration-change-repository.js";
 import type { RepertoireRepository } from "../repertoire/index.js";
 import type { AccompanistMembershipService } from "../services/accompanist-membership-service.js";
@@ -50,8 +50,7 @@ export interface ApiRouterOptions {
 	customClaimsWriter?: CustomClaimsWriter;
 	repertoireRepository?: RepertoireRepository;
 	repertoireService?: RepertoireService;
-	dropTransferService?: DropTransferService;
-	enableDropTransfer?: boolean;
+	classRegistrationService?: ClassRegistrationService;
 	registrationChangeRepository?: RegistrationChangeRepository;
 	billingReconciliationService?: BillingReconciliationService;
 	communicationService?: CommunicationService;

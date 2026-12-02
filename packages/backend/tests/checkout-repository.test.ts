@@ -376,14 +376,14 @@ describe("PostgresCheckoutRepository integration", () => {
 			});
 			expect(meta.repertoireItems).toHaveLength(1);
 			await sql.unsafe(
-				`INSERT INTO ${schema}.class_entitlements (
+				`INSERT INTO ${schema}.class_registrations (
 					id, organization_id, festival_id, festival_class_id, parent_customer_id,
 					child_id, checkout_intent_id, checkout_intent_line_id, shopify_order_gid,
-					shopify_order_line_gid, paid_amount_cents, paid_currency_code, status
+					shopify_order_line_gid, paid_amount_cents, paid_currency_code, state
 				) VALUES (
 					'ent-1', 'org-a', 'fest-1', 'class-a', 'customer-a',
 					'child-a', $1, $2, 'gid://shopify/Order/1',
-					'gid://shopify/LineItem/1', 5000, 'USD', 'confirmed'
+					'gid://shopify/LineItem/1', 5000, 'USD', 'registered'
 				)`,
 				[classOutcome.intent.id, lineId],
 			);

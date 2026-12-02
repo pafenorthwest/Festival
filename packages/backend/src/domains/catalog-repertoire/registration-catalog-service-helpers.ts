@@ -133,6 +133,14 @@ export async function updateClassDirect(
 	}
 }
 
+function parseCollaborative(value: unknown): boolean | undefined {
+	if (value === undefined) return undefined;
+	if (typeof value !== "boolean") {
+		throw new AppError("collaborative must be a boolean.", 400);
+	}
+	return value;
+}
+
 export async function updateCatalogValueImpl(
 	catalog: RegistrationCatalogRepository,
 	organizationId: string,
@@ -142,12 +150,14 @@ export async function updateCatalogValueImpl(
 		displayName?: unknown;
 		isActive?: unknown;
 		requiredSubtypeId?: unknown;
+		collaborative?: unknown;
 	},
 ) {
 	if (
 		input.displayName === undefined &&
 		input.isActive === undefined &&
-		input.requiredSubtypeId === undefined
+		input.requiredSubtypeId === undefined &&
+		input.collaborative === undefined
 	) {
 		throw new AppError("Registration catalog update is required.", 400);
 	}
@@ -157,6 +167,7 @@ export async function updateCatalogValueImpl(
 	const parsedRequiredSubtypeId = parseRequiredSubtypeId(
 		input.requiredSubtypeId,
 	);
+	const parsedCollaborative = parseCollaborative(input.collaborative);
 	const displayName =
 		input.displayName !== undefined
 			? requireCatalogDisplayName(input.displayName)
@@ -173,6 +184,7 @@ export async function updateCatalogValueImpl(
 					: undefined,
 			isActive: input.isActive,
 			requiredSubtypeId: parsedRequiredSubtypeId,
+			collaborative: parsedCollaborative,
 		});
 		if (!value) {
 			throw new AppError("Registration catalog value not found.", 404);
@@ -189,10 +201,12 @@ export async function createFestivalSubtypeImpl(
 	festivalId: string,
 	value: unknown,
 	requiredSubtypeId?: unknown,
+	collaborative?: unknown,
 ) {
 	const displayName = requireCatalogDisplayName(value);
 	const normalizedName = divisionNameUniquenessKey(displayName);
 	const parsedRequiredSubtypeId = parseRequiredSubtypeId(requiredSubtypeId);
+	const parsedCollaborative = parseCollaborative(collaborative);
 	try {
 		const existing = (
 			await catalog.listRegistrationCatalogValues(
@@ -211,6 +225,7 @@ export async function createFestivalSubtypeImpl(
 				displayName,
 				normalizedName,
 				requiredSubtypeId: parsedRequiredSubtypeId,
+				collaborative: parsedCollaborative,
 			}));
 		await catalog.associateFestivalClassSubtype({
 			organizationId,
@@ -255,9 +270,11 @@ export async function createCatalogValueImpl(
 	kind: RegistrationCatalogKind,
 	displayNameInput: unknown,
 	requiredSubtypeId?: unknown,
+	collaborative?: unknown,
 ) {
 	const displayName = requireCatalogDisplayName(displayNameInput);
 	const parsedRequiredSubtypeId = parseRequiredSubtypeId(requiredSubtypeId);
+	const parsedCollaborative = parseCollaborative(collaborative);
 	try {
 		return await catalog.createRegistrationCatalogValue({
 			organizationId,
@@ -265,6 +282,7 @@ export async function createCatalogValueImpl(
 			displayName,
 			normalizedName: divisionNameUniquenessKey(displayName),
 			requiredSubtypeId: parsedRequiredSubtypeId,
+			collaborative: parsedCollaborative,
 		});
 	} catch (error) {
 		handleCatalogRepositoryError(error);

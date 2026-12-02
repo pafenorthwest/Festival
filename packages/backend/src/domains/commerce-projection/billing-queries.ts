@@ -76,10 +76,10 @@ export async function queryPaidUnregisteredMismatches(
 			COALESCE(ci.customer_id, cc.customer_id, o.shopify_customer_gid, 'unknown') as customer_id,
 			ci.amount as intent_amount
 		 FROM ${schema}.shopify_order_projections o
-		 LEFT JOIN ${schema}.class_entitlements ce
+		 LEFT JOIN ${schema}.class_registrations ce
 			ON ce.organization_id = o.organization_id
 			AND ce.shopify_order_gid = o.shopify_order_gid
-			AND ce.status = 'confirmed'
+			AND ce.state = 'registered'
 		 LEFT JOIN ${schema}.checkout_intents ci
 			ON ci.organization_id = o.organization_id
 			AND ci.correlation_id = o.correlation_id
@@ -119,14 +119,14 @@ export async function queryRegisteredUnpaidMismatches(
 			ce.shopify_order_gid,
 			ce.paid_amount_cents,
 			ce.paid_currency_code
-		 FROM ${schema}.class_entitlements ce
+		 FROM ${schema}.class_registrations ce
 		 LEFT JOIN ${schema}.shopify_order_projections o
 			ON o.organization_id = ce.organization_id
 			AND o.shopify_order_gid = ce.shopify_order_gid
 		 WHERE ce.organization_id = $1
-		   AND ce.status = 'confirmed'
+		   AND ce.state = 'registered'
 		   AND (o.shopify_order_gid IS NULL OR o.fully_paid_at IS NULL)
-		   AND ce.paid_amount_cents = 0`,
+		   AND COALESCE(ce.paid_amount_cents, 0) = 0`,
 		[organizationId],
 	)) as Array<Record<string, unknown>>;
 
@@ -165,7 +165,7 @@ export async function queryPartialPaymentMismatches(
 				WHEN ce.checkout_intent_line_id IS NOT NULL THEN COALESCE(cil.currency_code, ci.currency_code, 'USD')
 				ELSE COALESCE(ci.currency_code, 'USD')
 			END as expected_currency
-		 FROM ${schema}.class_entitlements ce
+		 FROM ${schema}.class_registrations ce
 		 LEFT JOIN ${schema}.checkout_intents ci
 			ON ci.organization_id = ce.organization_id
 			AND ci.id = ce.checkout_intent_id
@@ -173,7 +173,7 @@ export async function queryPartialPaymentMismatches(
 			ON cil.checkout_intent_id = ce.checkout_intent_id
 			AND cil.id = ce.checkout_intent_line_id
 		 WHERE ce.organization_id = $1
-		   AND ce.status = 'confirmed'
+		   AND ce.state = 'registered'
 		   AND ce.paid_amount_cents > 0
 		   AND (
 		       (ce.checkout_intent_line_id IS NOT NULL AND (cil.id IS NULL OR ci.id IS NULL))

@@ -122,7 +122,11 @@ function handleListFestivalClassSubtypes(
 function handleCreateFestivalClassSubtype(
 	c: ApiContext,
 	organizationService: OrganizationService,
-	payload: { displayName: string; requiredSubtypeId?: string | null },
+	payload: {
+		displayName: string;
+		requiredSubtypeId?: string | null;
+		collaborative?: boolean;
+	},
 ) {
 	return withAdminOrgJson(
 		c,
@@ -132,6 +136,7 @@ function handleCreateFestivalClassSubtype(
 				c.req.param("festivalShortName") ?? "",
 				payload.displayName,
 				payload.requiredSubtypeId,
+				payload.collaborative,
 			),
 		201,
 	);
@@ -234,7 +239,7 @@ function buildSubtypeAndRoomRoutes(options: AdminOrgRoutesOptions) {
 				preCheck: (raw) =>
 					assertAdminOrgAllowedFields(
 						raw,
-						["displayName", "requiredSubtypeId"],
+						["displayName", "requiredSubtypeId", "collaborative"],
 						"Festival class subtype request",
 					),
 			}),

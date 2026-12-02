@@ -123,6 +123,7 @@ export type UpdateFestivalClassInput = v.InferOutput<
 export const CreateClassSubtypeInputSchema = v.strictObject({
 	displayName: nonEmptyText("Display name", 200),
 	requiredSubtypeId: v.optional(v.nullable(v.string())),
+	collaborative: v.optional(v.boolean()),
 });
 
 export const CreateInstrumentInputSchema = v.strictObject({
@@ -133,6 +134,7 @@ export const UpdateClassSubtypeInputSchema = v.strictObject({
 	displayName: v.optional(nonEmptyText("Display name", 200)),
 	isActive: v.optional(v.boolean()),
 	requiredSubtypeId: v.optional(v.nullable(v.string())),
+	collaborative: v.optional(v.boolean()),
 });
 
 export const UpdateInstrumentInputSchema = v.strictObject({

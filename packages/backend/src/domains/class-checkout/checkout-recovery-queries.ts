@@ -99,8 +99,9 @@ export async function checkCompletedOrderOrEntitlementSql(
 				WHERE organization_id = $1 AND correlation_id = $3
 			)
 			OR EXISTS (
-				SELECT 1 FROM ${schema}.class_entitlements
+				SELECT 1 FROM ${schema}.class_registrations
 				WHERE organization_id = $1 AND checkout_intent_id = $2
+					AND (state = 'registered' OR shopify_order_gid IS NOT NULL)
 			)
 			OR EXISTS (
 				SELECT 1 FROM ${schema}.teacher_membership_entitlement_details tmed
@@ -138,9 +139,10 @@ export async function listRecoverableIntentsQuery(
 					AND p.correlation_id = i.correlation_id
 			)
 			AND NOT EXISTS (
-				SELECT 1 FROM ${schema}.class_entitlements ce
+				SELECT 1 FROM ${schema}.class_registrations ce
 				WHERE ce.organization_id = i.organization_id
 					AND ce.checkout_intent_id = i.id
+					AND (ce.state = 'registered' OR ce.shopify_order_gid IS NOT NULL)
 			)
 			AND NOT EXISTS (
 				SELECT 1 FROM ${schema}.teacher_membership_entitlement_details tmed

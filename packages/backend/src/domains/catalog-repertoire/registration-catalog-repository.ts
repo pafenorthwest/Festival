@@ -27,6 +27,7 @@ import {
 import {
 	insertRegistrationCatalogValue,
 	patchRegistrationCatalogValue,
+	patchRegistrationCatalogValueWithDraftGuard,
 	queryActiveFestivalClassByShortName,
 	queryCapacityAuditsList,
 	queryFestivalClassById,
@@ -59,6 +60,7 @@ export interface RegistrationCatalogRepository {
 		displayName: string;
 		normalizedName: string;
 		requiredSubtypeId?: string | null;
+		collaborative?: boolean;
 	}): Promise<RegistrationCatalogValue>;
 	updateRegistrationCatalogValue(input: {
 		organizationId: string;
@@ -68,6 +70,7 @@ export interface RegistrationCatalogRepository {
 		normalizedName?: string;
 		isActive?: boolean;
 		requiredSubtypeId?: string | null;
+		collaborative?: boolean;
 	}): Promise<RegistrationCatalogValue | null>;
 	reorderRegistrationCatalogValues(
 		organizationId: string,
@@ -241,6 +244,7 @@ export class PostgresRegistrationCatalogRepository
 		displayName: string;
 		normalizedName: string;
 		requiredSubtypeId?: string | null;
+		collaborative?: boolean;
 	}): Promise<RegistrationCatalogValue> {
 		await this.ensureReady();
 		return insertRegistrationCatalogValue(sql, this.schema, input);
@@ -254,8 +258,12 @@ export class PostgresRegistrationCatalogRepository
 		normalizedName?: string;
 		isActive?: boolean;
 		requiredSubtypeId?: string | null;
+		collaborative?: boolean;
 	}): Promise<RegistrationCatalogValue | null> {
 		await this.ensureReady();
+		if (input.kind === "class_subtype" && input.collaborative === false) {
+			return patchRegistrationCatalogValueWithDraftGuard(this.schema, input);
+		}
 		return patchRegistrationCatalogValue(sql, this.schema, input);
 	}
 

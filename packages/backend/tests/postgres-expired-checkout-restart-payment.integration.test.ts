@@ -243,7 +243,7 @@ postgresTest(
 			await f.commerce.countConfirmedClassEntitlements("org", "class"),
 		).toBe(1);
 		const grants = await sql.unsafe(
-			`SELECT checkout_intent_id,capacity_at_allocation,placed_count_before_allocation FROM ${f.schema}.class_entitlements`,
+			`SELECT checkout_intent_id,capacity_at_allocation,placed_count_before_allocation FROM ${f.schema}.class_registrations`,
 		);
 		expect(grants).toEqual([
 			{

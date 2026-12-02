@@ -62,8 +62,9 @@ async function eligibleAbandonedCarts(
 				WHERE d.organization_id = i.organization_id AND d.checkout_intent_id = i.id
 			)
 			AND NOT EXISTS (
-				SELECT 1 FROM ${schema}.class_entitlements a WHERE a.organization_id = i.organization_id
+				SELECT 1 FROM ${schema}.class_registrations a WHERE a.organization_id = i.organization_id
 					AND (a.checkout_intent_id = i.id OR a.admitted_cart_reference = i.cart_reference)
+					AND (a.state = 'registered' OR a.shopify_order_gid IS NOT NULL)
 			)
 			AND NOT EXISTS (
 				SELECT 1 FROM ${schema}.class_checkout_execution_events ev

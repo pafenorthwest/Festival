@@ -1,12 +1,12 @@
 import {
-	DropRegistrationBodySchema,
+	DiscardDraftClassRegistrationBodySchema,
 	EvaluateRegistrationEligibilityInputSchema,
 	type ProposedPurchaseLineItem,
 	RegistrationEligibleClassesQuerySchema,
 	RegistrationSearchQuerySchema,
 	RegistrationTeachersQuerySchema,
-	TransferRegistrationBodySchema,
 	UpdateRegistrationMetadataInputSchema,
+	WithdrawClassRegistrationBodySchema,
 } from "@festival/common";
 import { type Context, Hono } from "hono";
 import { getCookie } from "hono/cookie";
@@ -16,8 +16,8 @@ import {
 	CUSTOMER_SESSION_COOKIE,
 	type CustomerAccountService,
 } from "../../customer/customer-account-service.js";
+import type { ClassRegistrationService } from "../../domains/class-registration/index.js";
 import { AppError } from "../../errors/app-error.js";
-import type { DropTransferService } from "../../registration/drop-transfer-service.js";
 import { assertNoBearerPrincipal } from "../customer-auth/customer-auth.routes.js";
 import { resolveRequestOrigin } from "../shared/csrf-guard.js";
 import {
@@ -74,8 +74,8 @@ const CUSTOMER_REGISTRATION_CORE_SECURITY = [
 	customerRegRoute("GET", `${REG_BASE}/class-registrations`, false),
 	customerRegRoute("PATCH", `${REG_ITEM}/metadata`, true),
 	customerRegRoute("PATCH", `${REG_BASE}${REG_ITEM}/metadata`, true),
-	customerRegRoute("POST", `${REG_ITEM}/drop`, true),
-	customerRegRoute("POST", `${REG_ITEM}/transfer`, true),
+	customerRegRoute("POST", `${REG_ITEM}/withdraw`, true),
+	customerRegRoute("POST", `${REG_ITEM}/discard`, true),
 ] as const satisfies readonly CoLocatedRouteSecurity[];
 
 export const CUSTOMER_REGISTRATION_ROUTE_SECURITY = [
@@ -97,14 +97,14 @@ export interface CustomerRegistrationRoutesOptions
 	extends CustomerPendingCheckoutRoutesOptions {
 	customerAccountService?: CustomerAccountService;
 	classCheckoutService?: ClassCheckoutService;
-	dropTransferService?: DropTransferService;
+	classRegistrationService?: ClassRegistrationService;
 }
 
-function requireDropTransferService(
-	service: DropTransferService | undefined,
-): DropTransferService {
+function requireClassRegistrationService(
+	service: ClassRegistrationService | undefined,
+): ClassRegistrationService {
 	if (!service) {
-		throw new AppError("Feature 'drop_and_transfer' is not enabled.", 404);
+		throw new AppError("Class registration service is unavailable.", 503);
 	}
 	return service;
 }
@@ -149,26 +149,23 @@ function handleUpdateRegistrationMetadata(
 	);
 }
 
-interface DropTransferContext {
-	dropService: DropTransferService;
+interface CustomerLifecycleContext {
+	registrationService: ClassRegistrationService;
 	registrationId: string;
 	session: { organizationId: string; customerId: string };
-	entitlement: NonNullable<
-		Awaited<ReturnType<DropTransferService["getEntitlement"]>>
-	>;
 }
-const dropTransferCache = new WeakMap<Request, DropTransferContext>();
+const lifecycleContextCache = new WeakMap<Request, CustomerLifecycleContext>();
 
-async function resolveDropTransferContext(
+async function resolveCustomerLifecycleContext(
 	c: Context<CustomerEnv>,
 	cas?: CustomerAccountService,
-	dts?: DropTransferService,
-): Promise<DropTransferContext> {
-	const cached = dropTransferCache.get(c.req.raw);
+	crs?: ClassRegistrationService,
+): Promise<CustomerLifecycleContext> {
+	const cached = lifecycleContextCache.get(c.req.raw);
 	if (cached) return cached;
 	assertNoBearerPrincipal(c.req.header("Authorization"));
 	const accountService = requireCustomerAccountService(cas);
-	const dropService = requireDropTransferService(dts);
+	const registrationService = requireClassRegistrationService(crs);
 	const registrationId = c.req.param("registrationId") ?? "";
 	const session = await accountService.customerSession(
 		requireSlug(c),
@@ -176,89 +173,57 @@ async function resolveDropTransferContext(
 		c.req.header("X-CSRF-Token"),
 		resolveRequestOrigin(c),
 	);
-	const entitlement = await dropService.getEntitlement(
-		registrationId,
-		session.organizationId,
-	);
-	if (!entitlement || entitlement.parentCustomerId !== session.customerId) {
-		throw new AppError("Registration not found.", 404);
-	}
-	const context = { dropService, registrationId, session, entitlement };
-	dropTransferCache.set(c.req.raw, context);
+	const context = { registrationService, registrationId, session };
+	lifecycleContextCache.set(c.req.raw, context);
 	return context;
 }
 
-async function runDropTransfer(
+async function handleWithdrawRegistration(
 	c: Context<CustomerEnv>,
 	options: CustomerRegistrationRoutesOptions,
-	fn: (
-		ctx: DropTransferContext,
-		body: Record<string, unknown>,
-	) => Promise<unknown>,
+	body: { reason?: string | null },
 ) {
 	try {
-		const ctx = await resolveDropTransferContext(
+		const ctx = await resolveCustomerLifecycleContext(
 			c,
 			options.customerAccountService,
-			options.dropTransferService,
+			options.classRegistrationService,
 		);
-		const body = await readValidJsonOrBody<Record<string, unknown>>(
-			c,
-			"Invalid JSON payload.",
+		return c.json(
+			await ctx.registrationService.withdraw({
+				organizationId: ctx.session.organizationId,
+				registrationId: ctx.registrationId,
+				actor: { actorType: "parent", actorId: ctx.session.customerId },
+				reason: typeof body.reason === "string" ? body.reason : null,
+			}),
 		);
-		return c.json(await fn(ctx, body));
 	} catch (error) {
 		return toJsonError(c, error);
 	}
 }
 
-function handleDropRegistration(
+async function handleDiscardDraftRegistration(
 	c: Context<CustomerEnv>,
 	options: CustomerRegistrationRoutesOptions,
+	body: { reason?: string | null },
 ) {
-	return runDropTransfer(c, options, (ctx, body) => {
-		const requestRefund =
-			body.requestRefund === true || body.issueRefund === true;
-		return ctx.dropService.dropRegistration({
-			classEntitlementId: ctx.registrationId,
-			organizationId: ctx.session.organizationId,
-			festivalId: ctx.entitlement.festivalId,
-			actorUid: ctx.session.customerId,
-			actorRole: "customer",
-			reason: typeof body.reason === "string" ? body.reason : null,
-			requestRefund,
-			issueRefund: requestRefund,
-		});
-	});
-}
-
-function resolveTransferTargetClassId(body: Record<string, unknown>): string {
-	const raw =
-		body.targetFestivalClassId ??
-		body.targetClassId ??
-		body.destinationFestivalClassId;
-	const trimmed = typeof raw === "string" ? raw.trim() : "";
-	if (!trimmed)
-		throw new AppError("Target festival class ID is required.", 400);
-	return trimmed;
-}
-
-function handleTransferRegistration(
-	c: Context<CustomerEnv>,
-	options: CustomerRegistrationRoutesOptions,
-) {
-	return runDropTransfer(c, options, (ctx, body) =>
-		ctx.dropService.transferRegistration({
-			classEntitlementId: ctx.registrationId,
-			targetFestivalClassId: resolveTransferTargetClassId(body),
-			organizationId: ctx.session.organizationId,
-			festivalId: ctx.entitlement.festivalId,
-			sourceFestivalClassId: ctx.entitlement.festivalClassId,
-			actorUid: ctx.session.customerId,
-			actorRole: "customer",
-			reason: typeof body.reason === "string" ? body.reason : null,
-		}),
-	);
+	try {
+		const ctx = await resolveCustomerLifecycleContext(
+			c,
+			options.customerAccountService,
+			options.classRegistrationService,
+		);
+		return c.json(
+			await ctx.registrationService.discardDraft({
+				organizationId: ctx.session.organizationId,
+				registrationId: ctx.registrationId,
+				actor: { actorType: "parent", actorId: ctx.session.customerId },
+				reason: typeof body.reason === "string" ? body.reason : null,
+			}),
+		);
+	} catch (error) {
+		return toJsonError(c, error);
+	}
 }
 
 interface EligibilityContext {
@@ -445,25 +410,28 @@ function buildMetadataRoutes(cas: CustomerAccountService | undefined) {
 		);
 }
 
-function buildDropTransferRoutes(options: CustomerRegistrationRoutesOptions) {
-	const { customerAccountService: cas, dropTransferService: dts } = options;
-	const guardDropTransfer = preValidationGuard<CustomerEnv>(async (c) => {
-		await resolveDropTransferContext(c, cas, dts);
+function buildLifecycleRoutes(options: CustomerRegistrationRoutesOptions) {
+	const { customerAccountService: cas, classRegistrationService: crs } =
+		options;
+	const guardLifecycle = preValidationGuard<CustomerEnv>(async (c) => {
+		await resolveCustomerLifecycleContext(c, cas, crs);
 	});
 	return new Hono<CustomerEnv>()
 		.post(
-			`${REG_ITEM}/drop`,
-			guardDropTransfer,
-			jsonValidator(DropRegistrationBodySchema, { allowEmptyJsonObject: true }),
-			(c) => handleDropRegistration(c, options),
+			`${REG_ITEM}/withdraw`,
+			guardLifecycle,
+			jsonValidator(WithdrawClassRegistrationBodySchema, {
+				allowEmptyJsonObject: true,
+			}),
+			(c) => handleWithdrawRegistration(c, options, c.req.valid("json")),
 		)
 		.post(
-			`${REG_ITEM}/transfer`,
-			guardDropTransfer,
-			jsonValidator(TransferRegistrationBodySchema, {
-				invalidJsonMessage: "Transfer request is invalid.",
+			`${REG_ITEM}/discard`,
+			guardLifecycle,
+			jsonValidator(DiscardDraftClassRegistrationBodySchema, {
+				allowEmptyJsonObject: true,
 			}),
-			(c) => handleTransferRegistration(c, options),
+			(c) => handleDiscardDraftRegistration(c, options, c.req.valid("json")),
 		);
 }
 
@@ -488,5 +456,5 @@ export function buildCustomerRegistrationRoutes(
 			(c) => handleEvaluateEligibility(c, cas, ccs),
 		)
 		.route("/", buildMetadataRoutes(cas))
-		.route("/", buildDropTransferRoutes(options));
+		.route("/", buildLifecycleRoutes(options));
 }

@@ -101,7 +101,6 @@ function createRuntimeEnv(
 		publicOrigin: "https://e2e.festival.example.org",
 		customerSessionIdleDays: 7,
 		customerSessionAbsoluteDays: 30,
-		enableDropTransfer: true,
 	};
 }
 

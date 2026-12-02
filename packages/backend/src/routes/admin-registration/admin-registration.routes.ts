@@ -1,7 +1,8 @@
 import {
-	DropRegistrationBodySchema,
-	PromoteWaitlistBodySchema,
-	TransferRegistrationBodySchema,
+	AdminDiscardDraftClassRegistrationBodySchema,
+	OfferClassRegistrationBodySchema,
+	ReverseOfferClassRegistrationBodySchema,
+	WithdrawClassRegistrationBodySchema,
 } from "@festival/common";
 import { type Context, Hono } from "hono";
 import {
@@ -14,8 +15,8 @@ import {
 	toJsonError,
 } from "../../auth/tenant-context.js";
 import type { AuthVerifier } from "../../auth/types.js";
+import type { ClassRegistrationService } from "../../domains/class-registration/index.js";
 import { AppError } from "../../errors/app-error.js";
-import type { DropTransferService } from "../../registration/drop-transfer-service.js";
 import type { RegistrationChangeRepository } from "../../registration/registration-change-repository.js";
 import type { OrganizationRepository } from "../../repo/organization-repository.js";
 import type { OrganizationService } from "../../services/organization-service.js";
@@ -37,7 +38,7 @@ type AdminEnv = { Variables: Partial<ApiVariables> };
 export interface AdminRegistrationRoutesOptions {
 	organizationService: OrganizationService;
 	authVerifier: AuthVerifier;
-	dropTransferService?: DropTransferService;
+	classRegistrationService?: ClassRegistrationService;
 	registrationChangeRepository?: RegistrationChangeRepository;
 }
 
@@ -57,9 +58,11 @@ const adminActionRoute = (
 	});
 
 export const ADMIN_REGISTRATION_ACTIONS_ROUTE_SECURITY = [
-	adminActionRoute("POST", "/:id/drop"),
-	adminActionRoute("POST", "/:id/transfer"),
 	adminActionRoute("POST", "/:id/promote"),
+	adminActionRoute("POST", "/:id/reverse-offer"),
+	adminActionRoute("POST", "/:id/withdraw"),
+	adminActionRoute("POST", "/:id/discard"),
+	adminActionRoute("GET", "/:id/transitions"),
 	adminActionRoute("GET", "/:id/change-log"),
 ] as const satisfies readonly CoLocatedRouteSecurity[];
 
@@ -73,11 +76,11 @@ export {
 	buildAdminRegistrationCatalogRoutes,
 };
 
-function requireDropTransferService(
-	service: DropTransferService | undefined,
-): DropTransferService {
+function requireClassRegistrationService(
+	service: ClassRegistrationService | undefined,
+): ClassRegistrationService {
 	if (!service) {
-		throw new AppError("Feature 'drop_and_transfer' is not enabled.", 404);
+		throw new AppError("Class registration service is unavailable.", 503);
 	}
 	return service;
 }
@@ -86,7 +89,7 @@ function requireChangeRepository(
 	repo: RegistrationChangeRepository | undefined,
 ): RegistrationChangeRepository {
 	if (!repo) {
-		throw new AppError("Feature 'drop_and_transfer' is not enabled.", 404);
+		throw new AppError("Registration change log is unavailable.", 404);
 	}
 	return repo;
 }
@@ -120,29 +123,25 @@ type ResolvedAdminAction = {
 		Awaited<ReturnType<OrganizationRepository["findFestivalByShortName"]>>
 	>;
 	id: string;
-	service: DropTransferService;
-	entitlement: Awaited<ReturnType<DropTransferService["getEntitlement"]>>;
+	service: ClassRegistrationService;
 };
 
 const RESOLVED_ADMIN_ACTION = new WeakMap<Request, ResolvedAdminAction>();
 
-async function resolveScopedEntitlement(input: {
-	service: DropTransferService;
+async function resolveScopedRegistration(input: {
+	service: ClassRegistrationService;
 	id: string;
 	organizationId: string;
 	festivalId: string;
 }) {
-	const entitlement = await input.service.getEntitlement(
-		input.id,
+	const registration = await input.service.findById(
 		input.organizationId,
+		input.id,
 	);
-	if (
-		!entitlement ||
-		(entitlement.festivalId && entitlement.festivalId !== input.festivalId)
-	) {
+	if (!registration || registration.festivalId !== input.festivalId) {
 		throw new AppError("Registration not found.", 404);
 	}
-	return entitlement;
+	return registration;
 }
 
 async function resolveAndCacheAdminAction(
@@ -155,108 +154,22 @@ async function resolveAndCacheAdminAction(
 		c,
 		options.organizationService.repository,
 	);
-	const service = requireDropTransferService(options.dropTransferService);
-	const entitlement = await resolveScopedEntitlement({
+	const service = requireClassRegistrationService(
+		options.classRegistrationService,
+	);
+	await resolveScopedRegistration({
 		service,
 		id,
 		organizationId: tenant.organization.id,
 		festivalId: festival.id,
 	});
-	const resolved = { tenant, festival, id, service, entitlement };
+	const resolved = { tenant, festival, id, service };
 	RESOLVED_ADMIN_ACTION.set(c.req.raw, resolved);
 	return resolved;
 }
 
-function extractTargetFestivalClassId(body: {
-	targetFestivalClassId?: string;
-	targetClassId?: string;
-	destinationFestivalClassId?: string;
-}): string {
-	const target =
-		body.targetFestivalClassId?.trim() ||
-		body.targetClassId?.trim() ||
-		body.destinationFestivalClassId?.trim() ||
-		"";
-	if (!target) {
-		throw new AppError("Target festival class ID is required.", 400);
-	}
-	return target;
-}
-
-async function handleAdminDropRegistration(
-	c: Context<AdminEnv>,
-	options: AdminRegistrationRoutesOptions,
-	body: {
-		requestRefund?: boolean;
-		issueRefund?: boolean;
-		refund?: boolean;
-		refundAmountCents?: number;
-		amountCents?: number;
-		reason?: string | null;
-		refundReason?: string | null;
-	},
-) {
-	try {
-		const { tenant, festival, id, service } = await resolveAndCacheAdminAction(
-			c,
-			options,
-		);
-		const actor = getRequiredIdentity(c);
-		const requestRefund =
-			body.requestRefund === true ||
-			body.issueRefund === true ||
-			body.refund === true;
-		const refundAmountCents = body.refundAmountCents ?? body.amountCents;
-		return c.json(
-			await service.dropRegistration({
-				classEntitlementId: id,
-				organizationId: tenant.organization.id,
-				festivalId: festival.id,
-				actorUid: actor.uid,
-				actorRole: "admin",
-				reason: typeof body.reason === "string" ? body.reason : null,
-				requestRefund,
-				issueRefund: requestRefund,
-				refundAmountCents,
-				refundReason:
-					typeof body.refundReason === "string" ? body.refundReason : undefined,
-			}),
-		);
-	} catch (error) {
-		return toJsonError(c, error);
-	}
-}
-
-async function handleAdminTransferRegistration(
-	c: Context<AdminEnv>,
-	options: AdminRegistrationRoutesOptions,
-	body: {
-		targetFestivalClassId?: string;
-		targetClassId?: string;
-		destinationFestivalClassId?: string;
-		reason?: string | null;
-	},
-) {
-	try {
-		const { tenant, festival, id, service, entitlement } =
-			await resolveAndCacheAdminAction(c, options);
-		const actor = getRequiredIdentity(c);
-		const targetFestivalClassId = extractTargetFestivalClassId(body);
-		return c.json(
-			await service.transferRegistration({
-				classEntitlementId: id,
-				targetFestivalClassId,
-				organizationId: tenant.organization.id,
-				festivalId: festival.id,
-				sourceFestivalClassId: entitlement?.festivalClassId ?? "",
-				actorUid: actor.uid,
-				actorRole: "admin",
-				reason: typeof body.reason === "string" ? body.reason : null,
-			}),
-		);
-	} catch (error) {
-		return toJsonError(c, error);
-	}
+function normalizeOptionalReason(reason?: string | null): string | null {
+	return typeof reason === "string" ? reason : null;
 }
 
 async function handleAdminPromoteRegistration(
@@ -265,21 +178,110 @@ async function handleAdminPromoteRegistration(
 	body: { reason?: string | null },
 ) {
 	try {
-		const { tenant, festival, id, service } = await resolveAndCacheAdminAction(
+		const { tenant, id, service } = await resolveAndCacheAdminAction(
 			c,
 			options,
 		);
 		const actor = getRequiredIdentity(c);
 		return c.json(
-			await service.promoteRegistration({
-				classEntitlementId: id,
+			await service.offerWaitlistRegistration({
 				organizationId: tenant.organization.id,
-				festivalId: festival.id,
-				actorUid: actor.uid,
-				actorRole: "admin",
-				reason: typeof body.reason === "string" ? body.reason : null,
+				registrationId: id,
+				actor: { actorType: "admin", actorId: actor.uid },
+				reason: normalizeOptionalReason(body.reason),
 			}),
 		);
+	} catch (error) {
+		return toJsonError(c, error);
+	}
+}
+
+async function handleAdminReverseOffer(
+	c: Context<AdminEnv>,
+	options: AdminRegistrationRoutesOptions,
+	body: { reason?: string | null },
+) {
+	try {
+		const { tenant, id, service } = await resolveAndCacheAdminAction(
+			c,
+			options,
+		);
+		const actor = getRequiredIdentity(c);
+		return c.json(
+			await service.reverseOffer({
+				organizationId: tenant.organization.id,
+				registrationId: id,
+				actor: { actorType: "admin", actorId: actor.uid },
+				reason: normalizeOptionalReason(body.reason),
+			}),
+		);
+	} catch (error) {
+		return toJsonError(c, error);
+	}
+}
+
+async function handleAdminWithdrawRegistration(
+	c: Context<AdminEnv>,
+	options: AdminRegistrationRoutesOptions,
+	body: { reason?: string | null },
+) {
+	try {
+		const { tenant, id, service } = await resolveAndCacheAdminAction(
+			c,
+			options,
+		);
+		const actor = getRequiredIdentity(c);
+		return c.json(
+			await service.withdraw({
+				organizationId: tenant.organization.id,
+				registrationId: id,
+				actor: { actorType: "admin", actorId: actor.uid },
+				reason: normalizeOptionalReason(body.reason),
+			}),
+		);
+	} catch (error) {
+		return toJsonError(c, error);
+	}
+}
+
+async function handleAdminDiscardDraft(
+	c: Context<AdminEnv>,
+	options: AdminRegistrationRoutesOptions,
+	body: { reason: string },
+) {
+	try {
+		const { tenant, id, service } = await resolveAndCacheAdminAction(
+			c,
+			options,
+		);
+		const actor = getRequiredIdentity(c);
+		return c.json(
+			await service.discardDraft({
+				organizationId: tenant.organization.id,
+				registrationId: id,
+				actor: { actorType: "admin", actorId: actor.uid },
+				reason: body.reason,
+			}),
+		);
+	} catch (error) {
+		return toJsonError(c, error);
+	}
+}
+
+async function handleAdminListTransitions(
+	c: Context<AdminEnv>,
+	options: AdminRegistrationRoutesOptions,
+) {
+	try {
+		const { tenant, id, service } = await resolveAndCacheAdminAction(
+			c,
+			options,
+		);
+		const transitions = await service.listTransitions(
+			tenant.organization.id,
+			id,
+		);
+		return c.json({ transitions });
 	} catch (error) {
 		return toJsonError(c, error);
 	}
@@ -290,22 +292,11 @@ async function handleAdminGetChangeLog(
 	options: AdminRegistrationRoutesOptions,
 ) {
 	try {
-		const { tenant, festival, id } = await resolveFestivalForRegistration(
+		const { tenant, id } = await resolveFestivalForRegistration(
 			c,
 			options.organizationService.repository,
 		);
-		if (options.dropTransferService) {
-			await resolveScopedEntitlement({
-				service: options.dropTransferService,
-				id,
-				organizationId: tenant.organization.id,
-				festivalId: festival.id,
-			});
-		}
-		const repo = requireChangeRepository(
-			options.registrationChangeRepository ??
-				options.dropTransferService?.changeRepository,
-		);
+		const repo = requireChangeRepository(options.registrationChangeRepository);
 		const changeLogs = await repo.listChangeLogsForEntitlement(
 			tenant.organization.id,
 			id,
@@ -328,34 +319,49 @@ export function buildAdminRegistrationActionsRoutes(
 
 	return new Hono<AdminEnv>()
 		.post(
-			`${REG_BASE}/:id/drop`,
-			auth,
-			tenant,
-			admin,
-			guardAction,
-			jsonValidator(DropRegistrationBodySchema, { allowEmptyJsonObject: true }),
-			(c) => handleAdminDropRegistration(c, options, c.req.valid("json")),
-		)
-		.post(
-			`${REG_BASE}/:id/transfer`,
-			auth,
-			tenant,
-			admin,
-			guardAction,
-			jsonValidator(TransferRegistrationBodySchema, {
-				invalidJsonMessage: "Transfer request is invalid.",
-				fallbackErrorMessage: "Transfer request is invalid.",
-			}),
-			(c) => handleAdminTransferRegistration(c, options, c.req.valid("json")),
-		)
-		.post(
 			`${REG_BASE}/:id/promote`,
 			auth,
 			tenant,
 			admin,
 			guardAction,
-			jsonValidator(PromoteWaitlistBodySchema, { allowEmptyJsonObject: true }),
+			jsonValidator(OfferClassRegistrationBodySchema, {
+				allowEmptyJsonObject: true,
+			}),
 			(c) => handleAdminPromoteRegistration(c, options, c.req.valid("json")),
+		)
+		.post(
+			`${REG_BASE}/:id/reverse-offer`,
+			auth,
+			tenant,
+			admin,
+			guardAction,
+			jsonValidator(ReverseOfferClassRegistrationBodySchema, {
+				allowEmptyJsonObject: true,
+			}),
+			(c) => handleAdminReverseOffer(c, options, c.req.valid("json")),
+		)
+		.post(
+			`${REG_BASE}/:id/withdraw`,
+			auth,
+			tenant,
+			admin,
+			guardAction,
+			jsonValidator(WithdrawClassRegistrationBodySchema, {
+				allowEmptyJsonObject: true,
+			}),
+			(c) => handleAdminWithdrawRegistration(c, options, c.req.valid("json")),
+		)
+		.post(
+			`${REG_BASE}/:id/discard`,
+			auth,
+			tenant,
+			admin,
+			guardAction,
+			jsonValidator(AdminDiscardDraftClassRegistrationBodySchema),
+			(c) => handleAdminDiscardDraft(c, options, c.req.valid("json")),
+		)
+		.get(`${REG_BASE}/:id/transitions`, auth, tenant, admin, (c) =>
+			handleAdminListTransitions(c, options),
 		)
 		.get(`${REG_BASE}/:id/change-log`, auth, tenant, admin, (c) =>
 			handleAdminGetChangeLog(c, options),

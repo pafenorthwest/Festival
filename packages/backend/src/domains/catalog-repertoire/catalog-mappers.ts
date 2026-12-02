@@ -99,6 +99,7 @@ export interface RegistrationCatalogRow {
 	is_active: boolean;
 	display_order: number;
 	required_subtype_id: string | null;
+	collaborative: boolean;
 	created_at: Date | string;
 	updated_at: Date | string;
 }
@@ -230,6 +231,7 @@ export function mapRegistrationCatalogValue(
 		isActive: row.is_active,
 		displayOrder: Number(row.display_order),
 		requiredSubtypeId: row.required_subtype_id,
+		collaborative: Boolean(row.collaborative),
 		createdAtIso: toIso(row.created_at),
 		updatedAtIso: toIso(row.updated_at),
 	};

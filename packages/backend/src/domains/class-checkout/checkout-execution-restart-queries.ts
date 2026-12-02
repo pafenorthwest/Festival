@@ -125,9 +125,10 @@ async function evaluateRestartCandidateTx(
 					AND projection.correlation_id = intent.correlation_id
 			)
 			OR EXISTS (
-				SELECT 1 FROM ${schema}.class_entitlements entitlement
+				SELECT 1 FROM ${schema}.class_registrations entitlement
 				WHERE entitlement.organization_id = intent.organization_id
 					AND entitlement.checkout_intent_id = intent.id
+					AND (entitlement.state = 'registered' OR entitlement.shopify_order_gid IS NOT NULL)
 			) AS payment_observed
 		FROM ${schema}.checkout_intents intent
 		WHERE intent.organization_id = $1
@@ -200,9 +201,10 @@ async function isReplacementIntentClosedQuery(
 						AND projection.correlation_id = intent.correlation_id
 				)
 				OR EXISTS (
-					SELECT 1 FROM ${schema}.class_entitlements entitlement
+					SELECT 1 FROM ${schema}.class_registrations entitlement
 					WHERE entitlement.organization_id = intent.organization_id
 						AND entitlement.checkout_intent_id = intent.id
+						AND (entitlement.state = 'registered' OR entitlement.shopify_order_gid IS NOT NULL)
 				)
 			)
 		LIMIT 1`,

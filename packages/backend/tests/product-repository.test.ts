@@ -73,7 +73,9 @@ describe("product repository", () => {
 		expect(source).not.toContain("schema.entitlement_grants");
 		expect(source).toContain("shopify_order_line_gid TEXT NOT NULL UNIQUE");
 		expect(source).toContain("CHECK (ends_on > starts_on)");
-		expect(source).not.toMatch(/ALTER TABLE|entitlement_period/);
+		expect(source).not.toMatch(
+			/ALTER TABLE(?!\s+\S+\s+ADD CONSTRAINT\s+\w+\s+FOREIGN KEY\b)|entitlement_period/,
+		);
 	});
 
 	integrationTest(

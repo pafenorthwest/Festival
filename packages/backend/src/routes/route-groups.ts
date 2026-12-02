@@ -288,8 +288,7 @@ export function buildRegistrationGroupRoutes(options: ApiRouterOptions) {
 	const {
 		organizationService,
 		authVerifier,
-		dropTransferService,
-		enableDropTransfer,
+		classRegistrationService,
 		registrationChangeRepository,
 		waitlistService,
 		customerAccountService,
@@ -297,8 +296,6 @@ export function buildRegistrationGroupRoutes(options: ApiRouterOptions) {
 		pendingClassCheckoutService,
 	} = options;
 	const repository = organizationService.repository;
-	const dropTransferEnabled =
-		enableDropTransfer ?? Boolean(dropTransferService);
 
 	return new Hono<ApiEnv>()
 		.route(
@@ -306,10 +303,8 @@ export function buildRegistrationGroupRoutes(options: ApiRouterOptions) {
 			buildAdminRegistrationActionsRoutes({
 				organizationService,
 				authVerifier,
-				dropTransferService,
-				registrationChangeRepository: dropTransferEnabled
-					? registrationChangeRepository
-					: undefined,
+				classRegistrationService,
+				registrationChangeRepository,
 			}),
 		)
 		.route(
@@ -326,7 +321,7 @@ export function buildRegistrationGroupRoutes(options: ApiRouterOptions) {
 				customerAccountService,
 				classCheckoutService,
 				pendingClassCheckoutService,
-				dropTransferService,
+				classRegistrationService,
 			}),
 		)
 		.route(

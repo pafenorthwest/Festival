@@ -450,6 +450,7 @@ describe("BillingRepository - PostgresBillingRepository", () => {
 					const classId = randomUUID();
 					const customerId = randomUUID();
 					const childId = randomUUID();
+					const childId2 = randomUUID();
 					const partialIntentId = randomUUID();
 					const unpaidIntentId = randomUUID();
 					const paidUnregIntentId = randomUUID();
@@ -459,7 +460,7 @@ describe("BillingRepository - PostgresBillingRepository", () => {
 					await sql`INSERT INTO ${sql(`${schema}.registration_catalog_values`)} (id, organization_id, kind, display_name, normalized_name, display_order) VALUES (${subtypeId}, ${orgId}, 'class_subtype', 'Classical', 'classical', 0)`;
 					await sql`INSERT INTO ${sql(`${schema}.festivals`)} (id, organization_id, code, short_name, is_primary, name, start_date, end_date) VALUES (${festivalId}, ${orgId}, 'FEST', 'fest', TRUE, 'Festival', '2027-01-01', '2027-01-02')`;
 					await sql`INSERT INTO ${sql(`${schema}.festival_customers`)} (id, organization_id, shopify_customer_gid, created_at, updated_at) VALUES (${customerId}, ${orgId}, 'gid://shopify/Customer/9', NOW(), NOW())`;
-					await sql`INSERT INTO ${sql(`${schema}.festival_children`)} (id, organization_id, parent_customer_id, display_name, created_at) VALUES (${childId}, ${orgId}, ${customerId}, 'Child M', NOW())`;
+					await sql`INSERT INTO ${sql(`${schema}.festival_children`)} (id, organization_id, parent_customer_id, display_name, created_at) VALUES (${childId}, ${orgId}, ${customerId}, 'Child M', NOW()), (${childId2}, ${orgId}, ${customerId}, 'Child M2', NOW())`;
 					await sql`INSERT INTO ${sql(`${schema}.festival_class_configurations`)} (id, organization_id, festival_id, display_name, class_subtype_id, division_id, minimum_age, maximum_age, price, maximum_performance_pieces, performance_minutes, capacity, shopify_product_gid, shopify_variant_gid) VALUES (${classId}, ${orgId}, ${festivalId}, 'Class M', ${subtypeId}, ${divisionId}, 5, 18, '50.00', 2, 10, 20, 'gid://shopify/Product/m', 'gid://shopify/ProductVariant/m')`;
 
 					await sql.unsafe(
@@ -470,7 +471,7 @@ describe("BillingRepository - PostgresBillingRepository", () => {
 						`INSERT INTO ${schema}.checkout_intents (id, correlation_id, organization_id, customer_id, session_id, idempotency_key, intent_type, festival_class_id, child_id, shopify_product_gid, shopify_variant_gid, amount, currency_code, cart_reference, status, expires_at) VALUES
 						 ($1, 'corr-paid-unreg', $4, $5, 's', 'k1', 'class_entry', $6, $7, 'gid://shopify/Product/m', 'gid://shopify/ProductVariant/m', '50.00', 'USD', 'cart-m', 'checkout_started', NOW() + INTERVAL '1 hour'),
 						 ($2, 'corr-unpaid', $4, $5, 's', 'k2', 'class_entry', $6, $7, 'gid://shopify/Product/m', 'gid://shopify/ProductVariant/m', '50.00', 'USD', NULL, 'checkout_started', NOW() + INTERVAL '1 hour'),
-						 ($3, 'corr-partial', $4, $5, 's', 'k3', 'class_entry', $6, $7, 'gid://shopify/Product/m', 'gid://shopify/ProductVariant/m', '50.00', 'USD', NULL, 'checkout_started', NOW() + INTERVAL '1 hour')`,
+						 ($3, 'corr-partial', $4, $5, 's', 'k3', 'class_entry', $6, $8, 'gid://shopify/Product/m', 'gid://shopify/ProductVariant/m', '50.00', 'USD', NULL, 'checkout_started', NOW() + INTERVAL '1 hour')`,
 						[
 							paidUnregIntentId,
 							unpaidIntentId,
@@ -479,6 +480,7 @@ describe("BillingRepository - PostgresBillingRepository", () => {
 							customerId,
 							classId,
 							childId,
+							childId2,
 						],
 					);
 					// 1) paid_unregistered: paid projection with no entitlement
@@ -489,11 +491,11 @@ describe("BillingRepository - PostgresBillingRepository", () => {
 						 ($1, 'gid://shopify/Order/partial', 'gid://shopify/Customer/9', 'corr-partial', NOW(), 'USD', NOW(), NOW())`,
 						[orgId],
 					);
-					// 3) registered_unpaid: confirmed entitlement with paid_amount_cents = 0 and no paid order
+					// 3) registered_unpaid: confirmed registration with paid_amount_cents = 0 and no paid order
 					await sql.unsafe(
-						`INSERT INTO ${schema}.class_entitlements (id, organization_id, festival_id, festival_class_id, parent_customer_id, child_id, checkout_intent_id, shopify_order_gid, shopify_order_line_gid, paid_amount_cents, paid_currency_code, status) VALUES
-						 ($1, $3, $4, $5, $6, $7, $8, 'gid://shopify/Order/unpaid', 'gid://shopify/LineItem/unpaid-1', 0, 'USD', 'confirmed'),
-						 ($2, $3, $4, $5, $6, $7, $9, 'gid://shopify/Order/partial', 'gid://shopify/LineItem/partial-1', 3000, 'USD', 'confirmed')`,
+						`INSERT INTO ${schema}.class_registrations (id, organization_id, festival_id, festival_class_id, parent_customer_id, child_id, checkout_intent_id, shopify_order_gid, shopify_order_line_gid, paid_amount_cents, paid_currency_code, state) VALUES
+						 ($1, $3, $4, $5, $6, $7, $9, 'gid://shopify/Order/unpaid', 'gid://shopify/LineItem/unpaid-1', 0, 'USD', 'registered'),
+						 ($2, $3, $4, $5, $6, $8, $10, 'gid://shopify/Order/partial', 'gid://shopify/LineItem/partial-1', 3000, 'USD', 'registered')`,
 						[
 							randomUUID(),
 							randomUUID(),
@@ -502,6 +504,7 @@ describe("BillingRepository - PostgresBillingRepository", () => {
 							classId,
 							customerId,
 							childId,
+							childId2,
 							unpaidIntentId,
 							partialIntentId,
 						],

@@ -32,7 +32,9 @@ describe("PostgresCheckoutRepository", () => {
 			"CREATE UNIQUE INDEX IF NOT EXISTS checkout_intents_scope_key ON schema.checkout_intents(organization_id, customer_id, session_id, idempotency_key)",
 		);
 		expect(value).toContain("'checkout_started', 'failed'");
-		expect(value).not.toContain("ALTER TABLE");
+		expect(value).not.toMatch(
+			/ALTER TABLE(?!\s+\S+\s+ADD CONSTRAINT\s+\w+\s+FOREIGN KEY\b)/,
+		);
 	});
 
 	it("serializes local processing intent checks without holding the transaction across Shopify", async () => {

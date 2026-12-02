@@ -143,7 +143,7 @@ async function checkExistingOrderDecisionReplay(
 	const existingClasses = await Promise.all(
 		classEntitlementInputs.map(async (item) => {
 			const rows = (await tx.unsafe(
-				`SELECT ${CLASS_ENTITLEMENT_COLUMNS} FROM ${schema}.class_entitlements WHERE organization_id = $1 AND shopify_order_line_gid = $2 FOR UPDATE`,
+				`SELECT ${CLASS_ENTITLEMENT_COLUMNS} FROM ${schema}.class_registrations WHERE organization_id = $1 AND shopify_order_line_gid = $2 FOR UPDATE`,
 				[input.decision.organizationId, item.shopifyOrderLineGid],
 			)) as Array<Record<string, unknown>>;
 			if (!rows[0]) return null;

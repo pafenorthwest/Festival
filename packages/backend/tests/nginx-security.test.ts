@@ -300,6 +300,37 @@ describe("repository nginx security policy", () => {
 					(node) => node.name === "return" && node.args[0] === "404",
 				),
 			).toBe(true);
+			for (const retiredPath of [
+				"/api/organizations/festival/festivals/spring/registrations/reg-1/drop",
+				"/api/organizations/festival/festivals/spring/registrations/reg-1/transfer",
+				"/api/organizations/festival/customer/class-registrations/reg-1/drop",
+				"/api/organizations/festival/customer/class-registrations/reg-1/transfer",
+			]) {
+				expect(proxiesRoute(locations, "POST", retiredPath)).toBe(false);
+				expect(
+					selectLocation(locations, retiredPath)?.children?.some(
+						(node) => node.name === "return" && node.args[0] === "404",
+					),
+				).toBe(true);
+			}
+			for (const adminGetPath of [
+				"/api/organizations/festival/festivals/spring/registrations/reg-1/change-log",
+				"/api/organizations/festival/festivals/spring/registrations/reg-1/transitions",
+			]) {
+				expect(proxiesRoute(locations, "GET", adminGetPath)).toBe(true);
+				expect(proxiesRoute(locations, "POST", adminGetPath)).toBe(false);
+			}
+			for (const postPath of [
+				"/api/organizations/festival/festivals/spring/registrations/reg-1/promote",
+				"/api/organizations/festival/festivals/spring/registrations/reg-1/reverse-offer",
+				"/api/organizations/festival/festivals/spring/registrations/reg-1/withdraw",
+				"/api/organizations/festival/festivals/spring/registrations/reg-1/discard",
+				"/api/organizations/festival/customer/class-registrations/reg-1/withdraw",
+				"/api/organizations/festival/customer/class-registrations/reg-1/discard",
+			]) {
+				expect(proxiesRoute(locations, "POST", postPath)).toBe(true);
+				expect(proxiesRoute(locations, "GET", postPath)).toBe(false);
+			}
 		}
 	});
 

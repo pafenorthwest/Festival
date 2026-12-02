@@ -50,10 +50,19 @@ async function fixture() {
 				integrationVersion: 1,
 				expiresAtIso,
 			});
-		const place = async (runner: Runner, id: string, classId = "class-a") => {
+		const place = async (
+			runner: Runner,
+			id: string,
+			classId = "class-a",
+			childId = "child",
+		) => {
 			await runner.unsafe(
-				`INSERT INTO ${schema}.class_entitlements (id, organization_id, festival_id, festival_class_id, parent_customer_id, child_id, checkout_intent_id, shopify_order_gid, shopify_order_line_gid, paid_amount_cents, paid_currency_code, status) VALUES ($1, 'org', 'festival', $2, 'parent', 'child', $1, $1, $1, 5000, 'USD', 'confirmed')`,
-				[id, classId],
+				`INSERT INTO ${schema}.festival_children (id, organization_id, parent_customer_id, display_name, created_at) VALUES ($1, 'org', 'parent', $1, NOW()) ON CONFLICT DO NOTHING`,
+				[childId],
+			);
+			await runner.unsafe(
+				`INSERT INTO ${schema}.class_registrations (id, organization_id, festival_id, festival_class_id, parent_customer_id, child_id, checkout_intent_id, shopify_order_gid, shopify_order_line_gid, paid_amount_cents, paid_currency_code, state, registered_at) VALUES ($1, 'org', 'festival', $2, 'parent', $3, $1, $1, $1, 5000, 'USD', 'registered', NOW())`,
+				[id, classId, childId],
 			);
 		};
 		const persisted = async (id: string) => {
@@ -98,7 +107,7 @@ postgresTest(
 			await f.place(sql, "other-class", "class-b");
 			await f.place(sql, "cancelled");
 			await sql.unsafe(
-				`UPDATE ${f.schema}.class_entitlements SET status = 'cancelled' WHERE id = 'cancelled'`,
+				`UPDATE ${f.schema}.class_registrations SET state = 'withdrawn', withdrawn_at = NOW() WHERE id = 'cancelled'`,
 			);
 			await transaction.unsafe("BEGIN");
 			await f.place(transaction, "uncommitted");
@@ -418,10 +427,10 @@ postgresTest(
 			const first = await f.attach("first");
 			const second = await f.attach("second");
 			expect(first.reference).not.toBe(second.reference);
-			await f.place(sql, "first");
-			await f.place(sql, "second");
+			await f.place(sql, "first", "class-a", "child");
+			await f.place(sql, "second", "class-a", "child-2");
 			const rows = await sql.unsafe(
-				`SELECT COUNT(*)::int AS count FROM ${f.schema}.class_entitlements WHERE status = 'confirmed'`,
+				`SELECT COUNT(*)::int AS count FROM ${f.schema}.class_registrations WHERE state = 'registered'`,
 			);
 			expect(rows[0]?.count).toBe(2);
 			await f.intent("third");

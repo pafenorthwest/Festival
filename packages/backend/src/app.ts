@@ -48,8 +48,11 @@ import type { CustomerAvailabilityRepository } from "./customer/customer-availab
 import type { CustomerAvailabilityService } from "./customer/customer-availability-service.js";
 import type { RepertoireService } from "./domains/catalog-repertoire/index.js";
 import type { PendingClassCheckoutService } from "./domains/class-checkout/pending-class-checkout-service.js";
+import type {
+	ClassRegistrationRepository,
+	ClassRegistrationService,
+} from "./domains/class-registration/index.js";
 import { DomainCacheInvalidator } from "./lib/domain-cache-invalidator.js";
-import type { DropTransferService } from "./registration/drop-transfer-service.js";
 import type { RegistrationChangeRepository } from "./registration/registration-change-repository.js";
 import type { RepertoireRepository } from "./repertoire/index.js";
 import type { AppUserRepository } from "./repo/app-user-repository.js";
@@ -94,7 +97,8 @@ export interface CreateAppOptions {
 	checkoutRecoveryService?: CheckoutRecoveryService;
 	customClaimsWriter?: CustomClaimsWriter;
 	firebaseClaimsReconciliationService?: FirebaseClaimsReconciliationService;
-	dropTransferService?: DropTransferService;
+	classRegistrationRepository?: ClassRegistrationRepository;
+	classRegistrationService?: ClassRegistrationService;
 	registrationChangeRepository?: RegistrationChangeRepository;
 	classEntitlementRepository?: ClassEntitlementRepository;
 	billingRepository?: BillingRepository;
@@ -175,12 +179,10 @@ async function composeAppDependencies(
 	});
 	const classCheckout = createClassCheckoutComposition({
 		options,
-		env,
 		repositories: checkoutRepos,
 		repository: tenantOrg.repository,
 		customerAccountRepository: customerIdentity.customerAccountRepository,
 		commerceRepository: commerceProjection.commerceRepository,
-		classEntitlementRepository: commerceProjection.classEntitlementRepository,
 		repertoireRepository: catalogRepertoire.repertoireRepository,
 		secretKeyring: commerceProjection.secretKeyring,
 		publicMembershipProductService:

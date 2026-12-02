@@ -59,17 +59,17 @@ for (const Repository of [
 						`INSERT INTO ${schema}.checkout_intents (id, correlation_id, organization_id, customer_id, session_id, idempotency_key, intent_type, shopify_product_gid, shopify_variant_gid, amount, currency_code, status, expires_at) VALUES ($1 || '-intent', $1 || '-correlation', $1, $1 || '-parent', $1 || '-session', $1 || '-key', 'class_entry', $1 || '-product', $1 || '-variant', '50.00', 'USD', 'approved', NOW() + INTERVAL '1 hour')`,
 						[org],
 					);
-					for (const [classId, child, status] of [
-						["a", "a", "confirmed"],
-						["a", "b", "confirmed"],
-						["b", "a", "waitlisted"],
-						["b", "b", "confirmed"],
-						["a", "c", "confirmed"],
-						["c", "a", "confirmed"],
+					for (const [classId, child, state] of [
+						["a", "a", "registered"],
+						["a", "b", "registered"],
+						["b", "a", "waitlist"],
+						["b", "b", "registered"],
+						["a", "c", "registered"],
+						["c", "a", "registered"],
 					]) {
 						await sql.unsafe(
-							`INSERT INTO ${schema}.class_entitlements (id, organization_id, festival_id, festival_class_id, parent_customer_id, child_id, checkout_intent_id, shopify_order_gid, shopify_order_line_gid, paid_amount_cents, paid_currency_code, status) VALUES ($1 || '-' || $2 || $3, $1, $1 || CASE WHEN $2 = 'c' THEN '-other-festival' ELSE '-festival' END, $1 || '-class-' || $2, $1 || CASE WHEN $3 = 'c' THEN '-other-parent' ELSE '-parent' END, $1 || '-child-' || $3, $1 || '-intent', $1 || '-order', $1 || '-line-' || $2 || $3, 5000, 'USD', $4)`,
-							[org, classId, child, status],
+							`INSERT INTO ${schema}.class_registrations (id, organization_id, festival_id, festival_class_id, parent_customer_id, child_id, checkout_intent_id, shopify_order_gid, shopify_order_line_gid, paid_amount_cents, paid_currency_code, state, registered_at, queued_at) VALUES ($1 || '-' || $2 || $3, $1, $1 || CASE WHEN $2 = 'c' THEN '-other-festival' ELSE '-festival' END, $1 || '-class-' || $2, $1 || CASE WHEN $3 = 'c' THEN '-other-parent' ELSE '-parent' END, $1 || '-child-' || $3, $1 || '-intent', $1 || '-order', $1 || '-line-' || $2 || $3, 5000, 'USD', $4, CASE WHEN $4 = 'registered' THEN NOW() ELSE NULL END, CASE WHEN $4 = 'waitlist' THEN NOW() ELSE NULL END)`,
+							[org, classId, child, state],
 						);
 					}
 				}

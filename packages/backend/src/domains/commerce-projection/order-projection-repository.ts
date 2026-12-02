@@ -177,7 +177,7 @@ export class PostgresOrderProjectionRepository
 			this.findClassByLineFn ??
 			(async (organizationId: string, shopifyOrderLineGid: string) => {
 				const rows = (await sql.unsafe(
-					`SELECT ${CLASS_ENTITLEMENT_COLUMNS} FROM ${this.schema}.class_entitlements WHERE organization_id = $1 AND shopify_order_line_gid = $2`,
+					`SELECT ${CLASS_ENTITLEMENT_COLUMNS} FROM ${this.schema}.class_registrations WHERE organization_id = $1 AND shopify_order_line_gid = $2`,
 					[organizationId, shopifyOrderLineGid],
 				)) as Array<Record<string, unknown>>;
 				return rows[0] ? classEntitlementFromRow(rows[0]) : null;

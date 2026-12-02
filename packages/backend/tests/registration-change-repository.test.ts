@@ -41,6 +41,7 @@ async function setupFixture() {
 			id, organization_id, parent_customer_id, display_name, created_at
 		) VALUES
 			('child-1', 'org-1', 'cust-1', 'Child 1', NOW()),
+			('child-1b', 'org-1', 'cust-1', 'Child 1b', NOW()),
 			('child-2', 'org-2', 'cust-2', 'Child 2', NOW());
 		INSERT INTO ${schema}.festival_class_configurations (
 			id, organization_id, festival_id, display_name, class_subtype_id,
@@ -57,14 +58,14 @@ async function setupFixture() {
 		) VALUES
 			('int-1', 'corr-1', 'org-1', 'cust-1', 's1', 'k1', 'class_entry', 'cls-1', 'child-1', 'p1', 'v1', '50.00', 'USD', 'approved', NOW()),
 			('int-2', 'corr-2', 'org-2', 'cust-2', 's2', 'k2', 'class_entry', 'cls-2', 'child-2', 'p2', 'v2', '50.00', 'USD', 'approved', NOW());
-		INSERT INTO ${schema}.class_entitlements (
+		INSERT INTO ${schema}.class_registrations (
 			id, organization_id, festival_id, festival_class_id, parent_customer_id,
 			child_id, checkout_intent_id, shopify_order_gid, shopify_order_line_gid,
-			paid_amount_cents, paid_currency_code, status
+			paid_amount_cents, paid_currency_code, state
 		) VALUES
-			('ent-1', 'org-1', 'fest-1', 'cls-1', 'cust-1', 'child-1', 'int-1', 'o1', 'l1', 5000, 'USD', 'confirmed'),
-			('ent-2', 'org-1', 'fest-1', 'cls-1', 'cust-1', 'child-1', 'int-1', 'o1', 'l2', 5000, 'USD', 'confirmed'),
-			('ent-3', 'org-2', 'fest-2', 'cls-2', 'cust-2', 'child-2', 'int-2', 'o2', 'l3', 5000, 'USD', 'confirmed');
+			('ent-1', 'org-1', 'fest-1', 'cls-1', 'cust-1', 'child-1', 'int-1', 'o1', 'l1', 5000, 'USD', 'registered'),
+			('ent-2', 'org-1', 'fest-1', 'cls-1', 'cust-1', 'child-1b', 'int-1', 'o1', 'l2', 5000, 'USD', 'registered'),
+			('ent-3', 'org-2', 'fest-2', 'cls-2', 'cust-2', 'child-2', 'int-2', 'o2', 'l3', 5000, 'USD', 'registered');
 	`);
 	return schema;
 }

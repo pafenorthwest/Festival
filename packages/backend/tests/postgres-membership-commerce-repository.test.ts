@@ -207,7 +207,7 @@ describe("PostgresMembershipCommerceRepository", () => {
 
 			expect(count).toBe(4);
 			expect(unsafeSpy).toHaveBeenCalledWith(
-				"SELECT COUNT(*)::int AS count FROM test_schema.class_entitlements WHERE organization_id = $1 AND festival_class_id = $2 AND status = 'confirmed'",
+				"SELECT COUNT(*)::int AS count FROM test_schema.class_registrations WHERE organization_id = $1 AND festival_class_id = $2 AND state = 'registered'",
 				["org-1", "class-1"],
 			);
 		});
@@ -292,7 +292,7 @@ describe("PostgresMembershipCommerceRepository", () => {
 					"gid://shopify/LineItem/10",
 					4500,
 					"USD",
-					"confirmed",
+					"registered",
 					"cart-ref-1",
 					20,
 					19,
