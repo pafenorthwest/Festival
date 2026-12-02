@@ -89,6 +89,8 @@ jobs:
           trap cleanup EXIT
 
           old_token="InitialReconciliationTokenSentinel1234567890"
+          old_runtime_token="InitialRuntimeTokenSentinel1234567890abcd"
+          tenant_token="InitialTenantTokenSentinel1234567890abcde"
           pem_oneline="$(
             openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 2>/dev/null \
               | python3 -c 'import sys; print(sys.stdin.read().strip().replace("\n", "\\n"))'
@@ -108,10 +110,12 @@ jobs:
           API_ALLOWED_ORIGINS=https://festival-ci.invalid
           TRUST_PROXY_HEADERS=true
           FESTIVAL_RECONCILIATION_TOKEN=${old_token}
+          FESTIVAL_RUNTIME_TOKEN=${old_runtime_token}
+          FESTIVAL_TENANT_RECONCILIATION_TOKENS_JSON='{"org-ci-1":"${tenant_token}"}'
           EOF
           chmod 600 "$env_fixture"
 
-          bash cloud-setup/02-validate-env.sh
+          bash cloud-setup/02-validate-env.sh "$env_fixture"
 
           sha_before="$(sha256sum "$env_fixture" | awk '{print $1}')"
           dry_out="$(bash cloud-setup/hardening/03-rotate-env-secret.sh \
@@ -142,6 +146,63 @@ jobs:
           fi
           if grep -Fq "$new_token" <<< "$apply_out"; then
             echo "ERROR: New secret leaked into stdout/stderr!" >&2
+            exit 1
+          fi
+
+          runtime_apply_out="$(bash cloud-setup/hardening/03-rotate-env-secret.sh \
+            --env-file "$env_fixture" \
+            --key FESTIVAL_RUNTIME_TOKEN \
+            --apply \
+            --validator cloud-setup/02-validate-env.sh 2>&1)"
+          echo "$runtime_apply_out"
+
+          mode_after_runtime="$(stat -c '%a' "$env_fixture")"
+          test "$mode_after_runtime" = "600"
+
+          new_runtime_token="$(grep -E '^FESTIVAL_RUNTIME_TOKEN=' "$env_fixture" | head -n 1 | cut -d= -f2-)"
+          test -n "$new_runtime_token"
+          test "$new_runtime_token" != "$old_runtime_token"
+
+          if grep -Fq "$old_runtime_token" <<< "$runtime_apply_out" || grep -Fq "$new_runtime_token" <<< "$runtime_apply_out" || grep -Fq "$tenant_token" <<< "$runtime_apply_out"; then
+            echo "ERROR: Runtime or tenant secret leaked into stdout/stderr!" >&2
+            exit 1
+          fi
+
+          python3 - "$env_fixture" <<'PY'
+          from pathlib import Path
+          import sys
+
+          path = Path(sys.argv[1])
+          lines = [
+              'FESTIVAL_TENANT_RECONCILIATION_TOKENS_JSON={"org-ci-1":"invalid-short"}'
+              if line.startswith("FESTIVAL_TENANT_RECONCILIATION_TOKENS_JSON=")
+              else line
+              for line in path.read_text(encoding="utf-8").splitlines()
+          ]
+          path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+          PY
+          chmod 600 "$env_fixture"
+
+          sha_before_fail="$(sha256sum "$env_fixture" | awk '{print $1}')"
+          set +e
+          fail_out="$(bash cloud-setup/hardening/03-rotate-env-secret.sh \
+            --env-file "$env_fixture" \
+            --key FESTIVAL_RUNTIME_TOKEN \
+            --apply \
+            --validator cloud-setup/02-validate-env.sh 2>&1)"
+          fail_rc=$?
+          set -e
+          echo "$fail_out"
+          test "$fail_rc" -ne 0
+
+          sha_after_fail="$(sha256sum "$env_fixture" | awk '{print $1}')"
+          test "$sha_before_fail" = "$sha_after_fail"
+
+          leftover_tmp="$(find cloud-setup -maxdepth 1 -name '.rotate-env.*' -print)"
+          test -z "$leftover_tmp"
+
+          if grep -Fq "$new_runtime_token" <<< "$fail_out" || grep -Fq "$new_token" <<< "$fail_out" || grep -Fq "invalid-short" <<< "$fail_out"; then
+            echo "ERROR: Secret value leaked on validation failure!" >&2
             exit 1
           fi
           echo "Secret rotation verification passed."

@@ -21,7 +21,7 @@ Options:
   --key <KEY>          Allowlisted secret key to rotate (required)
   --dry-run            Validate target and simulate rotation without modifying files (default)
   --apply              Atomically replace target file with chmod 600 permissions
-  --validator <path>   Optional validator script (e.g. 02-validate-env.sh) to run after --apply
+  --validator <path>   Optional validator script (e.g. 02-validate-env.sh) to validate staged file before --apply
   -h, --help           Show this help message
 EOF
 }
@@ -217,6 +217,16 @@ chmod 600 -- "$tmp_file"
 secret_len="$(rotate_python "$env_file" "$key" "$tmp_file")"
 chmod 600 -- "$tmp_file"
 
+validation_status="not-configured"
+if [[ -n "$validator" ]]; then
+  if bash "$validator" "$tmp_file" >/dev/null; then
+    validation_status="passed"
+  else
+    echo "key=${key} mode=failed length=${secret_len} validation=failed" >&2
+    exit 1
+  fi
+fi
+
 mv -f -- "$tmp_file" "$env_file"
 tmp_file=""
 
@@ -232,15 +242,5 @@ if mode != 0o600:
     )
     sys.exit(1)
 PY
-
-validation_status="not-configured"
-if [[ -n "$validator" ]]; then
-  if bash "$validator" "$env_file" >/dev/null; then
-    validation_status="passed"
-  else
-    echo "key=${key} mode=applied length=${secret_len} validation=failed" >&2
-    exit 1
-  fi
-fi
 
 echo "key=${key} mode=applied length=${secret_len} validation=${validation_status}"

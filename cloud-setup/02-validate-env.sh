@@ -2,7 +2,7 @@
 set -euo pipefail
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-env_file="$script_dir/.env"
+env_file="${1:-$script_dir/.env}"
 
 if ! command -v python3 >/dev/null 2>&1; then
   echo "Python 3 is required to validate cloud-setup/.env." >&2
@@ -37,7 +37,9 @@ allowed = {
     "FRONT_FIREBASE_APP_ID", "FESTIVAL_SECRET_KEYS_JSON",
     "FESTIVAL_ACTIVE_SECRET_KEY_ID", "FESTIVAL_PUBLIC_ORIGIN",
     "API_ALLOWED_ORIGINS", "TRUST_PROXY_HEADERS",
-    "FESTIVAL_RECONCILIATION_TOKEN", "ENABLE_DROP_TRANSFER",
+    "FESTIVAL_RECONCILIATION_TOKEN", "FESTIVAL_RUNTIME_TOKEN",
+    "FESTIVAL_OPERATOR_TOKEN", "FESTIVAL_EVENT_BUS_TOKEN",
+    "FESTIVAL_TENANT_RECONCILIATION_TOKENS_JSON", "ENABLE_DROP_TRANSFER",
 }
 for line_number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
     line = line.strip()
@@ -91,6 +93,37 @@ elif not reconciliation_token:
     errors.append("FESTIVAL_RECONCILIATION_TOKEN is required")
 elif reconciliation_token == password:
     errors.append("FESTIVAL_RECONCILIATION_TOKEN must be distinct from DB_PASSWORD")
+
+for token_name in ("FESTIVAL_RUNTIME_TOKEN", "FESTIVAL_OPERATOR_TOKEN", "FESTIVAL_EVENT_BUS_TOKEN"):
+    if token_name not in values:
+        continue
+    token_value = values[token_name].strip()
+    if not token_value:
+        errors.append(f"{token_name} must not be empty when set")
+    elif not re.fullmatch(r"[A-Za-z0-9_+=/-]{32,}", token_value):
+        errors.append(f"{token_name} must contain at least 32 base64 or base64url characters")
+    elif password and token_value == password:
+        errors.append(f"{token_name} must be distinct from DB_PASSWORD")
+
+if "FESTIVAL_TENANT_RECONCILIATION_TOKENS_JSON" in values:
+    tenant_tokens_json = values["FESTIVAL_TENANT_RECONCILIATION_TOKENS_JSON"].strip()
+    try:
+        tenant_tokens = json.loads(tenant_tokens_json)
+        if not isinstance(tenant_tokens, dict) or not tenant_tokens:
+            raise ValueError()
+        for org_id, tenant_token in tenant_tokens.items():
+            if not isinstance(org_id, str) or not org_id or org_id != org_id.strip():
+                raise ValueError()
+            if (
+                not isinstance(tenant_token, str)
+                or not re.fullmatch(r"[A-Za-z0-9_+=/-]{32,}", tenant_token)
+                or (password and tenant_token == password)
+            ):
+                raise ValueError()
+    except (ValueError, TypeError):
+        errors.append(
+            "FESTIVAL_TENANT_RECONCILIATION_TOKENS_JSON must be a non-empty JSON object mapping non-empty organization IDs to valid distinct tokens"
+        )
 
 if values.get("FIREBASE_PROJECT_ID") != values.get("FRONT_FIREBASE_PROJECT_ID"):
     errors.append("FIREBASE_PROJECT_ID and FRONT_FIREBASE_PROJECT_ID must match")

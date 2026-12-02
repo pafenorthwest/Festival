@@ -346,6 +346,17 @@ run_host_check() {
     record_fail 'host check: iptables command not found'
   fi
 
+  if command -v ip6tables >/dev/null 2>&1 && ip6tables -nL DOCKER-USER >/dev/null 2>&1; then
+    local ip6t_out=''
+    if ip6t_out=$(ip6tables -S DOCKER-USER 2>&1) && grep -Fq -- '-j DROP' <<< "$ip6t_out"; then
+      record_pass 'host check: ip6tables DOCKER-USER contains DROP rule'
+    else
+      record_fail 'host check: ip6tables DOCKER-USER missing DROP rule (or insufficient privileges)'
+    fi
+  else
+    record_pass 'host check: ip6tables DOCKER-USER not present (N/A)'
+  fi
+
   if command -v ss >/dev/null 2>&1; then
     local ss_out=''
     if ! ss_out=$(ss -lntup 2>&1); then
