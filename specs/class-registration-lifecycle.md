@@ -17,6 +17,7 @@ Each registration has one owning parent, one primary performer, and one catalog 
 | `available_for_registration` | An administrator has granted permission to purchase. The offer holds no capacity and remains open until paid, withdrawn, or reversed. |
 | `registered` | Festival has verified full payment. The registration occupies class capacity and can be considered for scheduling. |
 | `withdrawn` | The registration is closed. It remains in history and is excluded from active counts and schedules. |
+| `discarded` | A Draft was discarded by the owning parent or through explicit admin cleanup. It is terminal, preserves its ID, checkout links, and history, and is excluded from active uniqueness, capacity, queue, offers, schedules, and normal family views. |
 
 ```mermaid
 stateDiagram-v2
@@ -25,10 +26,12 @@ stateDiagram-v2
     state "Available for registration" as Available
     state "Registered" as Registered
     state "Withdrawn" as Withdrawn
+    state "Discarded" as Discarded
     [*] --> Draft: Save collaborative registration
     Draft --> Waitlist: Eligible waitlist submission with no valid checkout
     Draft --> Registered: Direct purchase with verified full payment
-    Draft --> [*]: Owner discards when no valid checkout exists
+    Draft --> Discarded: Owner or admin discards when no valid checkout exists
+    Discarded --> [*]
     [*] --> Waitlist: Eligible waitlist submission without a draft
     [*] --> Registered: Verified direct payment without a draft
     Waitlist --> Available: Admin grants purchase permission
@@ -41,11 +44,11 @@ stateDiagram-v2
 
 ## Promotion and checkout
 
-Draft checkout follows ordinary purchase rules and the collaborative subclass’s eligibility checks. Eligible waitlist submission and verified direct payment advance the saved Draft in place and preserve its registration ID. Discard clears the unsubmitted draft through the collaborative flow, subject to the checkout lock.
+Draft checkout follows ordinary purchase rules and the collaborative subclass’s eligibility checks. Eligible waitlist submission and verified direct payment advance the saved Draft in place and preserve its registration ID. Discarding a Draft by the owning parent or through explicit admin cleanup moves it to the terminal Discarded state under the checkout lock, preserving its registration ID, checkout links, and transition history while excluding it from active uniqueness, capacity, queue, offers, scheduling, and normal family views. Starting over creates a new registration ID. Changing Collaborative does not automatically discard Drafts, and Drafts are not auto-expired for this release.
 
 An authorized administrator can promote an individual waitlist entry when the class is full or the general registration window has closed. Class prerequisites still apply at purchase. The performer must meet them through a qualifying registration or an eligible purchase in the same checkout. Promotion preserves the original queue timestamp and sends no automatic notification. Reversing an offer returns that entry to its original queue priority.
 
-A valid Shopify checkout blocks class correction, waitlist submission, and discard of its Draft, as well as withdrawal of the associated unpaid registration and reversal of its purchase permission. Festival takes the same registration lock for these actions, checkout creation, and verified payment processing. After a Draft class correction, revalidate the cart against the current class, price, and eligibility before starting checkout. A stale cart cannot create checkout after a Draft is discarded or submitted to the waitlist, or after an offer is reversed. A delayed payment event cannot reopen a withdrawn record. Festival records verified full payment as a transition to Registered exactly once. An abandoned or failed checkout leaves the registration in its existing state.
+A valid Shopify checkout blocks class correction, waitlist submission, and discard of its Draft (parent or admin cleanup), as well as withdrawal of the associated unpaid registration and reversal of its purchase permission. Festival takes the same registration lock for these actions, checkout creation, and verified payment processing. After a Draft class correction, revalidate the cart against the current class, price, and eligibility before starting checkout. A stale cart cannot create checkout or revive a Draft after it is discarded or submitted to the waitlist, or after an offer is reversed. A delayed payment event cannot confirm a Discarded Draft or reopen a Withdrawn record; any late payment against a Discarded Draft routes to staff review against the original record without confirming the registration. Festival records verified full payment as a transition to Registered exactly once. An abandoned or failed checkout leaves the registration in its existing state.
 
 ## Withdrawal and capacity
 

@@ -10,7 +10,7 @@ At main commit eb64003, parents can view purchased classes and make permitted re
 
 **Role switcher.** Use My Registrations as the shared destination. Show a role switcher for people with multiple roles. Provide a table for each role in the selected festival, with expandable registration details and existing authorized actions.
 
-**Parent and staff visibility.** Parents see the applicable states for their authorized children. Collaborative Drafts are visible only to the owning parent in the parent view and its CSV. The owning parent retains the registration actions. Teachers and accompanists see their confirmed registrations and associated post-registration withdrawal history. Use the recorded student and staff relationships and enforce organization and festival scope for each row.
+**Parent and staff visibility.** Parents see the applicable states for their authorized children. Collaborative Drafts are visible only to the owning parent in the parent view and its CSV; Discarded Drafts are excluded from normal family views and CSV exports. The owning parent retains the registration actions. Teachers and accompanists see their confirmed registrations and associated post-registration withdrawal history. Use the recorded student and staff relationships and enforce organization and festival scope for each row.
 
 **Report fields.** Show Student, Division, Class, Status, Accompanist, Class time, and Room. Show when no accompanist is assigned. Before an assignment is published, show “Not yet available” for its time and room. After publication, show the section start in festival local time and the assigned room. Withdrawn records retain their history without an effective schedule assignment.
 
@@ -22,7 +22,7 @@ At main commit eb64003, parents can view purchased classes and make permitted re
 
 **Dry-run the assignment import.** Staff run a documented CSV import keyed by the exported IDs and supplying the section start and room. Validate against the current roster, festival dates, and room records. Flag unknown or duplicate IDs, entries that are ineligible for scheduling, and invalid dates or rooms. A dry run reports errors without changing what participants see.
 
-**Publish a version.** Staff publish explicitly after validation. Recheck current eligibility so an entry that became ineligible after export or dry run cannot enter the effective schedule. Keep drafts private, activate the new version in one operation, and retain the version actually published. A retry must not duplicate assignments. Publish corrections as a new version after revalidation, retaining the preceding version for audit.
+**Publish a version.** Staff publish explicitly after validation. Recheck current eligibility so an entry that became ineligible after export or dry run cannot enter the effective schedule. Keep schedule drafts private, activate the new version in one operation, and retain the version actually published. A retry must not duplicate assignments. Publish corrections as a new version after revalidation, retaining the preceding version for audit.
 
 **Read the published schedule.** My Registrations and its CSV use the effective published assignment. Entries without a published assignment still show “Not yet available.” A move between sections of the same catalog class changes the schedule assignment and preserves the registration, entitlement, and payment.
 

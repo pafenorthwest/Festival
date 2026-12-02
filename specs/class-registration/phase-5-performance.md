@@ -12,7 +12,7 @@ Festival already validates eligibility and prerequisites on the server, verifies
 
 ## What changes before January 12
 
-**Lifecycle correctness.** Use small concurrent test cases for simultaneous waitlist joins, the last ordinary seat, and promotion, offer reversal, and withdrawal racing checkout creation or payment confirmation. Replay verified payment and check that the registration and capacity update happen once. Compare final state counts and cached availability with authoritative records after paid withdrawal.
+**Lifecycle correctness.** Use small concurrent test cases for simultaneous waitlist joins, the last ordinary seat, and Draft actions (class correction, waitlist submission, and discard), promotion, offer reversal, and withdrawal racing checkout creation or payment confirmation. Replay verified payment and check that the registration and capacity update happen once. Compare final state counts and cached availability with authoritative records after paid withdrawal.
 
 **One 500-user burst.** Run one focused burst against the busiest class path in the integration environment. Record P95, throughput, timeouts, and unexpected failures. Check final registrations, checkout outcomes, and counts as well as API responses so expected conflicts are distinguishable from lost updates or stranded checkouts.
 
