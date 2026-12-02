@@ -157,6 +157,26 @@ function parseEligibilityArgs(
 		: { items: arg.items, csrf: arg.csrfToken ?? s };
 }
 
+function legacyPost<T>(
+	useApiBase: boolean,
+	path: string,
+	body: unknown,
+	options?: RpcRequestOptions & { csrf?: string },
+): Promise<T> {
+	const fullPath = `${apiPrefix(useApiBase)}${path}`;
+	const extraHeaders = options?.csrf
+		? { "X-CSRF-Token": options.csrf }
+		: undefined;
+	const fetchFn = createRpcFetch({ ...options, extraHeaders });
+	return rpcCall<T>(
+		fetchFn(fullPath, {
+			method: "POST",
+			body: JSON.stringify(body),
+		}),
+		fullPath,
+	);
+}
+
 async function runAdminAction<TInput, TResult>(
 	action: "drop" | "transfer" | "promote",
 	args: [string, string, string, (TInput | string)?, (string | TInput)?],
@@ -167,13 +187,23 @@ async function runAdminAction<TInput, TResult>(
 	const token = await resolveAuthToken(
 		legacy ? a1 : typeof a5 === "string" ? a5 : undefined,
 	);
-	return rPost<TResult>(adm(token).registrations[":id"][action], {
-		param: {
-			...fp(legacy ? a2 : a1, legacy ? a3 : a2),
-			id: enc(legacy ? a4 : a3),
-		},
-		json: typeof raw === "object" && raw !== null ? raw : {},
-	});
+	const param = {
+		...fp(legacy ? a2 : a1, legacy ? a3 : a2),
+		id: enc(legacy ? a4 : a3),
+	};
+	const json = typeof raw === "object" && raw !== null ? raw : {};
+	if (action === "promote") {
+		return rPost<TResult>(adm(token).registrations[":id"].promote, {
+			param,
+			json,
+		});
+	}
+	return legacyPost<TResult>(
+		true,
+		`/organizations/${param.slug}/festivals/${param.festivalShortName}/registrations/${param.id}/${action}`,
+		json,
+		{ idToken: token },
+	);
 }
 
 const cp = (s: string, f: string, c: string) => ({
@@ -384,9 +414,11 @@ export function dropCustomerRegistration(
 	input: Partial<C.DropRegistrationInput> | undefined,
 	csrfToken: string,
 ) {
-	return rPost<C.DropRegistrationResult>(
-		cust({ csrf: csrfToken })["class-registrations"][":registrationId"].drop,
-		{ param: rp(slug, registrationId), json: input ?? {} },
+	return legacyPost<C.DropRegistrationResult>(
+		false,
+		`/organizations/${enc(slug)}/customer/class-registrations/${enc(registrationId)}/drop`,
+		input ?? {},
+		{ csrf: csrfToken },
 	);
 }
 
@@ -398,10 +430,11 @@ export function transferCustomerRegistration(
 		| { targetFestivalClassId: string; reason?: string },
 	csrfToken: string,
 ) {
-	return rPost<C.TransferRegistrationResult>(
-		cust({ csrf: csrfToken })["class-registrations"][":registrationId"]
-			.transfer,
-		{ param: rp(slug, registrationId), json: input },
+	return legacyPost<C.TransferRegistrationResult>(
+		false,
+		`/organizations/${enc(slug)}/customer/class-registrations/${enc(registrationId)}/transfer`,
+		input,
+		{ csrf: csrfToken },
 	);
 }
 
