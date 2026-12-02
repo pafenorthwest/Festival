@@ -1,11 +1,11 @@
 import type { RegistrationCatalogValue } from "@festival/common";
 import { createEffect, createSignal, For, Show } from "solid-js";
-import { formatDateOnly } from "../app/appFormatting.js";
 import type { FestivalAppController } from "../app/useFestivalAppController.js";
 import { AccessDeniedPanel } from "../components/AccessDeniedPanel.js";
 import { Button } from "../components/Button.js";
 import {
 	CreateFestivalForm,
+	FestivalDetailsSection,
 	FestivalRegistrationWindowEditor,
 	OrganizationTimezoneErrorBanner,
 } from "../components/FestivalRegistrationWindowEditor.js";
@@ -241,63 +241,62 @@ export function AdminFestivalsPage(props: AdminFestivalsPageProps) {
 										)
 									: "Registration window not set (Closed)";
 							return (
-								<div class="festival-row">
-									<strong>{festival.name}</strong>
-									<span>
-										{festival.shortName}
-										{festival.isPrimary ? " (Primary)" : ""}
-									</span>
-									<span>{formatDateOnly(festival.startDate)}</span>
-									<span>{formatDateOnly(festival.endDate)}</span>
-									<span class="festival-registration-window">
-										{windowSummary()}
-									</span>
-									<Button
-										type="button"
-										variant="secondary"
-										disabled={!orgTimezone()}
-										onClick={() => setEditingWindowSlug(festival.shortName)}
-									>
-										Registration window
-									</Button>
-									<Button
-										type="button"
-										class="festival-classes-button"
-										disabled={!hasClassSubtypes()}
-										title={
-											hasClassSubtypes()
-												? undefined
-												: "Create class subtypes first"
-										}
-										aria-describedby={
-											hasClassSubtypes()
-												? undefined
-												: `class-subtypes-required-${festival.shortName}`
-										}
-										data-preload-path={classesPath()}
-										onClick={() => props.app.navigate(classesPath())}
-									>
-										<span aria-hidden="true">🎓</span> Classes
-									</Button>
-									<Show when={!hasClassSubtypes()}>
-										<span
-											id={`class-subtypes-required-${festival.shortName}`}
-											class="sr-only"
-										>
-											Create class subtypes first
-										</span>
-									</Show>
-									<Show when={!festival.isPrimary}>
+								<article class="festival-row">
+									<FestivalDetailsSection
+										festival={festival}
+										windowSummary={windowSummary()}
+									/>
+									<div class="festival-row-actions">
 										<Button
 											type="button"
-											disabled={props.app.isBusy()}
-											onClick={() =>
-												void handleSetPrimary(festival.shortName, festival.name)
-											}
+											variant="secondary"
+											disabled={!orgTimezone()}
+											onClick={() => setEditingWindowSlug(festival.shortName)}
 										>
-											Make primary
+											Registration window
 										</Button>
-									</Show>
+										<Button
+											type="button"
+											class="festival-classes-button"
+											disabled={!hasClassSubtypes()}
+											title={
+												hasClassSubtypes()
+													? undefined
+													: "Create class subtypes first"
+											}
+											aria-describedby={
+												hasClassSubtypes()
+													? undefined
+													: `class-subtypes-required-${festival.shortName}`
+											}
+											data-preload-path={classesPath()}
+											onClick={() => props.app.navigate(classesPath())}
+										>
+											<span aria-hidden="true">🎓</span> Classes
+										</Button>
+										<Show when={!hasClassSubtypes()}>
+											<span
+												id={`class-subtypes-required-${festival.shortName}`}
+												class="sr-only"
+											>
+												Create class subtypes first
+											</span>
+										</Show>
+										<Show when={!festival.isPrimary}>
+											<Button
+												type="button"
+												disabled={props.app.isBusy()}
+												onClick={() =>
+													void handleSetPrimary(
+														festival.shortName,
+														festival.name,
+													)
+												}
+											>
+												Make primary
+											</Button>
+										</Show>
+									</div>
 									<Show when={editingWindowSlug() === festival.shortName}>
 										<FestivalRegistrationWindowEditor
 											festival={festival}
@@ -319,7 +318,7 @@ export function AdminFestivalsPage(props: AdminFestivalsPageProps) {
 											onCancel={() => setEditingWindowSlug(null)}
 										/>
 									</Show>
-								</div>
+								</article>
 							);
 						}}
 					</For>

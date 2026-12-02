@@ -145,6 +145,7 @@ html.high-contrast
 		.welcome-box,
 		.admin-user-row,
 		.festival-row,
+		.festival-window-editor,
 		.entitlement-summary-card,
 		.entitlement-report-table button,
 		.entitlement-report-revoke-dialog,
@@ -194,6 +195,7 @@ html.high-contrast
 html.high-contrast
 	:is(
 		.festival-subtypes-card,
+		.festival-row-actions,
 		.catalog-suggestion-item,
 		.admin-membership-card-actions,
 		.home-sell img,
