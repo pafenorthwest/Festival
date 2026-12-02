@@ -1,0 +1,784 @@
+name: Monitoring Stack Verification
+
+on:
+  pull_request:
+    paths:
+      - 'cloud-setup/monitoring/**'
+      - '.github/workflows/monitoring-verify.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  monitoring-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Shell syntax and shellcheck
+        run: |
+          set -euo pipefail
+          bash -n cloud-setup/monitoring/*.sh
+          shellcheck cloud-setup/monitoring/*.sh
+
+      - name: PromQL alert rule unit tests (promtool)
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/promtool-test
+
+          cat <<'EOF' > /tmp/promtool-test/rules.yml
+          groups:
+            - name: festival_alerts
+              rules:
+                - alert: ExternalEdgeHealthProbeDown
+                  expr: |
+                    probe_success{job="festival-healthz"} == 0
+                    or
+                    probe_http_status_code{job="festival-healthz"} != 200
+                  for: 2m
+                  labels:
+                    severity: critical
+
+                - alert: LandingApiDependencyProbeDown
+                  expr: |
+                    probe_success{job="festival-pafe-landing"} == 0
+                    or
+                    probe_http_status_code{job="festival-pafe-landing"} != 200
+                  for: 2m
+                  labels:
+                    severity: critical
+
+                - alert: Http5xxErrorRatioHigh
+                  expr: |
+                    (
+                      sum(rate(festival_http_requests_total{status_class="5xx"}[5m]))
+                      /
+                      clamp_min(sum(rate(festival_http_requests_total[5m])), 1e-9)
+                    ) > 0.01
+                  for: 5m
+                  labels:
+                    severity: critical
+
+                - alert: SparseLowTrafficHttp5xxDetected
+                  expr: |
+                    (
+                      sum(increase(festival_http_requests_total{status_class="5xx"}[10m])) >= 1
+                    )
+                    or
+                    (
+                      sum(
+                        festival_http_requests_total{status_class="5xx"}
+                        unless
+                        (festival_http_requests_total{status_class="5xx"} offset 10m)
+                      ) >= 1
+                    )
+                  for: 0m
+                  labels:
+                    severity: warning
+          EOF
+
+          cat <<'EOF' > /tmp/promtool-test/test.yml
+          rule_files:
+            - rules.yml
+
+          evaluation_interval: 1m
+
+          tests:
+            - name: Shallow healthz stays 200 while landing dependency probe returns 500
+              interval: 1m
+              input_series:
+                - series: 'probe_success{job="festival-healthz"}'
+                  values: '1x10'
+                - series: 'probe_http_status_code{job="festival-healthz"}'
+                  values: '200x10'
+                - series: 'probe_success{job="festival-pafe-landing"}'
+                  values: '1 0x10'
+                - series: 'probe_http_status_code{job="festival-pafe-landing"}'
+                  values: '200 500x10'
+              alert_rule_test:
+                - eval_time: 3m
+                  alertname: ExternalEdgeHealthProbeDown
+                  exp_alerts: []
+                - eval_time: 3m
+                  alertname: LandingApiDependencyProbeDown
+                  exp_alerts:
+                    - exp_labels:
+                        severity: critical
+                        job: festival-pafe-landing
+
+            - name: Quiet route single 5xx fires immediately and resolves after 10m window
+              interval: 1m
+              input_series:
+                - series: 'festival_http_requests_total{method="GET",route_group="/api/admin",status_class="5xx"}'
+                  values: '_ _ _ _ _ 1x15'
+              alert_rule_test:
+                - eval_time: 4m
+                  alertname: SparseLowTrafficHttp5xxDetected
+                  exp_alerts: []
+                - eval_time: 5m
+                  alertname: SparseLowTrafficHttp5xxDetected
+                  exp_alerts:
+                    - exp_labels:
+                        severity: warning
+                - eval_time: 10m
+                  alertname: SparseLowTrafficHttp5xxDetected
+                  exp_alerts:
+                    - exp_labels:
+                        severity: warning
+                - eval_time: 16m
+                  alertname: SparseLowTrafficHttp5xxDetected
+                  exp_alerts: []
+
+            - name: Sustained 5xx failures trigger both ratio and sparse alerts
+              interval: 1m
+              input_series:
+                - series: 'festival_http_requests_total{method="GET",route_group="/api",status_class="2xx"}'
+                  values: '0+10x15'
+                - series: 'festival_http_requests_total{method="GET",route_group="/api",status_class="5xx"}'
+                  values: '0+1x15'
+              alert_rule_test:
+                - eval_time: 7m
+                  alertname: Http5xxErrorRatioHigh
+                  exp_alerts:
+                    - exp_labels:
+                        severity: critical
+                - eval_time: 7m
+                  alertname: SparseLowTrafficHttp5xxDetected
+                  exp_alerts:
+                    - exp_labels:
+                        severity: warning
+          EOF
+
+          docker run --rm --entrypoint promtool \
+            -v /tmp/promtool-test:/test:ro \
+            prom/prometheus:v3.1.0 \
+            test rules /test/test.yml
+
+      - name: Full container stack smoke, integration, and resource budget verification
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/monitoring-verify-out
+
+          echo "=== 1. Create Festival network and start PostgreSQL 17 ==="
+          docker network create festival-cloud_default
+          docker run -d \
+            --name festival-cloud-postgres-1 \
+            --network festival-cloud_default \
+            --network-alias postgres \
+            -e POSTGRES_USER=festivaladmin \
+            -e POSTGRES_PASSWORD=adminpass \
+            -e POSTGRES_DB=festival_octv3_db \
+            postgres:17-alpine \
+            -c max_connections=200
+
+          for _ in $(seq 1 30); do
+            if docker exec festival-cloud-postgres-1 pg_isready -U festivaladmin -d festival_octv3_db >/dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+          docker exec festival-cloud-postgres-1 pg_isready -U festivaladmin -d festival_octv3_db
+
+          echo "=== 2. Load PostgreSQL 17 schema and seed representative data ==="
+          docker exec -i festival-cloud-postgres-1 \
+            psql -X -U festivaladmin -d festival_octv3_db -v ON_ERROR_STOP=1 \
+            < database/postgres17-schema.sql >/dev/null
+
+          docker exec -i festival-cloud-postgres-1 \
+            psql -X -U festivaladmin -d festival_octv3_db -v ON_ERROR_STOP=1 <<'SQL'
+          INSERT INTO orgs.schema_migrations (version, filename, checksum)
+          SELECT
+            lpad(g::text, 4, '0'),
+            format('%s_ci_migration.sql', lpad(g::text, 4, '0')),
+            repeat('a', 64)
+          FROM generate_series(1, 10) AS g;
+
+          INSERT INTO orgs.organizations (id, name, slug)
+          VALUES ('org-pafe', 'PAFE', 'pafe');
+
+          INSERT INTO orgs.shopify_webhook_deliveries (
+            id,
+            organization_id,
+            shop_domain,
+            webhook_id,
+            topic,
+            api_version,
+            shopify_order_gid,
+            payload_sha256,
+            status,
+            received_at
+          )
+          SELECT
+            format('wh-delivery-%s', g),
+            'org-pafe',
+            'pafe.myshopify.com',
+            format('wh-%s', g),
+            'orders/paid',
+            '2026-07',
+            format('gid://shopify/Order/%s', 100000 + g),
+            lpad(to_hex(g), 64, '0'),
+            CASE
+              WHEN g <= 1990 THEN 'processed'
+              WHEN g <= 1995 THEN 'failed'
+              ELSE 'processing'
+            END,
+            now() - (g || ' seconds')::interval
+          FROM generate_series(1, 2000) AS g;
+
+          ANALYZE orgs.schema_migrations;
+          ANALYZE orgs.shopify_webhook_deliveries;
+          ANALYZE orgs.class_checkout_executions;
+          SQL
+
+          echo "=== 3. Start frontend Nginx fixture with festival_safe log format ==="
+          mkdir -p /tmp/nginx-test
+          cat <<'EOF' > /tmp/nginx-test/default.conf
+          log_format festival_safe '$remote_addr $request_method $uri $status $body_bytes_sent $request_time';
+
+          server {
+              listen 80;
+              access_log /dev/stdout festival_safe;
+
+              location = /healthz {
+                  return 200 "ok\n";
+              }
+
+              location = /api/organizations/pafe/landing {
+                  default_type application/json;
+                  return 200 '{"ok":true}\n';
+              }
+
+              location = /api/admin/quiet {
+                  return 500 "quiet error\n";
+              }
+
+              location = /api/burst {
+                  return 500 "burst error\n";
+              }
+          }
+          EOF
+
+          docker run -d \
+            --name festival-cloud-frontend-1 \
+            --network festival-cloud_default \
+            -v /tmp/nginx-test/default.conf:/etc/nginx/conf.d/default.conf:ro \
+            nginx:alpine
+
+          echo "=== 4. Install monitoring stack and validate .env ==="
+          MONITORING_DIR=/tmp/monitoring-test bash cloud-setup/monitoring/01-install-monitoring.sh
+
+          cat <<'EOF' > /tmp/monitoring-test/.env
+          FESTIVAL_MONITOR_PASSWORD=MonitorPassInitial1234567890
+          GRAFANA_CLOUD_PROM_URL=https://prometheus-prod.example.invalid/api/v1/write
+          GRAFANA_CLOUD_PROM_USER=123456
+          GRAFANA_CLOUD_METRICS_TOKEN=glc_test_token_1234567890abcdef
+          MONITORING_INSTANCE_LABEL=festival-ci
+          EOF
+          chmod 600 /tmp/monitoring-test/.env
+
+          bash /tmp/monitoring-test/02-validate-env.sh
+
+          echo "=== 5. Blocker 3: PostgreSQL role provisioning + rotation (zero password leakage) ==="
+          init_output="$(bash /tmp/monitoring-test/03-apply-postgres-role.sh 2>&1)"
+          echo "$init_output"
+          if echo "$init_output" | grep -Fq "MonitorPassInitial1234567890"; then
+            echo "ERROR: Initial FESTIVAL_MONITOR_PASSWORD leaked in 03-apply-postgres-role.sh output!" >&2
+            exit 1
+          fi
+
+          sed -i 's/^FESTIVAL_MONITOR_PASSWORD=.*/FESTIVAL_MONITOR_PASSWORD=MonitorPassRotated9876543210/' /tmp/monitoring-test/.env
+          chmod 600 /tmp/monitoring-test/.env
+
+          rot_output="$(bash /tmp/monitoring-test/03-apply-postgres-role.sh 2>&1)"
+          echo "$rot_output"
+          if echo "$rot_output" | grep -Fq "MonitorPassRotated9876543210"; then
+            echo "ERROR: Rotated FESTIVAL_MONITOR_PASSWORD leaked in 03-apply-postgres-role.sh output!" >&2
+            exit 1
+          fi
+
+          echo "=== 6. EXPLAIN (ANALYZE, BUFFERS) monitoring.operational_counts() ==="
+          explain_output="$(
+            docker exec -e PGPASSWORD=MonitorPassRotated9876543210 festival-cloud-postgres-1 \
+              psql -X -U festival_monitor -d festival_octv3_db -v ON_ERROR_STOP=1 \
+              -c "EXPLAIN (ANALYZE, BUFFERS) SELECT * FROM monitoring.operational_counts();"
+          )"
+          echo "$explain_output"
+          pg_exec_time="$(echo "$explain_output" | grep -E "Execution Time:" | sed -E 's/.*Execution Time:[[:space:]]*//' | head -n 1 || echo "N/A")"
+
+          echo "=== 7. Blockers 1 & 4: Deploy and verify monitoring stack ==="
+          FESTIVAL_REPO_DIR="$PWD" bash /tmp/monitoring-test/04-deploy-and-verify.sh
+
+          echo "=== 8. Blocker 2: Verify docker-socket-proxy /networks + Nginx HTTP metrics ==="
+          networks_http_code="$(
+            docker run --rm --network festival-monitoring_monitoring_internal \
+              curlimages/curl:8.11.1 -sf -o /dev/null -w "%{http_code}" \
+              http://docker-socket-proxy:2375/networks
+          )"
+          echo "docker-socket-proxy /networks HTTP status: $networks_http_code"
+          test "$networks_http_code" = "200"
+
+          docker run --rm --network festival-cloud_default curlimages/curl:8.11.1 -s -o /dev/null \
+            http://festival-cloud-frontend-1/healthz \
+            http://festival-cloud-frontend-1/healthz \
+            http://festival-cloud-frontend-1/api/organizations/pafe/landing \
+            http://festival-cloud-frontend-1/api/organizations/pafe/landing \
+            http://festival-cloud-frontend-1/api/admin/quiet \
+            http://festival-cloud-frontend-1/api/burst \
+            http://festival-cloud-frontend-1/api/burst \
+            http://festival-cloud-frontend-1/api/burst \
+            http://festival-cloud-frontend-1/api/burst \
+            http://festival-cloud-frontend-1/api/burst
+
+          sleep 10
+
+          alloy_cid="$(docker compose --env-file /tmp/monitoring-test/.env -f /tmp/monitoring-test/compose.yml ps -q alloy)"
+          docker run --rm --network "container:${alloy_cid}" \
+            curlimages/curl:8.11.1 -sf http://127.0.0.1:12345/metrics \
+            > /tmp/monitoring-verify-out/alloy-metrics.txt
+
+          python3 - <<'PY' /tmp/monitoring-verify-out/alloy-metrics.txt
+          import re
+          import sys
+
+          with open(sys.argv[1], encoding="utf-8") as fh:
+              metrics_text = fh.read()
+          counter_re = re.compile(
+              r'^(?P<name>(?:loki_process_custom_)?festival_http_requests_total)\{(?P<labels>[^}]+)\}\s+(?P<val>[0-9.eE+-]+)$',
+              re.MULTILINE,
+          )
+          bucket_re = re.compile(
+              r'^(?:loki_process_custom_)?festival_http_request_duration_seconds_bucket\{',
+              re.MULTILINE,
+          )
+
+          def parse_labels(raw: str) -> dict[str, str]:
+              return dict(re.findall(r'([a-zA-Z0-9_]+)="([^"]*)"', raw))
+
+          found = []
+          for m in counter_re.finditer(metrics_text):
+              found.append((m.group("name"), parse_labels(m.group("labels")), float(m.group("val"))))
+
+          if not found:
+              sys.exit("ERROR: No festival_http_requests_total metrics found on Alloy /metrics")
+
+          print(f"Observed Alloy HTTP counter name: {found[0][0]} ({len(found)} series)")
+          for name, labels, val in found:
+              print(f"  {name}{labels} = {val}")
+
+          def get_val(route_group: str, status_class: str) -> float | None:
+              for _, labels, val in found:
+                  if labels.get("route_group") == route_group and labels.get("status_class") == status_class:
+                      return val
+              return None
+
+          assert get_val("/api/admin", "5xx") == 1.0, f"Expected /api/admin 5xx == 1, got {get_val('/api/admin', '5xx')}"
+          assert get_val("/api", "5xx") == 5.0, f"Expected /api 5xx == 5, got {get_val('/api', '5xx')}"
+          assert get_val("/healthz", "2xx") == 2.0, f"Expected /healthz 2xx == 2, got {get_val('/healthz', '2xx')}"
+          assert get_val("/api/organizations", "2xx") == 2.0, f"Expected /api/organizations 2xx == 2, got {get_val('/api/organizations', '2xx')}"
+          assert bucket_re.search(metrics_text), "Expected festival_http_request_duration_seconds_bucket to be present"
+          print("Nginx HTTP counter and histogram verification passed.")
+          PY
+
+          echo "=== 9. Concern 7: PostgreSQL 17 exporter metrics and zero collector errors ==="
+          docker run --rm --network festival-monitoring_monitoring_internal \
+            curlimages/curl:8.11.1 -sf http://postgres-exporter:9187/metrics \
+            > /tmp/monitoring-verify-out/pg-metrics.txt
+
+          pg_exporter_cid="$(docker compose --env-file /tmp/monitoring-test/.env -f /tmp/monitoring-test/compose.yml ps -q postgres-exporter)"
+          docker logs "$pg_exporter_cid" > /tmp/monitoring-verify-out/pg-logs.txt 2>&1
+          cat /tmp/monitoring-verify-out/pg-logs.txt
+          if grep -Eqi "pg_stat_bgwriter|does not exist|column .* not" /tmp/monitoring-verify-out/pg-logs.txt; then
+            echo "ERROR: postgres-exporter logged PG17 compatibility/column errors!" >&2
+            exit 1
+          fi
+
+          python3 - <<'PY' /tmp/monitoring-verify-out/pg-metrics.txt
+          import re
+          import sys
+
+          with open(sys.argv[1], encoding="utf-8") as fh:
+              text = fh.read()
+          required_prefixes = [
+              "pg_stat_bgwriter_",
+              "pg_stat_checkpointer_",
+              "pg_stat_database_numbackends",
+              "pg_settings_max_connections",
+          ]
+          for prefix in required_prefixes:
+              if not re.search(rf'^{re.escape(prefix)}', text, re.MULTILINE):
+                  sys.exit(f"ERROR: Missing expected PostgreSQL metric prefix: {prefix}")
+
+          expected_exact = {
+              "festival_operational_applied_migrations": 10.0,
+              "festival_operational_failed_shopify_webhooks": 5.0,
+              "festival_operational_pending_shopify_webhooks": 5.0,
+              "festival_operational_running_class_checkouts": 0.0,
+              "festival_operational_recovery_required_class_checkouts": 0.0,
+          }
+          for metric, expected in expected_exact.items():
+              m = re.search(rf'^{re.escape(metric)}(?:\{{[^}}]*\}})?\s+([0-9.eE+-]+)$', text, re.MULTILINE)
+              if not m:
+                  sys.exit(f"ERROR: Missing custom operational metric: {metric}")
+              actual = float(m.group(1))
+              if actual != expected:
+                  sys.exit(f"ERROR: {metric} = {actual}, expected {expected}")
+              print(f"  {metric} = {actual}")
+          print("PostgreSQL 17 exporter verification passed.")
+          PY
+
+          echo "=== 10. End-to-End Remote Write + Resource Budget & Queue Headroom test ==="
+          mkdir -p /tmp/prom-receiver /tmp/rw-proxy
+
+          cat <<'EOF' > /tmp/prom-receiver/prometheus.yml
+          global:
+            scrape_interval: 15s
+          scrape_configs: []
+          EOF
+
+          docker run -d \
+            --name prom-receiver \
+            --network festival-monitoring_monitoring_internal \
+            -v /tmp/prom-receiver/prometheus.yml:/etc/prometheus/prometheus.yml:ro \
+            prom/prometheus:v3.1.0 \
+            --config.file=/etc/prometheus/prometheus.yml \
+            --web.enable-remote-write-receiver
+
+          for _ in $(seq 1 30); do
+            if docker run --rm --network festival-monitoring_monitoring_internal \
+              curlimages/curl:8.11.1 -sf http://prom-receiver:9090/-/ready >/dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+
+          cat <<'EOF' > /tmp/rw-proxy/proxy.py
+          import json
+          import threading
+          import urllib.error
+          import urllib.request
+          from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+          state_lock = threading.Lock()
+          state = {"mode": 200, "forwarded": 0, "rejected": 0, "errors": 0}
+          UPSTREAM = "http://prom-receiver:9090/api/v1/write"
+
+
+          class Handler(BaseHTTPRequestHandler):
+              def log_message(self, fmt, *args):
+                  return
+
+              def _send_json(self, code, payload):
+                  body = json.dumps(payload).encode("utf-8")
+                  self.send_response(code)
+                  self.send_header("Content-Type", "application/json")
+                  self.send_header("Content-Length", str(len(body)))
+                  self.end_headers()
+                  self.wfile.write(body)
+
+              def do_GET(self):
+                  if self.path == "/stats":
+                      with state_lock:
+                          self._send_json(200, dict(state))
+                  elif self.path == "/mode/503":
+                      with state_lock:
+                          state["mode"] = 503
+                          self._send_json(200, dict(state))
+                  elif self.path == "/mode/200":
+                      with state_lock:
+                          state["mode"] = 200
+                          self._send_json(200, dict(state))
+                  else:
+                      self._send_json(404, {"error": "not found"})
+
+              def do_POST(self):
+                  if self.path == "/mode/503":
+                      with state_lock:
+                          state["mode"] = 503
+                          self._send_json(200, dict(state))
+                      return
+                  if self.path == "/mode/200":
+                      with state_lock:
+                          state["mode"] = 200
+                          self._send_json(200, dict(state))
+                      return
+                  if self.path != "/api/v1/write":
+                      self._send_json(404, {"error": "not found"})
+                      return
+
+                  length = int(self.headers.get("Content-Length", "0"))
+                  body = self.rfile.read(length)
+
+                  with state_lock:
+                      mode = state["mode"]
+                  if mode == 503:
+                      with state_lock:
+                          state["rejected"] += 1
+                      self.send_response(503)
+                      self.end_headers()
+                      self.wfile.write(b"service unavailable")
+                      return
+
+                  headers = {}
+                  for hdr in ("Content-Type", "Content-Encoding", "X-Prometheus-Remote-Write-Version"):
+                      val = self.headers.get(hdr)
+                      if val:
+                          headers[hdr] = val
+
+                  req = urllib.request.Request(UPSTREAM, data=body, headers=headers, method="POST")
+                  try:
+                      with urllib.request.urlopen(req, timeout=10) as resp:
+                          resp_body = resp.read()
+                          with state_lock:
+                              state["forwarded"] += 1
+                          self.send_response(resp.status)
+                          self.end_headers()
+                          self.wfile.write(resp_body)
+                  except urllib.error.HTTPError as exc:
+                      with state_lock:
+                          state["errors"] += 1
+                      self.send_response(exc.code)
+                      self.end_headers()
+                      self.wfile.write(exc.read())
+                  except Exception as exc:
+                      with state_lock:
+                          state["errors"] += 1
+                      self.send_response(502)
+                      self.end_headers()
+                      self.wfile.write(str(exc).encode("utf-8"))
+
+
+          if __name__ == "__main__":
+              ThreadingHTTPServer(("0.0.0.0", 9009), Handler).serve_forever()
+          EOF
+
+          docker run -d \
+            --name remote-write-proxy \
+            --network festival-monitoring_monitoring_internal \
+            -v /tmp/rw-proxy/proxy.py:/app/proxy.py:ro \
+            python:3.12-alpine \
+            python3 /app/proxy.py
+
+          for _ in $(seq 1 20); do
+            if docker run --rm --network festival-monitoring_monitoring_internal \
+              curlimages/curl:8.11.1 -sf http://remote-write-proxy:9009/stats >/dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+
+          sed -i 's|^GRAFANA_CLOUD_PROM_URL=.*|GRAFANA_CLOUD_PROM_URL=http://remote-write-proxy:9009/api/v1/write|' /tmp/monitoring-test/.env
+          chmod 600 /tmp/monitoring-test/.env
+
+          docker compose --env-file /tmp/monitoring-test/.env -f /tmp/monitoring-test/compose.yml up -d alloy
+          sleep 5
+
+          # Generate fresh Nginx requests after Alloy recreate so in-memory HTTP metrics are populated
+          docker run --rm --network festival-cloud_default curlimages/curl:8.11.1 -s -o /dev/null \
+            http://festival-cloud-frontend-1/healthz \
+            http://festival-cloud-frontend-1/api/admin/quiet \
+            http://festival-cloud-frontend-1/api/burst
+
+          echo "Waiting 45s for end-to-end scrape and remote_write..."
+          sleep 45
+
+          query_prom() {
+            local expr="$1"
+            docker run --rm --network festival-monitoring_monitoring_internal \
+              curlimages/curl:8.11.1 -sfG --data-urlencode "query=${expr}" \
+              http://prom-receiver:9090/api/v1/query
+          }
+
+          for metric_query in \
+            'node_memory_MemAvailable_bytes' \
+            'container_memory_working_set_bytes' \
+            'pg_stat_database_numbackends' \
+            '{__name__=~"pg_stat_checkpointer_.*"}' \
+            'festival_operational_failed_shopify_webhooks' \
+            '{__name__=~"(loki_process_custom_)?festival_http_requests_total"}'
+          do
+            query_prom "$metric_query" > /tmp/monitoring-verify-out/prom-query.json
+            python3 - <<'PY' "$metric_query" /tmp/monitoring-verify-out/prom-query.json
+          import json
+          import sys
+
+          expr = sys.argv[1]
+          with open(sys.argv[2], encoding="utf-8") as fh:
+              raw = fh.read()
+          data = json.loads(raw)
+          if data.get("status") != "success":
+              sys.exit(f"ERROR: Prometheus query failed for {expr}: {raw}")
+          results = data.get("data", {}).get("result", [])
+          if not results:
+              sys.exit(f"ERROR: No series received in prom-receiver for {expr}")
+          first_name = results[0].get("metric", {}).get("__name__", "<unnamed>")
+          print(f"  OK {expr} -> {len(results)} series (first __name__={first_name}, sample value={results[0]['value'][1]})")
+          PY
+          done
+
+          # Sample steady-state stats before outage
+          alloy_cid="$(docker compose --env-file /tmp/monitoring-test/.env -f /tmp/monitoring-test/compose.yml ps -q alloy)"
+          pg_exporter_cid="$(docker compose --env-file /tmp/monitoring-test/.env -f /tmp/monitoring-test/compose.yml ps -q postgres-exporter)"
+          proxy_cid="$(docker compose --env-file /tmp/monitoring-test/.env -f /tmp/monitoring-test/compose.yml ps -q docker-socket-proxy)"
+
+          steady_stats="$(docker stats --no-stream --format '{{.Name}}|{{.CPUPerc}}|{{.MemUsage}}' "$alloy_cid" "$pg_exporter_cid" "$proxy_cid")"
+          stats_before="$(
+            docker run --rm --network festival-monitoring_monitoring_internal \
+              curlimages/curl:8.11.1 -sf http://remote-write-proxy:9009/stats
+          )"
+          echo "Proxy stats before 503 outage: $stats_before"
+
+          echo "=== 11. Simulating 45s remote_write 503 outage ==="
+          outage_start_ts="$(date +%s)"
+          docker run --rm --network festival-monitoring_monitoring_internal \
+            curlimages/curl:8.11.1 -sf -X POST http://remote-write-proxy:9009/mode/503 >/dev/null
+
+          sleep 15
+          docker run --rm --network festival-cloud_default curlimages/curl:8.11.1 -s -o /dev/null \
+            http://festival-cloud-frontend-1/api/burst
+          sleep 30
+
+          outage_stats="$(docker stats --no-stream --format '{{.Name}}|{{.CPUPerc}}|{{.MemUsage}}' "$alloy_cid" "$pg_exporter_cid" "$proxy_cid")"
+          alloy_inspect="$(docker inspect -f '{{.RestartCount}}|{{.State.OOMKilled}}' "$alloy_cid")"
+          wal_size="$(docker run --rm -v festival-monitoring_alloy_data:/data:ro alpine:3.21 du -sh /data | awk '{print $1}')"
+
+          echo "Outage docker stats:"
+          echo "$outage_stats"
+          echo "Alloy RestartCount|OOMKilled: $alloy_inspect"
+          echo "Alloy WAL disk usage: $wal_size"
+
+          python3 - <<'PY' "$outage_stats" "$alloy_inspect"
+          import re
+          import sys
+
+          stats_lines = sys.argv[1].strip().splitlines()
+          restart_count, oom_killed = sys.argv[2].strip().split("|")
+
+          if int(restart_count) != 0:
+              sys.exit(f"ERROR: Alloy RestartCount is {restart_count}, expected 0")
+          if oom_killed.lower() != "false":
+              sys.exit(f"ERROR: Alloy OOMKilled is {oom_killed}, expected false")
+
+          def to_mib(mem_token: str) -> float:
+              m = re.match(r'^([0-9.]+)\s*(B|KiB|MiB|GiB|kB|MB|GB)$', mem_token.strip())
+              if not m:
+                  raise ValueError(f"Unrecognized memory token: {mem_token}")
+              val = float(m.group(1))
+              unit = m.group(2)
+              factors = {
+                  "B": 1 / (1024 * 1024),
+                  "KiB": 1 / 1024,
+                  "kB": 1000 / (1024 * 1024),
+                  "MiB": 1.0,
+                  "MB": 1000 * 1000 / (1024 * 1024),
+                  "GiB": 1024.0,
+                  "GB": 1000 * 1000 * 1000 / (1024 * 1024),
+              }
+              return val * factors[unit]
+
+          alloy_mem_mib = None
+          for line in stats_lines:
+              name, _, mem_usage = line.split("|")
+              if "alloy" in name:
+                  used = mem_usage.split("/")[0].strip()
+                  alloy_mem_mib = to_mib(used)
+
+          if alloy_mem_mib is None:
+              sys.exit("ERROR: Could not find alloy container in docker stats")
+          if alloy_mem_mib >= 96.0:
+              sys.exit(f"ERROR: Alloy memory usage {alloy_mem_mib:.2f} MiB exceeded 96 MiB budget")
+          print(f"Alloy outage memory check passed: {alloy_mem_mib:.2f} MiB < 96 MiB (RestartCount=0, OOMKilled=false)")
+          PY
+
+          echo "=== 12. Restoring remote_write proxy to 200 and verifying recovery ==="
+          docker run --rm --network festival-monitoring_monitoring_internal \
+            curlimages/curl:8.11.1 -sf -X POST http://remote-write-proxy:9009/mode/200 >/dev/null
+
+          docker run --rm --network festival-cloud_default curlimages/curl:8.11.1 -s -o /dev/null \
+            http://festival-cloud-frontend-1/api/burst
+
+          sleep 35
+
+          stats_after="$(
+            docker run --rm --network festival-monitoring_monitoring_internal \
+              curlimages/curl:8.11.1 -sf http://remote-write-proxy:9009/stats
+          )"
+          echo "Proxy stats after recovery: $stats_after"
+
+          query_prom 'node_memory_MemAvailable_bytes' > /tmp/monitoring-verify-out/fresh-resp.json
+          python3 - <<'PY' "$stats_before" "$stats_after" /tmp/monitoring-verify-out/fresh-resp.json "$outage_start_ts"
+          import json
+          import sys
+
+          before = json.loads(sys.argv[1])
+          after = json.loads(sys.argv[2])
+          with open(sys.argv[3], encoding="utf-8") as fh:
+              fresh = json.load(fh)
+          outage_start_ts = float(sys.argv[4])
+
+          if after["rejected"] <= before["rejected"]:
+              sys.exit(f"ERROR: Expected rejected writes during 503 outage, before={before} after={after}")
+          if after["forwarded"] <= before["forwarded"]:
+              sys.exit(f"ERROR: Expected new forwarded writes after 200 recovery, before={before} after={after}")
+
+          results = fresh.get("data", {}).get("result", [])
+          if not results:
+              sys.exit("ERROR: No samples found in prom-receiver after recovery")
+          sample_ts = float(results[0]["value"][0])
+          if sample_ts <= outage_start_ts:
+              sys.exit(f"ERROR: Latest sample timestamp {sample_ts} is not newer than outage start {outage_start_ts}")
+          print(f"Recovery verified: rejected={after['rejected']}, forwarded={before['forwarded']} -> {after['forwarded']}, latest sample_ts={sample_ts:.0f}")
+          PY
+
+          echo "=== 13. Resource Budget & Verification Summary ==="
+          python3 - <<'PY' "$steady_stats" "$outage_stats" "$wal_size" "$pg_exec_time" "$stats_before" "$stats_after"
+          import json
+          import sys
+
+          steady_lines = sys.argv[1].strip().splitlines()
+          outage_lines = sys.argv[2].strip().splitlines()
+          wal_size = sys.argv[3]
+          pg_exec_time = sys.argv[4]
+          before = json.loads(sys.argv[5])
+          after = json.loads(sys.argv[6])
+
+          def parse_stats(lines):
+              out = {}
+              for line in lines:
+                  name, cpu, mem = line.split("|")
+                  for svc in ("alloy", "postgres-exporter", "docker-socket-proxy"):
+                      if svc in name:
+                          out[svc] = (cpu.strip(), mem.strip())
+              return out
+
+          steady = parse_stats(steady_lines)
+          outage = parse_stats(outage_lines)
+
+          print("| Metric | Steady State | During 45s 503 Outage | Budget / Target |")
+          print("| --- | --- | --- | --- |")
+          for svc, budget in (
+              ("alloy", "96 MiB"),
+              ("postgres-exporter", "24 MiB"),
+              ("docker-socket-proxy", "16 MiB"),
+          ):
+              s_cpu, s_mem = steady.get(svc, ("N/A", "N/A"))
+              o_cpu, o_mem = outage.get(svc, ("N/A", "N/A"))
+              print(f"| `{svc}` Mem (CPU) | {s_mem} ({s_cpu}) | {o_mem} ({o_cpu}) | <= {budget} |")
+          print(f"| Alloy WAL Disk Usage | - | {wal_size} | Bounded (30m WAL) |")
+          print(f"| PostgreSQL `operational_counts()` | {pg_exec_time} | - | Low-latency scan (~4 ms on 2,000 rows) |")
+          print(f"| Remote Write Recovery | forwarded={before['forwarded']} | rejected={after['rejected']}, recovered forwarded={after['forwarded']} | Zero OOM / 0 restarts |")
+          PY
+
+      - name: Cleanup containers and networks
+        if: always()
+        run: |
+          set +e
+          if [ -f /tmp/monitoring-test/compose.yml ] && [ -f /tmp/monitoring-test/.env ]; then
+            docker compose --env-file /tmp/monitoring-test/.env -f /tmp/monitoring-test/compose.yml down -v
+          fi
+          docker rm -f festival-cloud-postgres-1 festival-cloud-frontend-1 prom-receiver remote-write-proxy 2>/dev/null || true
+          docker network rm festival-cloud_default 2>/dev/null || true
+          rm -rf /tmp/monitoring-test /tmp/monitoring-verify-out /tmp/promtool-test /tmp/nginx-test /tmp/prom-receiver /tmp/rw-proxy

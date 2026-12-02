@@ -144,7 +144,7 @@ export function AdminRegistrationAuditModal(
 					<Show when={actionMessage()}>
 						<p
 							class="panel"
-							style="background: #e6ffed; border: 1px solid #acf2bd; color: #155724; padding: 0.75rem;"
+							style="background: var(--registration-audit-fill, #e6ffed); border: 1px solid var(--registration-audit-border, #acf2bd); color: var(--registration-audit-ink, #155724); padding: 0.75rem;"
 							role="status"
 						>
 							{actionMessage()}
@@ -248,7 +248,7 @@ export function AdminRegistrationAuditModal(
 										style="width: 100%; border-collapse: collapse;"
 									>
 										<thead>
-											<tr style="text-align: left; border-bottom: 2px solid #ccc;">
+											<tr style="text-align: left; border-bottom: 2px solid var(--registration-audit-divider, #ccc);">
 												<th style="padding: 0.5rem;">Timestamp</th>
 												<th style="padding: 0.5rem;">Action</th>
 												<th style="padding: 0.5rem;">Actor Role</th>
@@ -259,7 +259,7 @@ export function AdminRegistrationAuditModal(
 										<tbody>
 											<For each={logs()}>
 												{(entry) => (
-													<tr style="border-bottom: 1px solid #eee;">
+													<tr style="border-bottom: 1px solid var(--registration-audit-divider, #eee);">
 														<td style="padding: 0.5rem; white-space: nowrap;">
 															{formatTimestamp(entry.createdAt)}
 														</td>

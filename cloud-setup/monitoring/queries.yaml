@@ -1,0 +1,26 @@
+festival_operational:
+  query: |
+    SELECT
+      applied_migrations,
+      failed_shopify_webhooks,
+      pending_shopify_webhooks,
+      running_class_checkouts,
+      recovery_required_class_checkouts
+    FROM monitoring.operational_counts();
+  master: true
+  metrics:
+    - applied_migrations:
+        usage: "GAUGE"
+        description: "Total applied SQL migrations in orgs.schema_migrations"
+    - failed_shopify_webhooks:
+        usage: "GAUGE"
+        description: "Count of failed rows in orgs.shopify_webhook_deliveries"
+    - pending_shopify_webhooks:
+        usage: "GAUGE"
+        description: "Count of in-flight (received or processing) rows in orgs.shopify_webhook_deliveries"
+    - running_class_checkouts:
+        usage: "GAUGE"
+        description: "Count of running rows in orgs.class_checkout_executions"
+    - recovery_required_class_checkouts:
+        usage: "GAUGE"
+        description: "Count of recovery_required rows in orgs.class_checkout_executions"

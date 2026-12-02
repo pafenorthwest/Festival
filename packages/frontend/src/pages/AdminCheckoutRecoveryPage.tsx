@@ -1,174 +1,163 @@
-import { createSignal, For, Show } from "solid-js";
+import { createEffect, on, onCleanup, Show } from "solid-js";
 import type { FestivalAppController } from "../app/useFestivalAppController.js";
 import { AccessDeniedPanel } from "../components/AccessDeniedPanel.js";
+import { AdminClassCheckoutRecoveries } from "../components/AdminClassCheckoutRecoveries.js";
 import { Button } from "../components/Button.js";
-import type {
-	AdminCheckoutIntent,
-	AdminCustomerSearchResult,
-} from "../lib/api.js";
+import {
+	CheckoutRecoveryCustomerResults,
+	CheckoutRecoveryIntentList,
+} from "../components/CheckoutRecoveryCustomerLists.js";
+import { HelpTooltip } from "../components/HelpTooltip.js";
+import type { AdminCustomerSearchResult } from "../lib/api.js";
 import {
 	getAdminCustomerCheckoutIntents,
 	invalidateAdminCheckoutIntent,
 	recoverAdminCheckoutIntent,
 	searchAdminCustomers,
 } from "../lib/api.js";
+import {
+	createCheckoutRecoveryPageSignals,
+	resolveRecoveryError,
+} from "./checkoutRecoveryPresentation.js";
 
 interface AdminCheckoutRecoveryPageProps {
 	app: FestivalAppController;
-}
-
-function formatDate(iso: string): string {
-	try {
-		return new Date(iso).toLocaleString();
-	} catch {
-		return iso;
-	}
-}
-
-function formatIntentType(intent: AdminCheckoutIntent): string {
-	if (intent.intentType === "membership") return "Membership";
-	if (intent.intentType === "festival_class") return "Festival Class";
-	return intent.intentType;
-}
-
-function formatDiagnostic(intent: AdminCheckoutIntent): string {
-	const expiresMs = Date.parse(intent.expiresAtIso);
-	if (Number.isNaN(expiresMs)) return intent.expiresAtIso;
-	const isExpired = expiresMs <= Date.now();
-	const dateStr = new Date(expiresMs).toLocaleDateString();
-	return isExpired ? `Expired (${dateStr})` : `Expires ${dateStr}`;
+	slug?: string;
 }
 
 export function AdminCheckoutRecoveryPage(
 	props: AdminCheckoutRecoveryPageProps,
 ) {
-	const [searchQuery, setSearchQuery] = createSignal("");
-	const [isSearching, setIsSearching] = createSignal(false);
-	const [searchResults, setSearchResults] = createSignal<
-		AdminCustomerSearchResult[]
-	>([]);
-	const [selectedCustomer, setSelectedCustomer] =
-		createSignal<AdminCustomerSearchResult | null>(null);
-	const [intents, setIntents] = createSignal<AdminCheckoutIntent[]>([]);
-	const [isLoadingIntents, setIsLoadingIntents] = createSignal(false);
-	const [actionLoading, setActionLoading] = createSignal<string | null>(null);
-	const [confirmInvalidateId, setConfirmInvalidateId] = createSignal<
-		string | null
-	>(null);
-	const [recoveryUrl, setRecoveryUrl] = createSignal<string | null>(null);
-	const [copyFeedback, setCopyFeedback] = createSignal<string | null>(null);
-	const [feedbackMessage, setFeedbackMessage] = createSignal<string | null>(
-		null,
-	);
-	const [errorMessage, setErrorMessage] = createSignal<string | null>(null);
+	const s = createCheckoutRecoveryPageSignals();
+	const { selectedCustomer } = s;
+
+	let latestSearchRequest = 0;
+	let latestIntentsRequest = 0;
+	onCleanup(() => {
+		latestSearchRequest += 1;
+		latestIntentsRequest += 1;
+	});
 
 	const orgSlug = () => {
+		if (props.slug) return props.slug;
 		const r = props.app.route();
 		if ("slug" in r && r.slug) return r.slug;
 		return props.app.sessionMembership()?.organizationSlug ?? "";
 	};
 
+	createEffect(
+		on(
+			orgSlug,
+			() => {
+				latestSearchRequest += 1;
+				latestIntentsRequest += 1;
+				s.resetForOrgChange();
+			},
+			{ defer: true },
+		),
+	);
+
 	async function handleSearch(e: Event) {
 		e.preventDefault();
-		const query = searchQuery().trim();
+		const query = s.searchQuery().trim();
 		if (query.length < 2) {
-			setErrorMessage("Please enter at least 2 characters to search.");
+			s.setErrorMessage("Please enter at least 2 characters to search.");
 			return;
 		}
-		setErrorMessage(null);
-		setFeedbackMessage(null);
-		setIsSearching(true);
+		const slug = orgSlug();
+		const requestId = ++latestSearchRequest;
+		s.setErrorMessage(null);
+		s.setFeedbackMessage(null);
+		s.setIsSearching(true);
 		try {
-			const res = await searchAdminCustomers(orgSlug(), query);
-			setSearchResults(res.customers);
+			const res = await searchAdminCustomers(slug, query);
+			if (requestId !== latestSearchRequest) return;
+			s.setSearchResults(res.customers);
 			if (res.customers.length === 0) {
-				setFeedbackMessage("No customers found matching that query.");
+				s.setFeedbackMessage("No customers found matching that query.");
 			}
 		} catch (err) {
-			setErrorMessage(
-				err instanceof Error ? err.message : "Customer search failed.",
-			);
+			if (requestId !== latestSearchRequest) return;
+			s.setErrorMessage(resolveRecoveryError(err, "Customer search failed."));
 		} finally {
-			setIsSearching(false);
+			if (requestId === latestSearchRequest) s.setIsSearching(false);
 		}
 	}
 
-	async function loadCustomerIntents(customerId: string) {
-		setIsLoadingIntents(true);
-		setErrorMessage(null);
+	async function loadCustomerIntents(customerId: string | undefined) {
+		if (!customerId) return;
+		const slug = orgSlug();
+		const requestId = ++latestIntentsRequest;
+		s.setIsLoadingIntents(true);
+		s.setErrorMessage(null);
 		try {
-			const res = await getAdminCustomerCheckoutIntents(orgSlug(), customerId);
-			setIntents(res.intents);
+			const res = await getAdminCustomerCheckoutIntents(slug, customerId);
+			if (requestId !== latestIntentsRequest) return;
+			s.setIntents(res.intents);
 		} catch (err) {
-			setErrorMessage(
-				err instanceof Error
-					? err.message
-					: "Failed to load customer checkout intents.",
+			if (requestId !== latestIntentsRequest) return;
+			s.setIntents([]);
+			s.setErrorMessage(
+				resolveRecoveryError(err, "Failed to load customer checkout intents."),
 			);
 		} finally {
-			setIsLoadingIntents(false);
+			if (requestId === latestIntentsRequest) s.setIsLoadingIntents(false);
 		}
 	}
 
 	function handleSelectCustomer(customer: AdminCustomerSearchResult) {
-		setSelectedCustomer(customer);
-		setRecoveryUrl(null);
-		setConfirmInvalidateId(null);
+		s.setSelectedCustomer(customer);
+		s.setIntents([]);
+		s.setRecoveryUrl(null);
+		s.setConfirmInvalidateId(null);
 		void loadCustomerIntents(customer.customerId);
 	}
 
 	async function handleInvalidate(intentId: string) {
-		setActionLoading(intentId);
-		setErrorMessage(null);
+		s.setActionLoading(intentId);
+		s.setErrorMessage(null);
 		try {
 			await invalidateAdminCheckoutIntent(orgSlug(), intentId);
-			setConfirmInvalidateId(null);
-			setFeedbackMessage("Checkout intent invalidated successfully.");
-			const currentCust = selectedCustomer();
-			if (currentCust) {
-				await loadCustomerIntents(currentCust.customerId);
-			}
+			s.setConfirmInvalidateId(null);
+			s.setFeedbackMessage("Checkout intent invalidated successfully.");
+			await loadCustomerIntents(selectedCustomer()?.customerId);
 		} catch (err) {
-			setErrorMessage(
-				err instanceof Error
-					? err.message
-					: "Failed to invalidate checkout intent.",
+			s.setErrorMessage(
+				resolveRecoveryError(err, "Failed to invalidate checkout intent."),
 			);
 		} finally {
-			setActionLoading(null);
+			s.setActionLoading(null);
 		}
 	}
 
 	async function handleAttemptRecovery(intentId: string) {
-		setActionLoading(intentId);
-		setErrorMessage(null);
+		s.setActionLoading(intentId);
+		s.setErrorMessage(null);
 		try {
 			const result = await recoverAdminCheckoutIntent(orgSlug(), intentId);
 			const fullUrl = result.recoveryUrl.startsWith("http")
 				? result.recoveryUrl
 				: `${window.location.origin}${result.recoveryUrl}`;
-			setRecoveryUrl(fullUrl);
-			setFeedbackMessage("Recovery link generated.");
+			s.setRecoveryUrl(fullUrl);
+			s.setFeedbackMessage("Recovery link generated.");
 		} catch (err) {
-			setErrorMessage(
-				err instanceof Error
-					? err.message
-					: "Failed to create recovery request.",
+			s.setErrorMessage(
+				resolveRecoveryError(err, "Failed to create recovery request."),
 			);
 		} finally {
-			setActionLoading(null);
+			s.setActionLoading(null);
 		}
 	}
 
 	async function handleCopyLink() {
-		const link = recoveryUrl();
+		const link = s.recoveryUrl();
 		if (!link) return;
 		try {
 			await navigator.clipboard.writeText(link);
-			setCopyFeedback("Copied to clipboard!");
-			setTimeout(() => setCopyFeedback(null), 2500);
+			s.setCopyFeedback("Copied to clipboard!");
+			setTimeout(() => s.setCopyFeedback(null), 2500);
 		} catch {
-			setCopyFeedback("Copy failed");
+			s.setCopyFeedback("Copy failed");
 		}
 	}
 
@@ -179,205 +168,122 @@ export function AdminCheckoutRecoveryPage(
 				<AccessDeniedPanel message="Only Admin members can access checkout recovery." />
 			}
 		>
-			<section class="panel flow-panel checkout-recovery-admin">
-				<header class="admin-page-header">
-					<div>
-						<h2>Checkout Recovery</h2>
-						<p>
-							Search customer sessions, review interrupted checkouts, and
-							generate recovery links.
-						</p>
-					</div>
+			<section
+				class="panel flow-panel checkout-recovery-admin"
+				aria-labelledby="checkout-recovery-customer-title"
+			>
+				<header class="help-heading-row">
+					<h2 id="checkout-recovery-customer-title">Find a customer</h2>
+					<HelpTooltip
+						id="checkout-recovery-customer-help"
+						label="About customer checkout recovery"
+						text="Find a customer to review their checkout intents and create a recovery link. Selecting a customer also brings up their expired class carts. You can check interrupted checkouts or look up a cart by reference without selecting a customer."
+					/>
 				</header>
 
-				<Show when={errorMessage()}>
+				<Show when={s.errorMessage()}>
 					<div class="alert alert-error" role="alert">
-						<p>{errorMessage()}</p>
+						<p>{s.errorMessage()}</p>
 					</div>
 				</Show>
-				<Show when={feedbackMessage()}>
+				<Show when={s.feedbackMessage()}>
 					<div class="alert alert-success" role="status">
-						<p>{feedbackMessage()}</p>
+						<p>{s.feedbackMessage()}</p>
 					</div>
 				</Show>
 
 				<form class="customer-search-form" onSubmit={handleSearch}>
-					<label class="field">
-						<span>Search Customer (Name or Email)</span>
+					<div class="field">
+						<div class="field-help-header">
+							<label for="checkout-recovery-customer-search">
+								Name or email
+							</label>
+							<HelpTooltip
+								id="checkout-recovery-customer-search-help"
+								label="Help with customer search"
+								text="Enter at least two characters of the customer's name or email. Results include customers who consented to staff access."
+							/>
+						</div>
 						<input
+							id="checkout-recovery-customer-search"
 							type="search"
+							aria-describedby="checkout-recovery-customer-search-help"
 							placeholder="e.g. customer@example.com"
-							value={searchQuery()}
-							onInput={(e) => setSearchQuery(e.currentTarget.value)}
+							value={s.searchQuery()}
+							onInput={(e) => s.setSearchQuery(e.currentTarget.value)}
 						/>
-					</label>
-					<Button type="submit" disabled={isSearching()}>
-						{isSearching() ? "Searching…" : "Search"}
-					</Button>
+					</div>
+					<div class="checkout-recovery-actions">
+						<Button
+							type="submit"
+							title="Look up customers by name or email."
+							disabled={s.isSearching()}
+						>
+							{s.isSearching() ? "Searching…" : "Search"}
+						</Button>
+					</div>
 				</form>
 
-				<Show when={searchResults().length > 0}>
-					<div class="search-results-list">
-						<h3>Matching Customers</h3>
-						<For each={searchResults()}>
-							{(cust) => (
-								<button
-									type="button"
-									class={`customer-result-item ${
-										selectedCustomer()?.customerId === cust.customerId
-											? "is-selected"
-											: ""
-									}`}
-									onClick={() => handleSelectCustomer(cust)}
-								>
-									<strong>{cust.name ?? "Unnamed Customer"}</strong>
-									<span>{cust.email ?? "No email"}</span>
-									<small>{cust.phone ?? cust.customerId}</small>
-								</button>
-							)}
-						</For>
-					</div>
-				</Show>
+				<CheckoutRecoveryCustomerResults
+					customers={s.searchResults()}
+					selectedCustomerId={selectedCustomer()?.customerId}
+					onSelect={handleSelectCustomer}
+				/>
 
-				<Show when={recoveryUrl()}>
-					<div class="recovery-result-box panel">
-						<h3>Recovery Link Ready</h3>
-						<p>
-							Provide this link to the customer to resume their checkout
-							session:
-						</p>
-						<div class="recovery-url-row">
+				<Show when={s.recoveryUrl()}>
+					<section
+						class="flow-panel checkout-recovery-subsection"
+						aria-labelledby="checkout-recovery-link-title"
+					>
+						<div class="help-heading-row">
+							<h3 id="checkout-recovery-link-title">Recovery Link Ready</h3>
+							<HelpTooltip
+								id="checkout-recovery-link-help"
+								label="Help with the recovery link"
+								text="Share this link with the selected customer so they can resume their checkout."
+							/>
+						</div>
+						<div class="field">
 							<input
 								type="text"
 								readonly
-								value={recoveryUrl() ?? ""}
+								value={s.recoveryUrl() ?? ""}
 								aria-label="Recovery Link"
+								aria-describedby="checkout-recovery-link-help"
 							/>
-							<Button type="button" onClick={handleCopyLink}>
-								{copyFeedback() ?? "Copy Link"}
+						</div>
+						<div class="checkout-recovery-actions">
+							<Button
+								type="button"
+								title="Copy the recovery link to the clipboard."
+								onClick={handleCopyLink}
+							>
+								{s.copyFeedback() ?? "Copy Link"}
 							</Button>
 						</div>
-					</div>
+					</section>
 				</Show>
 
-				<Show when={selectedCustomer()}>
-					<div class="customer-intents-section">
-						<h3>
-							Checkout Intents for{" "}
-							{selectedCustomer()?.name ?? selectedCustomer()?.email}
-						</h3>
-
-						<Show when={isLoadingIntents()}>
-							<p>Loading checkout intents…</p>
-						</Show>
-
-						<Show when={!isLoadingIntents() && intents().length === 0}>
-							<p class="muted">
-								No recoverable checkout intents found for this customer.
-							</p>
-						</Show>
-
-						<Show when={!isLoadingIntents() && intents().length > 0}>
-							<div class="table-container">
-								<table class="admin-table">
-									<thead>
-										<tr>
-											<th>Date</th>
-											<th>Type / Offering</th>
-											<th>Division</th>
-											<th>Amount</th>
-											<th>Status</th>
-											<th>Diagnostic State</th>
-											<th>Actions</th>
-										</tr>
-									</thead>
-									<tbody>
-										<For each={intents()}>
-											{(intent) => (
-												<tr>
-													<td>{formatDate(intent.createdAtIso)}</td>
-													<td>
-														<strong>{formatIntentType(intent)}</strong>
-														<Show when={intent.offeringId}>
-															<small> ({intent.offeringId})</small>
-														</Show>
-													</td>
-													<td>
-														{intent.divisionNameSnapshot ??
-															intent.divisionId ??
-															"—"}
-													</td>
-													<td>
-														{intent.amount} {intent.currencyCode}
-													</td>
-													<td>
-														<span
-															class={`status-badge status-${intent.status}`}
-														>
-															{intent.status}
-														</span>
-													</td>
-													<td>{formatDiagnostic(intent)}</td>
-													<td class="action-cell">
-														<Show
-															when={confirmInvalidateId() === intent.id}
-															fallback={
-																<div class="action-buttons">
-																	<Button
-																		type="button"
-																		class="button-secondary"
-																		disabled={actionLoading() === intent.id}
-																		onClick={() =>
-																			setConfirmInvalidateId(intent.id)
-																		}
-																	>
-																		Invalidate
-																	</Button>
-																	<Button
-																		type="button"
-																		class="button-primary"
-																		disabled={actionLoading() === intent.id}
-																		onClick={() =>
-																			handleAttemptRecovery(intent.id)
-																		}
-																	>
-																		{actionLoading() === intent.id
-																			? "Creating…"
-																			: "Attempt Recovery"}
-																	</Button>
-																</div>
-															}
-														>
-															<div class="confirm-box">
-																<span>Confirm invalidate?</span>
-																<Button
-																	type="button"
-																	class="button-danger"
-																	disabled={actionLoading() === intent.id}
-																	onClick={() => handleInvalidate(intent.id)}
-																>
-																	Yes, Invalidate
-																</Button>
-																<Button
-																	type="button"
-																	class="button-secondary"
-																	onClick={() => setConfirmInvalidateId(null)}
-																>
-																	Cancel
-																</Button>
-															</div>
-														</Show>
-													</td>
-												</tr>
-											)}
-										</For>
-									</tbody>
-								</table>
-							</div>
-						</Show>
-					</div>
-				</Show>
+				<CheckoutRecoveryIntentList
+					customer={selectedCustomer()}
+					loading={s.isLoadingIntents()}
+					intents={s.intents()}
+					actionLoadingId={s.actionLoading()}
+					confirmInvalidateId={s.confirmInvalidateId()}
+					onPromptInvalidate={s.setConfirmInvalidateId}
+					onCancelInvalidate={() => s.setConfirmInvalidateId(null)}
+					onConfirmInvalidate={(id) => void handleInvalidate(id)}
+					onAttemptRecovery={(id) => void handleAttemptRecovery(id)}
+				/>
 			</section>
+
+			<AdminClassCheckoutRecoveries
+				slug={orgSlug()}
+				customer={selectedCustomer()}
+				onCartCleared={() =>
+					void loadCustomerIntents(selectedCustomer()?.customerId)
+				}
+			/>
 		</Show>
 	);
 }

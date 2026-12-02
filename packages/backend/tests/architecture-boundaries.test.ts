@@ -8,6 +8,7 @@ export const BOUNDED_CONTEXTS = [
 	"customer-identity",
 	"teacher-directory",
 	"volunteers-comms",
+	"class-registration",
 	"class-checkout",
 	"commerce-projection",
 ] as const;
@@ -28,17 +29,25 @@ export const ALLOWED_UPSTREAM_CONTEXTS: Readonly<
 		"customer-identity",
 	],
 	"volunteers-comms": ["tenant-org", "catalog-repertoire", "customer-identity"],
+	"class-registration": [
+		"tenant-org",
+		"catalog-repertoire",
+		"customer-identity",
+		"teacher-directory",
+	],
 	"class-checkout": [
 		"tenant-org",
 		"catalog-repertoire",
 		"customer-identity",
 		"teacher-directory",
+		"class-registration",
 	],
 	"commerce-projection": [
 		"tenant-org",
 		"catalog-repertoire",
 		"customer-identity",
 		"teacher-directory",
+		"class-registration",
 		"class-checkout",
 	],
 };
@@ -332,8 +341,8 @@ const buildLines = (n: number): string =>
 const rulesOf = (files: Readonly<Record<string, string>>): BoundaryRuleId[] =>
 	analyzeArchitectureBoundaries(files).map((v) => v.rule);
 
-test("verifies the 7 canonical bounded contexts form a strict acyclic DAG", () => {
-	expect(BOUNDED_CONTEXTS).toHaveLength(7);
+test("verifies the canonical bounded contexts form a strict acyclic DAG", () => {
+	expect(BOUNDED_CONTEXTS).toHaveLength(8);
 	expect(Object.keys(ALLOWED_UPSTREAM_CONTEXTS)).toEqual([...BOUNDED_CONTEXTS]);
 	expect(findGraphCycles(ALLOWED_UPSTREAM_CONTEXTS)).toEqual([]);
 	expect(findGraphCycles({ a: ["b"], b: ["a"] })).toEqual(["a -> b -> a"]);
@@ -413,4 +422,27 @@ test("flags escapes, forbidden packages, unknown contexts, 501-line files, re-ex
 	expect(rules.join(",")).toBe(
 		"permitted-backend-layer,forbidden-package,forbidden-package,known-context,known-context,line-ceiling,line-ceiling,cross-domain-dag,cross-domain-dag",
 	);
+});
+
+test("enforces 500-line ceiling on backend app.ts and composition modules", () => {
+	const appPath = resolve(repositoryRoot, "packages/backend/src/app.ts");
+	const appContent = TypeScript.sys.readFile(appPath);
+	expect(appContent).toBeDefined();
+	expect(countFileLines(appContent ?? "")).toBeLessThanOrEqual(
+		MAX_DOMAIN_FILE_LINES,
+	);
+
+	const compositionDir = resolve(
+		repositoryRoot,
+		"packages/backend/src/composition",
+	);
+	if (TypeScript.sys.directoryExists(compositionDir)) {
+		for (const file of TypeScript.sys.readDirectory(compositionDir, [".ts"])) {
+			const content = TypeScript.sys.readFile(file);
+			expect(content).toBeDefined();
+			expect(countFileLines(content ?? "")).toBeLessThanOrEqual(
+				MAX_DOMAIN_FILE_LINES,
+			);
+		}
+	}
 });

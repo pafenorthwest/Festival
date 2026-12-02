@@ -15,14 +15,15 @@ import {
 } from "solid-js";
 import { Button } from "../components/Button.js";
 import { FestivalPieceEditor } from "../components/FestivalPieceEditor.js";
+import { CUSTOMER_HELP_TEXT, HelpTooltip } from "../components/HelpTooltip.js";
 import {
 	listRegistrationAccompanists,
 	updateRegistrationMetadata,
 } from "../lib/api.js";
-import { useConcertoCatalogSearch } from "./festivalRegistrationHooks.js";
 import {
 	canEditPurchasedRegistration,
 	formatPurchasedCutoff,
+	getEditableRegistrationPieces,
 	KEEP_CURRENT_ACCOMPANIST,
 	purchasedRegistrationReadOnlyReason,
 	purchasedRegistrationUpdate,
@@ -39,7 +40,7 @@ export function PurchasedRegistrationEditor(props: {
 	onSaved: () => Promise<void>;
 	onRefresh: () => Promise<void>;
 }) {
-	const initialPieces = props.registration.metadata?.repertoireJson ?? [];
+	const initialPieces = getEditableRegistrationPieces(props.registration);
 	const [pieces, setPieces] = createSignal<RepertoirePiece[]>(
 		initialPieces.map((piece) => ({ ...piece })),
 	);
@@ -69,11 +70,6 @@ export function PurchasedRegistrationEditor(props: {
 		requiresConcerto() ||
 		initialPieces.some((piece) => Boolean(piece.catalogWorkId)) ||
 		catalogRequested();
-	const catalog = useConcertoCatalogSearch(
-		() => props.slug,
-		() => props.festival?.shortName ?? "",
-		() => canEdit() && showCatalog(),
-	);
 	const [accompanistOptions] = createResource(
 		() => (canEdit() ? props.festival?.shortName : undefined),
 		async (festivalSlug) => {
@@ -221,13 +217,20 @@ export function PurchasedRegistrationEditor(props: {
 			<div class="parent-content-grid">
 				<div class="flow-panel">
 					<Show when={canEdit() && !showCatalog()}>
-						<Button
-							type="button"
-							variant="secondary"
-							onClick={() => setCatalogRequested(true)}
-						>
-							Choose a catalog work
-						</Button>
+						<div class="inline-help-row">
+							<Button
+								type="button"
+								variant="secondary"
+								onClick={() => setCatalogRequested(true)}
+							>
+								Choose a catalog work
+							</Button>
+							<HelpTooltip
+								id="purchased-catalog-work-help"
+								label="About concerto catalog works"
+								text={CUSTOMER_HELP_TEXT.concertoCatalog}
+							/>
+						</div>
 					</Show>
 					<FestivalPieceEditor
 						pieces={pieces()}
@@ -238,10 +241,14 @@ export function PurchasedRegistrationEditor(props: {
 						performanceMinutes={
 							props.registration.festivalClass?.performanceMinutes ?? 0
 						}
-						requiresConcerto={requiresConcerto()}
-						showCatalog={showCatalog()}
-						catalogSearch={catalog}
-						catalogWorks={catalog.catalogWorks()}
+						catalogScope={
+							showCatalog() && props.festival
+								? {
+										organizationSlug: props.slug,
+										festivalSlug: props.festival.shortName,
+									}
+								: undefined
+						}
 						onDirtyChange={(value) =>
 							setUnsavedPiece((current) => value || (!canEdit() && current))
 						}

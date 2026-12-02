@@ -20,6 +20,7 @@ export function buildCanonicalPostgresSchemaSql(schema: string): string {
 		CREATE SCHEMA IF NOT EXISTS ${safeSchema};
 		CREATE EXTENSION IF NOT EXISTS pgcrypto;
 		CREATE EXTENSION IF NOT EXISTS btree_gist;
+		CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA public;
 
 		CREATE TABLE IF NOT EXISTS ${safeSchema}.schema_migrations (
 			version TEXT PRIMARY KEY,
@@ -159,12 +160,15 @@ export function buildCanonicalPostgresSchemaSql(schema: string): string {
 			is_active BOOLEAN NOT NULL DEFAULT TRUE,
 			display_order INTEGER NOT NULL CHECK (display_order >= 0),
 			required_subtype_id TEXT NULL,
+			collaborative BOOLEAN NOT NULL DEFAULT FALSE,
 			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 			UNIQUE (organization_id, kind, normalized_name), UNIQUE (organization_id, kind, display_order),
 			UNIQUE (id, organization_id),
 			FOREIGN KEY (required_subtype_id, organization_id) REFERENCES ${safeSchema}.registration_catalog_values (id, organization_id) ON DELETE SET NULL (required_subtype_id),
-			CHECK (required_subtype_id IS NULL OR required_subtype_id <> id)
+			CHECK (required_subtype_id IS NULL OR required_subtype_id <> id),
+			CONSTRAINT registration_catalog_values_collaborative_subtype_check CHECK (kind = 'class_subtype' OR collaborative = FALSE)
 		);
+		CREATE UNIQUE INDEX IF NOT EXISTS registration_catalog_values_id_organization_key ON ${safeSchema}.registration_catalog_values (id, organization_id);
 		CREATE TABLE IF NOT EXISTS ${safeSchema}.festival_class_configurations (
 			id TEXT PRIMARY KEY,
 			organization_id TEXT NOT NULL REFERENCES ${safeSchema}.organizations (id) ON DELETE CASCADE,
@@ -184,6 +188,8 @@ export function buildCanonicalPostgresSchemaSql(schema: string): string {
 			FOREIGN KEY (class_subtype_id, organization_id) REFERENCES ${safeSchema}.registration_catalog_values (id, organization_id) ON DELETE RESTRICT,
 			FOREIGN KEY (division_id, organization_id) REFERENCES ${safeSchema}.organization_divisions (id, organization_id) ON DELETE RESTRICT
 		);
+		CREATE UNIQUE INDEX IF NOT EXISTS festival_class_configurations_id_organization_key ON ${safeSchema}.festival_class_configurations (id, organization_id);
+		CREATE UNIQUE INDEX IF NOT EXISTS festival_class_configurations_id_organization_festival_key ON ${safeSchema}.festival_class_configurations (id, organization_id, festival_id);
 		CREATE TABLE IF NOT EXISTS ${safeSchema}.festival_class_capacity_audit_logs (
 			id TEXT PRIMARY KEY,
 			organization_id TEXT NOT NULL REFERENCES ${safeSchema}.organizations (id) ON DELETE CASCADE,
@@ -253,6 +259,8 @@ export function buildCanonicalPostgresSchemaSql(schema: string): string {
 			FOREIGN KEY (organization_id) REFERENCES ${safeSchema}.organizations (id) ON DELETE CASCADE,
 			FOREIGN KEY (parent_customer_id, organization_id) REFERENCES ${safeSchema}.festival_customers (id, organization_id) ON DELETE CASCADE
 		);
+		CREATE UNIQUE INDEX IF NOT EXISTS festival_children_id_organization_key ON ${safeSchema}.festival_children (id, organization_id);
+		CREATE UNIQUE INDEX IF NOT EXISTS festival_children_id_organization_parent_key ON ${safeSchema}.festival_children (id, organization_id, parent_customer_id);
 		CREATE TABLE IF NOT EXISTS ${safeSchema}.festival_child_age_snapshots (
 			id TEXT PRIMARY KEY, child_id TEXT NOT NULL, organization_id TEXT NOT NULL,
 			age INTEGER NOT NULL, created_at TIMESTAMPTZ NOT NULL, valid_until TIMESTAMPTZ NOT NULL, superseded_at TIMESTAMPTZ NULL,
@@ -275,6 +283,7 @@ export function buildCanonicalPostgresSchemaSql(schema: string): string {
 			FOREIGN KEY (parent_customer_id, organization_id) REFERENCES ${safeSchema}.festival_customers (id, organization_id) ON DELETE CASCADE,
 			FOREIGN KEY (child_id, organization_id, parent_customer_id) REFERENCES ${safeSchema}.festival_children (id, organization_id, parent_customer_id) ON DELETE CASCADE
 		);
+		CREATE UNIQUE INDEX IF NOT EXISTS festival_class_waitlist_entries_reference_key ON ${safeSchema}.festival_class_waitlist_entries (id, organization_id, festival_class_id, parent_customer_id, child_id);
 		CREATE TABLE IF NOT EXISTS ${safeSchema}.festival_class_waitlist_events (
 			id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
 			organization_id TEXT NOT NULL REFERENCES ${safeSchema}.organizations (id) ON DELETE CASCADE,
@@ -328,6 +337,7 @@ export function buildCanonicalPostgresSchemaSql(schema: string): string {
 			FOREIGN KEY (festival_class_id, organization_id) REFERENCES ${safeSchema}.festival_class_configurations (id, organization_id) ON DELETE RESTRICT,
 			FOREIGN KEY (child_id, organization_id) REFERENCES ${safeSchema}.festival_children (id, organization_id) ON DELETE RESTRICT
 		);
+		CREATE UNIQUE INDEX IF NOT EXISTS checkout_intents_id_organization_key ON ${safeSchema}.checkout_intents (id, organization_id);
 CREATE TABLE IF NOT EXISTS ${safeSchema}.class_checkout_executions (
     intent_id TEXT PRIMARY KEY, organization_id TEXT NOT NULL, customer_id TEXT NOT NULL,
     fingerprint TEXT NOT NULL, request_snapshot JSONB NOT NULL,
@@ -351,6 +361,7 @@ CREATE TABLE IF NOT EXISTS ${safeSchema}.class_checkout_execution_events (
     FOREIGN KEY (intent_id, organization_id) REFERENCES ${safeSchema}.class_checkout_executions(intent_id, organization_id) ON DELETE RESTRICT
 );
 CREATE INDEX IF NOT EXISTS class_checkout_executions_recovery_idx ON ${safeSchema}.class_checkout_executions (organization_id,customer_id,state);
+CREATE INDEX IF NOT EXISTS idx_class_checkout_executions_running_lease ON ${safeSchema}.class_checkout_executions (organization_id, lease_expires_at) WHERE (state = 'running');
 CREATE INDEX IF NOT EXISTS class_checkout_execution_events_intent_idx ON ${safeSchema}.class_checkout_execution_events (organization_id,intent_id,created_at);
 
 		CREATE TABLE IF NOT EXISTS ${safeSchema}.checkout_intent_lines (
@@ -367,8 +378,68 @@ CREATE INDEX IF NOT EXISTS class_checkout_execution_events_intent_idx ON ${safeS
 			currency_code TEXT NOT NULL,
 			division_id TEXT NULL,
 			division_name_snapshot TEXT NULL,
-			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+			class_registration_id TEXT NULL
 		);
+		CREATE TABLE IF NOT EXISTS ${safeSchema}.class_registrations (
+			id TEXT NOT NULL PRIMARY KEY,
+			organization_id TEXT NOT NULL,
+			festival_id TEXT NOT NULL,
+			festival_class_id TEXT NOT NULL,
+			parent_customer_id TEXT NOT NULL,
+			child_id TEXT NOT NULL,
+			state TEXT NOT NULL CHECK (state = ANY (ARRAY['draft'::text, 'waitlist'::text, 'available_for_registration'::text, 'registered'::text, 'withdrawn'::text, 'discarded'::text])),
+			queued_at TIMESTAMPTZ NULL,
+			offered_at TIMESTAMPTZ NULL,
+			registered_at TIMESTAMPTZ NULL,
+			withdrawn_at TIMESTAMPTZ NULL,
+			discarded_at TIMESTAMPTZ NULL,
+			checkout_intent_id TEXT NULL,
+			checkout_intent_line_id TEXT NULL,
+			shopify_order_gid TEXT NULL,
+			shopify_order_line_gid TEXT NULL,
+			paid_amount_cents INTEGER NULL CHECK (paid_amount_cents IS NULL OR paid_amount_cents >= 0),
+			paid_currency_code TEXT NULL CHECK (paid_currency_code IS NULL OR paid_currency_code ~ '^[A-Z]{3}$'),
+			admitted_cart_reference TEXT NULL,
+			capacity_at_allocation INTEGER NULL CHECK (capacity_at_allocation IS NULL OR capacity_at_allocation > 0),
+			placed_count_before_allocation INTEGER NULL CHECK (placed_count_before_allocation IS NULL OR placed_count_before_allocation >= 0),
+			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+			updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+			UNIQUE (id, organization_id),
+			FOREIGN KEY (organization_id) REFERENCES ${safeSchema}.organizations (id) ON DELETE CASCADE,
+			FOREIGN KEY (festival_id, organization_id) REFERENCES ${safeSchema}.festivals (id, organization_id) ON DELETE CASCADE,
+			FOREIGN KEY (festival_class_id, organization_id, festival_id) REFERENCES ${safeSchema}.festival_class_configurations (id, organization_id, festival_id) ON DELETE CASCADE,
+			FOREIGN KEY (parent_customer_id, organization_id) REFERENCES ${safeSchema}.festival_customers (id, organization_id) ON DELETE CASCADE,
+			FOREIGN KEY (child_id, organization_id, parent_customer_id) REFERENCES ${safeSchema}.festival_children (id, organization_id, parent_customer_id) ON DELETE CASCADE,
+			FOREIGN KEY (checkout_intent_id, organization_id) REFERENCES ${safeSchema}.checkout_intents (id, organization_id) ON DELETE SET NULL (checkout_intent_id),
+			FOREIGN KEY (checkout_intent_line_id) REFERENCES ${safeSchema}.checkout_intent_lines (id) ON DELETE SET NULL
+		);
+		CREATE TABLE IF NOT EXISTS ${safeSchema}.class_registration_transitions (
+			id BIGINT GENERATED BY DEFAULT AS IDENTITY NOT NULL PRIMARY KEY,
+			organization_id TEXT NOT NULL,
+			registration_id TEXT NOT NULL,
+			festival_id TEXT NOT NULL,
+			festival_class_id TEXT NOT NULL,
+			from_state TEXT NULL CHECK (from_state IS NULL OR from_state = ANY (ARRAY['draft'::text, 'waitlist'::text, 'available_for_registration'::text, 'registered'::text, 'withdrawn'::text, 'discarded'::text])),
+			to_state TEXT NOT NULL CHECK (to_state = ANY (ARRAY['draft'::text, 'waitlist'::text, 'available_for_registration'::text, 'registered'::text, 'withdrawn'::text, 'discarded'::text])),
+			actor_type TEXT NOT NULL CHECK (actor_type = ANY (ARRAY['parent'::text, 'admin'::text, 'system'::text])),
+			actor_id TEXT NOT NULL,
+			reason TEXT NULL,
+			metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+			occurred_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+			FOREIGN KEY (organization_id) REFERENCES ${safeSchema}.organizations (id) ON DELETE CASCADE,
+			FOREIGN KEY (registration_id, organization_id) REFERENCES ${safeSchema}.class_registrations (id, organization_id) ON DELETE CASCADE,
+			FOREIGN KEY (festival_id, organization_id) REFERENCES ${safeSchema}.festivals (id, organization_id) ON DELETE CASCADE,
+			FOREIGN KEY (festival_class_id, organization_id, festival_id) REFERENCES ${safeSchema}.festival_class_configurations (id, organization_id, festival_id) ON DELETE CASCADE
+		);
+		DO $checkout_intent_lines_class_reg_fk$
+		BEGIN
+			IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = '${safeSchema}.checkout_intent_lines'::regclass AND conname = 'checkout_intent_lines_class_registration_id_fkey') THEN
+				ALTER TABLE ${safeSchema}.checkout_intent_lines
+					ADD CONSTRAINT checkout_intent_lines_class_registration_id_fkey
+					FOREIGN KEY (class_registration_id) REFERENCES ${safeSchema}.class_registrations (id) ON DELETE SET NULL;
+			END IF;
+		END $checkout_intent_lines_class_reg_fk$;
 		CREATE TABLE IF NOT EXISTS ${safeSchema}.checkout_recovery_requests (
 			id TEXT PRIMARY KEY,
 			organization_id TEXT NOT NULL REFERENCES ${safeSchema}.organizations (id) ON DELETE CASCADE,
@@ -410,7 +481,7 @@ CREATE INDEX IF NOT EXISTS class_checkout_execution_events_intent_idx ON ${safeS
 			id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::TEXT,
 			organization_id TEXT NOT NULL REFERENCES ${safeSchema}.organizations (id) ON DELETE CASCADE,
 			festival_id TEXT REFERENCES ${safeSchema}.festivals (id) ON DELETE CASCADE,
-			class_entitlement_id TEXT NOT NULL REFERENCES ${safeSchema}.class_entitlements (id) ON DELETE CASCADE,
+			class_entitlement_id TEXT NOT NULL REFERENCES ${safeSchema}.class_registrations (id) ON DELETE CASCADE,
 			action TEXT NOT NULL CHECK (action IN ('drop', 'transfer', 'waitlist_promote', 'revert')),
 			actor_uid TEXT NOT NULL,
 			actor_role TEXT NOT NULL CHECK (actor_role IN ('customer', 'admin', 'system')),
@@ -423,7 +494,7 @@ CREATE INDEX IF NOT EXISTS class_checkout_execution_events_intent_idx ON ${safeS
 			id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::TEXT,
 			organization_id TEXT NOT NULL REFERENCES ${safeSchema}.organizations (id) ON DELETE CASCADE,
 			registration_change_log_id TEXT REFERENCES ${safeSchema}.registration_change_logs (id) ON DELETE SET NULL,
-			class_entitlement_id TEXT REFERENCES ${safeSchema}.class_entitlements (id) ON DELETE CASCADE,
+			class_entitlement_id TEXT REFERENCES ${safeSchema}.class_registrations (id) ON DELETE CASCADE,
 			shopify_order_id TEXT,
 			shopify_order_line_id TEXT,
 			shopify_refund_id TEXT,
@@ -453,7 +524,7 @@ CREATE INDEX IF NOT EXISTS class_checkout_execution_events_intent_idx ON ${safeS
 			id TEXT NOT NULL,
 			organization_id TEXT NOT NULL,
 			festival_id TEXT NOT NULL,
-			checkout_intent_id TEXT NOT NULL,
+			checkout_intent_id TEXT,
 			checkout_intent_line_id TEXT,
 			class_entitlement_id TEXT,
 			teacher_membership_id TEXT NOT NULL,
@@ -461,8 +532,10 @@ CREATE INDEX IF NOT EXISTS class_checkout_execution_events_intent_idx ON ${safeS
 			repertoire_json JSONB NOT NULL,
 			registration_snapshot JSONB,
 			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+			class_registration_id TEXT,
 			CONSTRAINT registration_metadata_pkey PRIMARY KEY (id),
 			CONSTRAINT registration_metadata_id_organization_id_key UNIQUE (id, organization_id),
+			CONSTRAINT registration_metadata_anchor_check CHECK (checkout_intent_id IS NOT NULL OR class_registration_id IS NOT NULL),
 			CONSTRAINT registration_metadata_organization_id_fkey
 				FOREIGN KEY (organization_id) REFERENCES ${safeSchema}.organizations(id) ON DELETE CASCADE,
 			CONSTRAINT registration_metadata_festival_id_fkey
@@ -473,6 +546,8 @@ CREATE INDEX IF NOT EXISTS class_checkout_execution_events_intent_idx ON ${safeS
 				FOREIGN KEY (checkout_intent_line_id) REFERENCES ${safeSchema}.checkout_intent_lines(id) ON DELETE CASCADE,
 			CONSTRAINT registration_metadata_class_entitlement_id_fkey
 				FOREIGN KEY (class_entitlement_id) REFERENCES ${safeSchema}.class_entitlements(id) ON DELETE SET NULL,
+			CONSTRAINT registration_metadata_class_registration_id_organization_id_fkey
+				FOREIGN KEY (class_registration_id, organization_id) REFERENCES ${safeSchema}.class_registrations(id, organization_id) ON DELETE SET NULL (class_registration_id),
 			CONSTRAINT registration_metadata_teacher_membership_id_fkey
 				FOREIGN KEY (teacher_membership_id) REFERENCES ${safeSchema}.membership_entitlements(id) ON DELETE RESTRICT,
 			CONSTRAINT registration_metadata_accompanist_membership_id_fkey
@@ -931,6 +1006,9 @@ CREATE INDEX IF NOT EXISTS class_checkout_execution_events_intent_idx ON ${safeS
             IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'lock_class_capacity_cutoff' AND tgrelid = '${safeSchema}.class_entitlements'::regclass) THEN
                 CREATE TRIGGER lock_class_capacity_cutoff BEFORE INSERT OR UPDATE OR DELETE ON ${safeSchema}.class_entitlements FOR EACH STATEMENT EXECUTE FUNCTION ${safeSchema}.lock_class_capacity_cutoff();
             END IF;
+            IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'lock_class_capacity_cutoff' AND tgrelid = '${safeSchema}.class_registrations'::regclass) THEN
+                CREATE TRIGGER lock_class_capacity_cutoff BEFORE INSERT OR UPDATE OR DELETE ON ${safeSchema}.class_registrations FOR EACH STATEMENT EXECUTE FUNCTION ${safeSchema}.lock_class_capacity_cutoff();
+            END IF;
         END $capacity_triggers$;
 
 		CREATE OR REPLACE FUNCTION ${safeSchema}.enforce_shopify_shop_ownership()
@@ -955,6 +1033,7 @@ CREATE INDEX IF NOT EXISTS class_checkout_execution_events_intent_idx ON ${safeS
 
 		CREATE UNIQUE INDEX IF NOT EXISTS idx_organization_divisions_name ON ${safeSchema}.organization_divisions (organization_id, normalized_name);
 		CREATE UNIQUE INDEX IF NOT EXISTS idx_organization_divisions_order ON ${safeSchema}.organization_divisions (organization_id, display_order);
+		CREATE UNIQUE INDEX IF NOT EXISTS idx_invites_pending_org_email_lower ON ${safeSchema}.invites (organization_id, LOWER(email)) WHERE accepted_at IS NULL;
 		CREATE UNIQUE INDEX IF NOT EXISTS idx_memberships_user_org ON ${safeSchema}.memberships (user_id, organization_id);
 		CREATE UNIQUE INDEX IF NOT EXISTS idx_festivals_org_code ON ${safeSchema}.festivals (organization_id, code);
 		CREATE UNIQUE INDEX IF NOT EXISTS idx_festivals_org_short_name ON ${safeSchema}.festivals (organization_id, short_name);
@@ -1016,6 +1095,31 @@ CREATE INDEX IF NOT EXISTS class_checkout_execution_events_intent_idx ON ${safeS
 			ON ${safeSchema}.checkout_intent_lines (checkout_intent_id, line_index);
 		CREATE INDEX IF NOT EXISTS idx_checkout_intent_lines_child_id ON ${safeSchema}.checkout_intent_lines (child_id);
 		CREATE INDEX IF NOT EXISTS idx_checkout_intent_lines_festival_class_id ON ${safeSchema}.checkout_intent_lines (festival_class_id);
+		CREATE INDEX IF NOT EXISTS idx_checkout_intent_lines_class_registration
+			ON ${safeSchema}.checkout_intent_lines (class_registration_id)
+			WHERE class_registration_id IS NOT NULL;
+		CREATE UNIQUE INDEX IF NOT EXISTS idx_class_registrations_active_unique
+			ON ${safeSchema}.class_registrations (organization_id, festival_id, festival_class_id, child_id)
+			WHERE state = ANY (ARRAY['draft'::text, 'waitlist'::text, 'available_for_registration'::text, 'registered'::text]);
+		CREATE UNIQUE INDEX IF NOT EXISTS idx_class_registrations_order_line_unique
+			ON ${safeSchema}.class_registrations (organization_id, shopify_order_line_gid)
+			WHERE shopify_order_line_gid IS NOT NULL;
+		CREATE UNIQUE INDEX IF NOT EXISTS idx_class_registrations_intent_line_unique
+			ON ${safeSchema}.class_registrations (checkout_intent_line_id)
+			WHERE checkout_intent_line_id IS NOT NULL;
+		CREATE INDEX IF NOT EXISTS idx_class_registrations_registered_capacity
+			ON ${safeSchema}.class_registrations (organization_id, festival_class_id)
+			WHERE state = 'registered'::text;
+		CREATE INDEX IF NOT EXISTS idx_class_registrations_waitlist_queue
+			ON ${safeSchema}.class_registrations (organization_id, festival_class_id, queued_at, id)
+			WHERE state = 'waitlist'::text;
+		CREATE INDEX IF NOT EXISTS idx_class_registrations_draft_class
+			ON ${safeSchema}.class_registrations (organization_id, festival_class_id)
+			WHERE state = 'draft'::text;
+		CREATE INDEX IF NOT EXISTS idx_class_registrations_parent_festival
+			ON ${safeSchema}.class_registrations (organization_id, parent_customer_id, festival_id);
+		CREATE INDEX IF NOT EXISTS idx_class_registration_transitions_registration
+			ON ${safeSchema}.class_registration_transitions (organization_id, registration_id, occurred_at, id);
 		CREATE INDEX IF NOT EXISTS registration_metadata_checkout_intent_id_idx
 			ON ${safeSchema}.registration_metadata(checkout_intent_id);
 		CREATE UNIQUE INDEX IF NOT EXISTS registration_metadata_checkout_intent_line_id_unique
@@ -1024,6 +1128,14 @@ CREATE INDEX IF NOT EXISTS class_checkout_execution_events_intent_idx ON ${safeS
 		CREATE INDEX IF NOT EXISTS registration_metadata_organization_class_entitlement_idx
 			ON ${safeSchema}.registration_metadata(organization_id, class_entitlement_id)
 			WHERE class_entitlement_id IS NOT NULL;
+		CREATE UNIQUE INDEX IF NOT EXISTS idx_registration_metadata_class_registration_unique
+			ON ${safeSchema}.registration_metadata(class_registration_id)
+			WHERE class_registration_id IS NOT NULL;
+		CREATE INDEX IF NOT EXISTS idx_repertoire_contributors_name_trgm
+			ON ${safeSchema}.repertoire_contributors USING gin (normalized_name public.gin_trgm_ops);
+		CREATE INDEX IF NOT EXISTS idx_repertoire_works_active_title_trgm
+			ON ${safeSchema}.repertoire_works USING gin (normalized_title public.gin_trgm_ops)
+			WHERE is_active;
 		CREATE INDEX IF NOT EXISTS repertoire_works_organization_title_idx
 			ON ${safeSchema}.repertoire_works(organization_id, normalized_title);
 		CREATE INDEX IF NOT EXISTS repertoire_work_contributors_contributor_idx

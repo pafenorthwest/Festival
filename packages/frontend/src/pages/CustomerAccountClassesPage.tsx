@@ -9,6 +9,8 @@ import {
 } from "solid-js";
 import type { FestivalAppController } from "../app/useFestivalAppController.js";
 import { Button } from "../components/Button.js";
+import { CUSTOMER_HELP_TEXT, HelpTooltip } from "../components/HelpTooltip.js";
+import { useOptionalCustomerIdentity } from "../domains/customer/CustomerIdentityContext.js";
 import type { CustomerClassRegistrationItem } from "../lib/api.js";
 import {
 	getPublicDivisions,
@@ -44,6 +46,7 @@ export function CustomerAccountClassesPage(props: {
 	slug: string;
 	app?: FestivalAppController;
 }) {
+	const customerIdentity = useOptionalCustomerIdentity();
 	const [registrations, setRegistrations] = createSignal<
 		CustomerClassRegistrationItem[]
 	>([]);
@@ -86,6 +89,9 @@ export function CustomerAccountClassesPage(props: {
 	async function reloadRegistrations() {
 		const response = await listCustomerClassRegistrations(props.slug);
 		setRegistrations(response.registrations);
+		if (customerIdentity?.pendingCheckout.ownerSlug() === props.slug) {
+			void customerIdentity.pendingCheckout.refresh();
+		}
 	}
 	async function loadClasses() {
 		setLoading(true);
@@ -236,11 +242,18 @@ export function CustomerAccountClassesPage(props: {
 																				"waitlisted"
 																			}
 																		>
-																			<span
-																				class="badge badge-neutral"
-																				data-testid="paid-waitlisted-badge"
-																			>
-																				Waitlisted (Paid)
+																			<span class="inline-help-row">
+																				<span
+																					class="badge badge-neutral"
+																					data-testid="paid-waitlisted-badge"
+																				>
+																					Waitlisted (Paid)
+																				</span>
+																				<HelpTooltip
+																					id={`paid-waitlisted-help-${registration.entitlement.id}`}
+																					label="About Waitlisted (Paid) status"
+																					text={CUSTOMER_HELP_TEXT.paidWaitlist}
+																				/>
 																			</span>
 																		</Show>
 																		<Show

@@ -1,0 +1,79 @@
+name: festival-monitoring
+
+services:
+  docker-socket-proxy:
+    image: tecnativa/docker-socket-proxy:0.3.0
+    restart: unless-stopped
+    environment:
+      # CONTAINERS: 1 covers container logs; INFO and IMAGES are required by cAdvisor; NETWORKS: 1 is required by Alloy discovery.docker.
+      CONTAINERS: 1
+      INFO: 1
+      IMAGES: 1
+      NETWORKS: 1
+      POST: 0
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - monitoring_internal
+    mem_limit: 16m
+    security_opt:
+      - no-new-privileges:true
+
+  postgres-exporter:
+    image: prometheuscommunity/postgres-exporter:v0.17.1
+    restart: unless-stopped
+    command:
+      - "--extend.query-path=/etc/postgres-exporter/queries.yaml"
+      - "--collector.stat_checkpointer"
+    environment:
+      DATA_SOURCE_URI: "postgres:5432/festival_octv3_db?sslmode=disable"
+      DATA_SOURCE_USER: "festival_monitor"
+      DATA_SOURCE_PASS: "${FESTIVAL_MONITOR_PASSWORD:?Set FESTIVAL_MONITOR_PASSWORD in /opt/monitoring/.env}"
+    volumes:
+      - ./queries.yaml:/etc/postgres-exporter/queries.yaml:ro
+    networks:
+      - monitoring_internal
+      - festival-cloud_default
+    mem_limit: 24m
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+
+  alloy:
+    image: grafana/alloy:v1.5.1
+    restart: unless-stopped
+    cgroup: host
+    command:
+      - "run"
+      - "--server.http.listen-addr=127.0.0.1:12345"
+      - "--storage.path=/var/lib/alloy/data"
+      - "/etc/alloy/config.alloy"
+    environment:
+      GRAFANA_CLOUD_PROM_URL: "${GRAFANA_CLOUD_PROM_URL:?Set GRAFANA_CLOUD_PROM_URL in /opt/monitoring/.env}"
+      GRAFANA_CLOUD_PROM_USER: "${GRAFANA_CLOUD_PROM_USER:?Set GRAFANA_CLOUD_PROM_USER in /opt/monitoring/.env}"
+      GRAFANA_CLOUD_METRICS_TOKEN: "${GRAFANA_CLOUD_METRICS_TOKEN:?Set GRAFANA_CLOUD_METRICS_TOKEN in /opt/monitoring/.env}"
+      MONITORING_INSTANCE_LABEL: "${MONITORING_INSTANCE_LABEL:?Set MONITORING_INSTANCE_LABEL in /opt/monitoring/.env}"
+    volumes:
+      - ./config.alloy:/etc/alloy/config.alloy:ro
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /sys:/sys:ro
+      - /:/host/root:ro
+      - alloy_data:/var/lib/alloy/data
+    depends_on:
+      - docker-socket-proxy
+      - postgres-exporter
+    networks:
+      - monitoring_internal
+    mem_limit: 96m
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  alloy_data:
+
+networks:
+  monitoring_internal:
+    internal: false
+  festival-cloud_default:
+    external: true

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
 import type { ClassRegistrationSnapshot } from "@festival/common";
 import {
 	CLASS_CHECKOUT_LINE_IDENTITY_PROTOCOL,
@@ -42,7 +42,7 @@ class Orders implements ShopifyPaidOrderReader {
 		return { value: [...this.listed] };
 	}
 
-	async readOrderCustomerProfileByGid() {
+	async readOrderCustomerProfileByGid(_context: unknown, _orderGid: string) {
 		this.profileReads += 1;
 		if (this.profileFailure) throw new Error("Shopify profile read failed.");
 		return { value: this.profile };
@@ -62,6 +62,7 @@ async function fixture(
 	expiresAtIso = "2030-01-01T00:00:00.000Z",
 	options: {
 		now?: Date;
+		nowFn?: () => Date;
 		price?: string;
 		currencyCode?: string;
 		shopifyCustomerGid?: string;
@@ -71,6 +72,7 @@ async function fixture(
 	} = {},
 ) {
 	const now = options.now ?? NOW;
+	const clock = options.nowFn ?? (() => now);
 	const organizations = new InMemoryOrganizationRepository();
 	const organization = await organizations.createOrganization({
 		name: "Seattle Music Festival",
@@ -213,7 +215,7 @@ async function fixture(
 	const commerce = new InMemoryMembershipCommerceRepository(
 		organizations,
 		checkout,
-		() => now,
+		clock,
 	);
 	const orders = new Orders();
 	const service = new ShopifyOrderProjectionService(
@@ -223,7 +225,7 @@ async function fixture(
 		orders,
 		secrets,
 		customers,
-		() => now,
+		clock,
 	);
 
 	return {
@@ -423,6 +425,7 @@ describe("Class Order Projection and Entitlements", () => {
 			action: "abandon",
 		});
 		expect(abandoned?.state).toBe("rejected");
+		f.orders.profile = { name: "Checkout Name" };
 		const order = paidClassOrder(f.intent.correlationId);
 		f.orders.values.set(order.id, order);
 		const received = await delivery(
@@ -445,6 +448,11 @@ describe("Class Order Projection and Entitlements", () => {
 			(await f.checkout.classExecutions.get(f.organization.id, f.intent.id))
 				?.state,
 		).toBe("rejected");
+		// Finalization can downgrade an order to needs_review; projection skips
+		// importing checkout contact details when the order is not confirmed.
+		expect(
+			await f.customers.getCustomer(f.organization.id, f.customer.id),
+		).not.toMatchObject({ name: { value: "Checkout Name" } });
 	});
 
 	it("fences a live checkout worker when admitted payment completes", async () => {
@@ -763,108 +771,131 @@ describe("Class Order Projection and Entitlements", () => {
 
 	for (const failureStage of ["order_read", "projection"] as const) {
 		it(`redacts sensitive ${failureStage} diagnostics and retries without duplicate registrations`, async () => {
+			const errorSpy = spyOn(console, "error").mockImplementation(() => {});
+			try {
+				const f = await fixture();
+				const order = paidClassOrder(f.intent.correlationId);
+				f.orders.values.set(order.id, order);
+				const canaries = [
+					"secret-token-canary",
+					"private-parent@example.test",
+					"private-child-canary",
+				];
+				const originalFinalize = f.commerce.finalizeDecision.bind(f.commerce);
+				if (failureStage === "order_read") {
+					f.orders.readFailure = new ShopifyAdminApiError(canaries.join(" "), {
+						requestId: `request-id\n${canaries.join(" ")}`,
+					});
+				} else {
+					f.commerce.finalizeDecision = async () => {
+						throw new Error(canaries.join(" "));
+					};
+				}
+				const webhookId = `webhook-sensitive-${failureStage}`;
+				const received = await delivery(
+					f.commerce,
+					f.organization.id,
+					webhookId,
+				);
+				expect(await f.service.processDelivery(received.id)).toBe("failed");
+				const recorded = await f.commerce.recordDelivery({
+					organizationId: f.organization.id,
+					shopDomain: "seattle-fest.myshopify.com",
+					webhookId,
+					topic: "orders/paid",
+					apiVersion: "2026-07",
+					shopifyOrderGid: order.id,
+					payloadSha256: "b".repeat(64),
+					receivedAtIso: NOW.toISOString(),
+				});
+				expect(recorded).toMatchObject({
+					kind: "duplicate",
+					delivery: {
+						status: "failed",
+						failureCategory: "upstream",
+						failureStage,
+						failureCode:
+							failureStage === "order_read" ? "shopify_upstream" : "unexpected",
+					},
+				});
+				const decision = await f.commerce.recordPendingDecision({
+					organizationId: f.organization.id,
+					shopifyOrderGid: order.id,
+					updatedAtIso: NOW.toISOString(),
+				});
+				const persisted = JSON.stringify({ recorded, decision });
+				for (const canary of canaries) expect(persisted).not.toContain(canary);
+				if (recorded.kind !== "duplicate")
+					throw new Error("Expected duplicate.");
+				expect(recorded.delivery.shopifyRequestId).toBeUndefined();
+				expect(
+					await f.commerce.listClassEntitlements({
+						organizationId: f.organization.id,
+					}),
+				).toEqual([]);
+
+				f.orders.readFailure = undefined;
+				f.commerce.finalizeDecision = originalFinalize;
+				expect(await f.service.processDelivery(received.id)).toBe("processed");
+				expect(await f.service.processDelivery(received.id)).toBe("skipped");
+				expect(
+					await f.commerce.listClassEntitlements({
+						organizationId: f.organization.id,
+					}),
+				).toMatchObject([
+					{ status: "confirmed", checkoutIntentId: f.intent.id },
+				]);
+				expect(errorSpy).toHaveBeenCalledTimes(
+					failureStage === "projection" ? 1 : 0,
+				);
+				const logged = JSON.stringify(errorSpy.mock.calls);
+				for (const canary of canaries) expect(logged).not.toContain(canary);
+			} finally {
+				errorSpy.mockRestore();
+			}
+		});
+	}
+
+	it("records paid-line conflicts as retryable, diagnosable persistence failures", async () => {
+		const errorSpy = spyOn(console, "error").mockImplementation(() => {});
+		try {
 			const f = await fixture();
 			const order = paidClassOrder(f.intent.correlationId);
 			f.orders.values.set(order.id, order);
-			const canaries = [
-				"secret-token-canary",
-				"private-parent@example.test",
-				"private-child-canary",
-			];
-			const originalFinalize = f.commerce.finalizeDecision.bind(f.commerce);
-			if (failureStage === "order_read") {
-				f.orders.readFailure = new ShopifyAdminApiError(canaries.join(" "), {
-					requestId: `request-id\n${canaries.join(" ")}`,
-				});
-			} else {
-				f.commerce.finalizeDecision = async () => {
-					throw new Error(canaries.join(" "));
-				};
-			}
-			const webhookId = `webhook-sensitive-${failureStage}`;
-			const received = await delivery(f.commerce, f.organization.id, webhookId);
+			const received = await delivery(
+				f.commerce,
+				f.organization.id,
+				"webhook-paid-line-conflict",
+			);
+			f.commerce.finalizeDecision = async () => {
+				throw new PaidLineConflictError();
+			};
+
 			expect(await f.service.processDelivery(received.id)).toBe("failed");
-			const recorded = await f.commerce.recordDelivery({
+			const replay = await f.commerce.recordDelivery({
 				organizationId: f.organization.id,
 				shopDomain: "seattle-fest.myshopify.com",
-				webhookId,
+				webhookId: "webhook-paid-line-conflict",
 				topic: "orders/paid",
 				apiVersion: "2026-07",
 				shopifyOrderGid: order.id,
 				payloadSha256: "b".repeat(64),
 				receivedAtIso: NOW.toISOString(),
 			});
-			expect(recorded).toMatchObject({
+			expect(replay).toMatchObject({
 				kind: "duplicate",
 				delivery: {
 					status: "failed",
-					failureCategory: "upstream",
-					failureStage,
-					failureCode:
-						failureStage === "order_read" ? "shopify_upstream" : "unexpected",
+					failureCategory: "persistence",
+					failureStage: "projection",
+					failureCode: "paid_line_conflict",
 				},
 			});
-			const decision = await f.commerce.recordPendingDecision({
-				organizationId: f.organization.id,
-				shopifyOrderGid: order.id,
-				updatedAtIso: NOW.toISOString(),
-			});
-			const persisted = JSON.stringify({ recorded, decision });
-			for (const canary of canaries) expect(persisted).not.toContain(canary);
-			if (recorded.kind !== "duplicate") throw new Error("Expected duplicate.");
-			expect(recorded.delivery.shopifyRequestId).toBeUndefined();
-			expect(
-				await f.commerce.listClassEntitlements({
-					organizationId: f.organization.id,
-				}),
-			).toEqual([]);
-
-			f.orders.readFailure = undefined;
-			f.commerce.finalizeDecision = originalFinalize;
-			expect(await f.service.processDelivery(received.id)).toBe("processed");
-			expect(await f.service.processDelivery(received.id)).toBe("skipped");
-			expect(
-				await f.commerce.listClassEntitlements({
-					organizationId: f.organization.id,
-				}),
-			).toMatchObject([{ status: "confirmed", checkoutIntentId: f.intent.id }]);
-		});
-	}
-
-	it("records paid-line conflicts as retryable, diagnosable persistence failures", async () => {
-		const f = await fixture();
-		const order = paidClassOrder(f.intent.correlationId);
-		f.orders.values.set(order.id, order);
-		const received = await delivery(
-			f.commerce,
-			f.organization.id,
-			"webhook-paid-line-conflict",
-		);
-		f.commerce.finalizeDecision = async () => {
-			throw new PaidLineConflictError();
-		};
-
-		expect(await f.service.processDelivery(received.id)).toBe("failed");
-		const replay = await f.commerce.recordDelivery({
-			organizationId: f.organization.id,
-			shopDomain: "seattle-fest.myshopify.com",
-			webhookId: "webhook-paid-line-conflict",
-			topic: "orders/paid",
-			apiVersion: "2026-07",
-			shopifyOrderGid: order.id,
-			payloadSha256: "b".repeat(64),
-			receivedAtIso: NOW.toISOString(),
-		});
-		expect(replay).toMatchObject({
-			kind: "duplicate",
-			delivery: {
-				status: "failed",
-				failureCategory: "persistence",
-				failureStage: "projection",
-				failureCode: "paid_line_conflict",
-			},
-		});
-		expect(await f.commerce.claimDelivery(received.id)).not.toBeNull();
+			expect(await f.commerce.claimDelivery(received.id)).not.toBeNull();
+			expect(errorSpy).toHaveBeenCalledTimes(1);
+		} finally {
+			errorSpy.mockRestore();
+		}
 	});
 
 	it("reconciles a missed paid class order through the same correlation path", async () => {
@@ -894,6 +925,104 @@ describe("Class Order Projection and Entitlements", () => {
 		expect(f.commerce.reconciliationRuns).toMatchObject([
 			{ status: "completed", discoveredCount: 1, processedCount: 1 },
 		]);
+	});
+
+	it("recovers a later paid registration when an earlier profile import keeps failing", async () => {
+		const f = await fixture();
+		const firstOrder = paidClassOrder(f.intent.correlationId);
+		const sessionId = "second-parent-session";
+		const { customer: secondCustomer } =
+			await f.customers.createCustomerSession({
+				sessionId,
+				organizationId: f.organization.id,
+				shopifyCustomerGid: "gid://shopify/Customer/501",
+				encryptedTokens: "opaque",
+				csrfToken: "csrf",
+				integrationVersion: 1,
+				createdAtIso: NOW.toISOString(),
+				lastSeenAtIso: NOW.toISOString(),
+				expiresAtIso: f.intent.expiresAtIso,
+			});
+		const secondChild = await f.customers.createChild({
+			organizationId: f.organization.id,
+			parentCustomerId: secondCustomer.id,
+			displayName: "Bob Violinist",
+		});
+		const secondLineId = "22222222-2222-4222-8222-222222222222";
+		const secondCreated = await f.checkout.createIntent({
+			organizationId: f.organization.id,
+			customerId: secondCustomer.id,
+			sessionId,
+			idempotencyKey: "class-checkout-after-profile-error",
+			intentType: "class_entry",
+			festivalClassId: f.classConfig.id,
+			childId: secondChild.id,
+			shopifyProductGid: f.classConfig.shopifyProductGid,
+			shopifyVariantGid: f.classConfig.shopifyVariantGid,
+			amount: f.classConfig.price,
+			currencyCode: "USD",
+			expiresAtIso: f.intent.expiresAtIso,
+			lines: [
+				{
+					id: secondLineId,
+					lineType: "class_entry",
+					lineIndex: 0,
+					festivalClassId: f.classConfig.id,
+					childId: secondChild.id,
+					shopifyProductGid: f.classConfig.shopifyProductGid,
+					shopifyVariantGid: f.classConfig.shopifyVariantGid,
+					amount: f.classConfig.price,
+					currencyCode: "USD",
+				},
+			],
+		});
+		if (secondCreated.kind !== "created") {
+			throw new Error("Expected second checkout intent to be created.");
+		}
+
+		const secondOrder = paidClassOrder(secondCreated.intent.correlationId, {
+			orderGid: "gid://shopify/Order/1001",
+			orderLineGid: "gid://shopify/LineItem/2001",
+			customerGid: secondCustomer.shopifyCustomerGid,
+			intentLineId: secondLineId,
+		});
+		f.orders.values.set(firstOrder.id, firstOrder);
+		f.orders.values.set(secondOrder.id, secondOrder);
+		f.orders.listed.push(secondOrder);
+		const profileRead = spyOn(f.orders, "readOrderCustomerProfileByGid");
+		profileRead.mockImplementation(async (_context, orderGid) => {
+			if (orderGid === firstOrder.id) {
+				throw new ShopifyAdminApiError("Access denied for customer phone.");
+			}
+			return { value: null };
+		});
+
+		const received = await delivery(
+			f.commerce,
+			f.organization.id,
+			"webhook-class-persistent-profile-failure",
+			firstOrder.id,
+		);
+		await f.service.processDelivery(received.id);
+		expect(
+			await f.commerce.listClassEntitlements({
+				organizationId: f.organization.id,
+			}),
+		).toMatchObject([{ shopifyOrderGid: firstOrder.id, status: "confirmed" }]);
+
+		// A profile import failure keeps the delivery processed so reconciliation
+		// still discovers and projects subsequent paid orders.
+		await f.service.reconcile(f.organization.id).catch(() => undefined);
+		expect(
+			await f.commerce.listClassEntitlements({
+				organizationId: f.organization.id,
+			}),
+		).toContainEqual(
+			expect.objectContaining({
+				shopifyOrderGid: secondOrder.id,
+				status: "confirmed",
+			}),
+		);
 	});
 
 	it("idempotently processes duplicate webhook deliveries without duplicate entitlements", async () => {
@@ -1042,7 +1171,7 @@ describe("Class Order Projection and Entitlements", () => {
 		]);
 	});
 
-	it("rejects unpaid orders (fullyPaid: false)", async () => {
+	it("keeps incomplete payment retryable and confirms a later full payment once", async () => {
 		const f = await fixture();
 		const unpaid = paidClassOrder(f.intent.correlationId, {
 			fullyPaid: false,
@@ -1055,20 +1184,103 @@ describe("Class Order Projection and Entitlements", () => {
 			"webhook-class-unpaid",
 		);
 
-		expect(await f.service.processDelivery(received.id)).toBe("processed");
+		expect(await f.service.processDelivery(received.id)).toBe("failed");
 
 		const entitlements = await f.commerce.listClassEntitlements({
 			organizationId: f.organization.id,
 		});
 		expect(entitlements).toHaveLength(0);
 
-		const decisions = await f.commerce.listCustomerDecisions(
+		const decisions = await f.commerce.listUnresolvedDecisions(
 			f.organization.id,
-			f.customer.id,
 		);
-		expect(decisions).toMatchObject([
-			{ status: "rejected", reasonCode: "order_not_paid" },
-		]);
+		expect(decisions).toMatchObject([{ status: "pending_validation" }]);
+		expect(decisions[0]?.reasonCode).toBeUndefined();
+		const unpaidProjection = await f.commerce.listOrderProjectionsByGids(
+			f.organization.id,
+			[unpaid.id],
+		);
+		expect(unpaidProjection[0]?.fullyPaidAtIso).toBeUndefined();
+
+		f.orders.values.set(unpaid.id, paidClassOrder(f.intent.correlationId));
+		expect(await f.service.processDelivery(received.id)).toBe("processed");
+		expect(await f.service.processDelivery(received.id)).toBe("skipped");
+		expect(
+			await f.commerce.listClassEntitlements({
+				organizationId: f.organization.id,
+			}),
+		).toHaveLength(1);
+		expect(
+			await f.commerce.listCustomerDecisions(f.organization.id, f.customer.id),
+		).toMatchObject([{ status: "approved" }]);
+
+		// An older notification re-reads Shopify; even an incomplete read cannot
+		// regress an already approved registration or erase its receipt timestamp.
+		const paidProjection = await f.commerce.listOrderProjectionsByGids(
+			f.organization.id,
+			[unpaid.id],
+		);
+		f.orders.values.set(unpaid.id, unpaid);
+		const late = await delivery(
+			f.commerce,
+			f.organization.id,
+			"webhook-class-late-unpaid",
+		);
+		expect(await f.service.processDelivery(late.id)).toBe("skipped");
+		expect(
+			await f.commerce.listOrderProjectionsByGids(f.organization.id, [
+				unpaid.id,
+			]),
+		).toEqual(paidProjection);
+		expect(
+			await f.commerce.listClassEntitlements({
+				organizationId: f.organization.id,
+			}),
+		).toHaveLength(1);
+	});
+
+	it("retains observed payment history when finalization fails before an incomplete retry", async () => {
+		const errorSpy = spyOn(console, "error").mockImplementation(() => {});
+		try {
+			const f = await fixture();
+			const paid = paidClassOrder(f.intent.correlationId);
+			f.orders.values.set(paid.id, paid);
+			const received = await delivery(
+				f.commerce,
+				f.organization.id,
+				"webhook-class-receipt-retry",
+			);
+			const finalize = f.commerce.finalizeDecision.bind(f.commerce);
+			f.commerce.finalizeDecision = async () => {
+				throw new Error("Temporary finalization failure");
+			};
+			expect(await f.service.processDelivery(received.id)).toBe("failed");
+			f.commerce.finalizeDecision = finalize;
+			const before = await f.commerce.listOrderProjectionsByGids(
+				f.organization.id,
+				[paid.id],
+			);
+			expect(before[0]?.fullyPaidAtIso).toBe(paid.fullyPaidAtIso);
+			f.orders.values.set(paid.id, {
+				...paid,
+				fullyPaid: false,
+				fullyPaidAtIso: undefined,
+			});
+			expect(await f.service.processDelivery(received.id)).toBe("failed");
+			const after = await f.commerce.listOrderProjectionsByGids(
+				f.organization.id,
+				[paid.id],
+			);
+			expect(after[0]?.fullyPaidAtIso).toBe(paid.fullyPaidAtIso);
+			expect(
+				await f.commerce.listClassEntitlements({
+					organizationId: f.organization.id,
+				}),
+			).toHaveLength(0);
+			expect(errorSpy).toHaveBeenCalledTimes(1);
+		} finally {
+			errorSpy.mockRestore();
+		}
 	});
 
 	it("marks incomplete payment as needs_review when fullyPaidAtIso is missing", async () => {
@@ -1940,5 +2152,421 @@ describe("Class Order Projection and Entitlements", () => {
 				f.classConfig.id,
 			),
 		).toBe(1);
+	});
+
+	it("projects Shopify checkout contact details for paid class_entry without staffAccessConsent while preserving consent boundary", async () => {
+		const f = await fixture();
+		await f.checkout.attachCart({
+			organizationId: f.organization.id,
+			customerId: f.customer.id,
+			sessionId: f.intent.sessionId,
+			intentId: f.intent.id,
+			shopifyCartId: "gid://shopify/Cart/class-contact-1",
+			integrationVersion: 1,
+			expiresAtIso: f.intent.expiresAtIso,
+		});
+		f.orders.profile = {
+			name: "Alex Parent",
+			email: "alex.parent@example.com",
+			phone: "+12065550101",
+			mailingAddress: {
+				line1: "456 Billing Ave",
+				city: "Seattle",
+				region: "WA",
+				postalCode: "98101",
+				countryCode: "US",
+			},
+		};
+		const order = paidClassOrder(f.intent.correlationId);
+		f.orders.values.set(order.id, order);
+		const received = await delivery(
+			f.commerce,
+			f.organization.id,
+			"webhook-class-contact-default-consent",
+			order.id,
+		);
+
+		expect(await f.service.processDelivery(received.id)).toBe("processed");
+
+		const expectedProfile = {
+			name: { value: "Alex Parent" },
+			email: { value: "alex.parent@example.com" },
+			phone: { value: "+12065550101" },
+			mailingAddress: {
+				value: {
+					line1: "456 Billing Ave",
+					city: "Seattle",
+					region: "WA",
+					postalCode: "98101",
+					countryCode: "US",
+				},
+			},
+		};
+		const firstRead = await f.customers.getCustomer(
+			f.organization.id,
+			f.customer.id,
+		);
+		const secondRead = await f.customers.getCustomer(
+			f.organization.id,
+			f.customer.id,
+		);
+		expect(firstRead).toMatchObject(expectedProfile);
+		expect(secondRead).toMatchObject(expectedProfile);
+		expect(
+			await f.commerce.listClassEntitlements({
+				organizationId: f.organization.id,
+			}),
+		).toMatchObject([{ checkoutIntentId: f.intent.id, status: "confirmed" }]);
+		expect(
+			await f.customers.getConsentedCustomer(
+				f.organization.id,
+				f.customer.id,
+				"festival-customer-profile-v1",
+			),
+		).toBeNull();
+	});
+
+	it("persists minimal MM name and checkout contact details for paid class_entry across subsequent reads", async () => {
+		const f = await fixture();
+		await f.checkout.attachCart({
+			organizationId: f.organization.id,
+			customerId: f.customer.id,
+			sessionId: f.intent.sessionId,
+			intentId: f.intent.id,
+			shopifyCartId: "gid://shopify/Cart/class-contact-mm",
+			integrationVersion: 1,
+			expiresAtIso: f.intent.expiresAtIso,
+		});
+		f.orders.profile = {
+			name: "MM",
+			email: "mm.parent@example.com",
+			phone: "+12065550102",
+			mailingAddress: {
+				line1: "789 Minimal Rd",
+				city: "Tacoma",
+				region: "WA",
+				postalCode: "98402",
+				countryCode: "US",
+			},
+		};
+		const order = paidClassOrder(f.intent.correlationId);
+		f.orders.values.set(order.id, order);
+		const received = await delivery(
+			f.commerce,
+			f.organization.id,
+			"webhook-class-contact-mm",
+			order.id,
+		);
+
+		expect(await f.service.processDelivery(received.id)).toBe("processed");
+
+		const expectedProfile = {
+			name: { value: "MM" },
+			email: { value: "mm.parent@example.com" },
+			phone: { value: "+12065550102" },
+			mailingAddress: {
+				value: {
+					line1: "789 Minimal Rd",
+					city: "Tacoma",
+					region: "WA",
+					postalCode: "98402",
+					countryCode: "US",
+				},
+			},
+		};
+		const firstRead = await f.customers.getCustomer(
+			f.organization.id,
+			f.customer.id,
+		);
+		const secondRead = await f.customers.getCustomer(
+			f.organization.id,
+			f.customer.id,
+		);
+		expect(firstRead).toMatchObject(expectedProfile);
+		expect(secondRead).toMatchObject(expectedProfile);
+		expect(
+			await f.commerce.listClassEntitlements({
+				organizationId: f.organization.id,
+			}),
+		).toMatchObject([{ checkoutIntentId: f.intent.id, status: "confirmed" }]);
+	});
+
+	it("finalizes class registration and retries contact projection without duplicating entitlements when profile read fails", async () => {
+		const f = await fixture();
+		await f.checkout.attachCart({
+			organizationId: f.organization.id,
+			customerId: f.customer.id,
+			sessionId: f.intent.sessionId,
+			intentId: f.intent.id,
+			shopifyCartId: "gid://shopify/Cart/class-contact-retry",
+			integrationVersion: 1,
+			expiresAtIso: f.intent.expiresAtIso,
+		});
+		f.orders.profile = {
+			name: "Alex Parent",
+			email: "alex.parent@example.com",
+			phone: "+12065550101",
+			mailingAddress: {
+				line1: "456 Billing Ave",
+				city: "Seattle",
+				region: "WA",
+				postalCode: "98101",
+				countryCode: "US",
+			},
+		};
+		f.orders.profileFailure = true;
+		const order = paidClassOrder(f.intent.correlationId);
+		f.orders.values.set(order.id, order);
+		const received = await delivery(
+			f.commerce,
+			f.organization.id,
+			"webhook-class-contact-retry",
+			order.id,
+		);
+
+		expect(await f.service.processDelivery(received.id)).toBe("failed");
+		expect(
+			await f.commerce.listClassEntitlements({
+				organizationId: f.organization.id,
+			}),
+		).toMatchObject([{ checkoutIntentId: f.intent.id, status: "confirmed" }]);
+
+		f.orders.profileFailure = false;
+		expect(await f.service.processDelivery(received.id)).toBe("processed");
+		expect(
+			await f.customers.getCustomer(f.organization.id, f.customer.id),
+		).toMatchObject({
+			name: { value: "Alex Parent" },
+			email: { value: "alex.parent@example.com" },
+			phone: { value: "+12065550101" },
+			mailingAddress: {
+				value: {
+					line1: "456 Billing Ave",
+					city: "Seattle",
+					region: "WA",
+					postalCode: "98101",
+					countryCode: "US",
+				},
+			},
+		});
+		expect(
+			await f.commerce.listClassEntitlements({
+				organizationId: f.organization.id,
+			}),
+		).toHaveLength(1);
+	});
+
+	it("reclaims a stale processing delivery after worker stop between finalization and profile import", async () => {
+		let currentTime = new Date(NOW.getTime());
+		const f = await fixture("2030-01-01T00:00:00.000Z", {
+			nowFn: () => currentTime,
+		});
+		await f.checkout.attachCart({
+			organizationId: f.organization.id,
+			customerId: f.customer.id,
+			sessionId: f.intent.sessionId,
+			intentId: f.intent.id,
+			shopifyCartId: "gid://shopify/Cart/class-worker-stop",
+			integrationVersion: 1,
+			expiresAtIso: f.intent.expiresAtIso,
+		});
+		f.orders.profile = {
+			name: "Alex Parent",
+			email: "alex.parent@example.com",
+			phone: "+12065550101",
+			mailingAddress: {
+				line1: "456 Billing Ave",
+				city: "Seattle",
+				region: "WA",
+				postalCode: "98101",
+				countryCode: "US",
+			},
+		};
+		const order = paidClassOrder(f.intent.correlationId);
+		f.orders.values.set(order.id, order);
+		const webhookId = "webhook-class-worker-stop";
+		const received = await delivery(
+			f.commerce,
+			f.organization.id,
+			webhookId,
+			order.id,
+		);
+
+		let signalProfileReadStarted!: () => void;
+		const profileReadStarted = new Promise<void>((resolve) => {
+			signalProfileReadStarted = resolve;
+		});
+		const profileSpy = spyOn(f.orders, "readOrderCustomerProfileByGid");
+		profileSpy.mockImplementationOnce(async () => {
+			signalProfileReadStarted();
+			return new Promise(() => {});
+		});
+
+		void f.service.processDelivery(received.id);
+		await profileReadStarted;
+
+		expect(
+			await f.commerce.listClassEntitlements({
+				organizationId: f.organization.id,
+			}),
+		).toMatchObject([{ checkoutIntentId: f.intent.id, status: "confirmed" }]);
+		expect(
+			(await f.customers.getCustomer(f.organization.id, f.customer.id))?.email
+				.value,
+		).toBeNull();
+		const duringStop = await f.commerce.recordDelivery({
+			organizationId: f.organization.id,
+			shopDomain: "seattle-fest.myshopify.com",
+			webhookId,
+			topic: "orders/paid",
+			apiVersion: "2026-07",
+			shopifyOrderGid: order.id,
+			payloadSha256: "b".repeat(64),
+			receivedAtIso: NOW.toISOString(),
+		});
+		expect(duringStop).toMatchObject({
+			kind: "duplicate",
+			delivery: {
+				status: "processing",
+				processingStartedAtIso: NOW.toISOString(),
+			},
+		});
+
+		profileSpy.mockRestore();
+		currentTime = new Date(NOW.getTime() + 16 * 60_000);
+		expect(await f.service.reconcile(f.organization.id)).toEqual({
+			discoveredCount: 0,
+			processedCount: 1,
+		});
+		expect(
+			await f.customers.getCustomer(f.organization.id, f.customer.id),
+		).toMatchObject({
+			name: { value: "Alex Parent" },
+			email: { value: "alex.parent@example.com" },
+			phone: { value: "+12065550101" },
+			mailingAddress: {
+				value: {
+					line1: "456 Billing Ave",
+					city: "Seattle",
+					region: "WA",
+					postalCode: "98101",
+					countryCode: "US",
+				},
+			},
+		});
+		const afterReclaim = await f.commerce.recordDelivery({
+			organizationId: f.organization.id,
+			shopDomain: "seattle-fest.myshopify.com",
+			webhookId,
+			topic: "orders/paid",
+			apiVersion: "2026-07",
+			shopifyOrderGid: order.id,
+			payloadSha256: "b".repeat(64),
+			receivedAtIso: NOW.toISOString(),
+		});
+		expect(afterReclaim).toMatchObject({
+			kind: "duplicate",
+			delivery: { status: "processed" },
+		});
+		expect(
+			await f.commerce.listClassEntitlements({
+				organizationId: f.organization.id,
+			}),
+		).toHaveLength(1);
+	});
+
+	it("imports stranded checkout contact profile on a fresh delivery for an already-approved order without duplicating entitlements", async () => {
+		const f = await fixture();
+		await f.checkout.attachCart({
+			organizationId: f.organization.id,
+			customerId: f.customer.id,
+			sessionId: f.intent.sessionId,
+			intentId: f.intent.id,
+			shopifyCartId: "gid://shopify/Cart/class-fresh-after-approved",
+			integrationVersion: 1,
+			expiresAtIso: f.intent.expiresAtIso,
+		});
+		f.orders.profile = {
+			name: "Jordan Parent",
+			email: "jordan.parent@example.com",
+			phone: "+12065550199",
+			mailingAddress: {
+				line1: "101 Encore Way",
+				city: "Seattle",
+				region: "WA",
+				postalCode: "98102",
+				countryCode: "US",
+			},
+		};
+		const order = paidClassOrder(f.intent.correlationId);
+		f.orders.values.set(order.id, order);
+		const stranded = await delivery(
+			f.commerce,
+			f.organization.id,
+			"webhook-class-stranded-1",
+			order.id,
+		);
+
+		let signalProfileReadStarted!: () => void;
+		const profileReadStarted = new Promise<void>((resolve) => {
+			signalProfileReadStarted = resolve;
+		});
+		const profileSpy = spyOn(f.orders, "readOrderCustomerProfileByGid");
+		profileSpy.mockImplementationOnce(async () => {
+			signalProfileReadStarted();
+			return new Promise(() => {});
+		});
+
+		void f.service.processDelivery(stranded.id);
+		await profileReadStarted;
+		expect(
+			(await f.customers.getCustomer(f.organization.id, f.customer.id))?.email
+				.value,
+		).toBeNull();
+
+		profileSpy.mockRestore();
+		const freshWebhookId = "webhook-class-fresh-2";
+		const fresh = await delivery(
+			f.commerce,
+			f.organization.id,
+			freshWebhookId,
+			order.id,
+		);
+		expect(await f.service.processDelivery(fresh.id)).toBe("skipped");
+		expect(
+			await f.customers.getCustomer(f.organization.id, f.customer.id),
+		).toMatchObject({
+			name: { value: "Jordan Parent" },
+			email: { value: "jordan.parent@example.com" },
+			phone: { value: "+12065550199" },
+			mailingAddress: {
+				value: {
+					line1: "101 Encore Way",
+					city: "Seattle",
+					region: "WA",
+					postalCode: "98102",
+					countryCode: "US",
+				},
+			},
+		});
+		const freshRecord = await f.commerce.recordDelivery({
+			organizationId: f.organization.id,
+			shopDomain: "seattle-fest.myshopify.com",
+			webhookId: freshWebhookId,
+			topic: "orders/paid",
+			apiVersion: "2026-07",
+			shopifyOrderGid: order.id,
+			payloadSha256: "b".repeat(64),
+			receivedAtIso: NOW.toISOString(),
+		});
+		expect(freshRecord).toMatchObject({
+			kind: "duplicate",
+			delivery: { status: "processed", attemptCount: 1 },
+		});
+		expect(
+			await f.commerce.listClassEntitlements({
+				organizationId: f.organization.id,
+			}),
+		).toHaveLength(1);
 	});
 });

@@ -1,8 +1,4 @@
-import type {
-	CanonicalWork,
-	RepertoireCatalogWork,
-	RepertoirePiece,
-} from "@festival/common";
+import type { CanonicalWork, RepertoirePiece } from "@festival/common";
 import { createEffect, createSignal, For, Show } from "solid-js";
 import {
 	applyCatalogWorkSelection,
@@ -13,33 +9,29 @@ import {
 	pieceDraftToRepertoirePiece,
 	type RepertoirePieceDraft,
 	repertoirePieceToDraft,
-	validatePieceCatalogWork,
 	validatePieceComposer,
 	validatePieceDuration,
 	validatePieceTitle,
 } from "../pages/festivalRegistrationHelpers.js";
 import { Button } from "./Button.js";
+import { ConcertoTitleField } from "./ConcertoTitleField.js";
 
 export interface FestivalPieceEditorProps {
 	pieces: RepertoirePiece[];
 	onChange: (pieces: RepertoirePiece[]) => void;
 	maxPieces: 1 | 2 | 3;
 	performanceMinutes: number;
-	requiresConcerto?: boolean;
-	showCatalog?: boolean;
-	catalogWorks?: readonly (CanonicalWork | RepertoireCatalogWork)[];
-	catalogSearch?: {
-		query: () => string;
-		setQuery: (value: string) => void;
-		results: () => readonly CanonicalWork[];
-		loading: () => boolean;
-		error: () => string | undefined;
-		retry: () => void;
-	};
+	catalogScope?: { organizationSlug: string; festivalSlug: string };
 	onDirtyChange?: (dirty: boolean) => void;
 	readOnly?: boolean;
 	idPrefix?: string;
 	initialIndex?: number;
+	draft?: RepertoirePieceDraft | null;
+	activeIndex?: number | null;
+	onDraftChange?: (
+		draft: RepertoirePieceDraft | null,
+		activeIndex: number | null,
+	) => void;
 }
 
 function emptyDraft(): RepertoirePieceDraft {
@@ -48,17 +40,21 @@ function emptyDraft(): RepertoirePieceDraft {
 
 export function FestivalPieceEditor(props: FestivalPieceEditorProps) {
 	const initialIndex =
-		props.initialIndex ??
-		(props.pieces.length < props.maxPieces ? props.pieces.length : null);
+		props.activeIndex !== undefined
+			? props.activeIndex
+			: (props.initialIndex ??
+				(props.pieces.length < props.maxPieces ? props.pieces.length : null));
 	const [activeIndex, setActiveIndex] = createSignal<number | null>(
 		initialIndex,
 	);
 	const [draft, setDraft] = createSignal<RepertoirePieceDraft>(
-		initialIndex !== null && props.pieces[initialIndex]
-			? repertoirePieceToDraft(props.pieces[initialIndex])
-			: emptyDraft(),
+		props.draft ??
+			(initialIndex !== null && props.pieces[initialIndex]
+				? repertoirePieceToDraft(props.pieces[initialIndex])
+				: emptyDraft()),
 	);
 	const [error, setError] = createSignal("");
+	const [draftRevision, setDraftRevision] = createSignal(1);
 	const prefix = () => props.idPrefix ?? "registration-piece";
 	const existing = () =>
 		activeIndex() === null ? undefined : props.pieces[activeIndex() as number];
@@ -70,38 +66,40 @@ export function FestivalPieceEditor(props: FestivalPieceEditorProps) {
 			: hasPieceDraftContent(draft());
 	};
 	createEffect(() => props.onDirtyChange?.(isDirty()));
+	function resetDraft(piece?: RepertoirePiece) {
+		setDraft(piece ? repertoirePieceToDraft(piece) : emptyDraft());
+		setDraftRevision((revision) => revision + 1);
+		setError("");
+	}
 	function openPiece(index: number) {
 		if (isDirty() && !window.confirm("Discard changes to this piece?")) return;
+		const piece = props.pieces[index];
 		setActiveIndex(index);
-		setDraft(
-			props.pieces[index]
-				? repertoirePieceToDraft(props.pieces[index])
-				: emptyDraft(),
-		);
-		setError("");
+		resetDraft(piece);
+		props.onDraftChange?.(piece ? draft() : null, index);
 	}
 	function update<K extends keyof RepertoirePieceDraft>(
 		field: K,
 		value: RepertoirePieceDraft[K],
 	) {
-		setDraft((current) => ({ ...current, [field]: value }));
+		const next = { ...draft(), [field]: value };
+		setDraft(next);
 		setError("");
+		props.onDraftChange?.(next, activeIndex());
+	}
+	function chooseCatalogWork(work: CanonicalWork) {
+		const next = applyCatalogWorkSelection(draft(), work.id, [work]);
+		setDraft(next);
+		setError("");
+		props.onDraftChange?.(next, activeIndex());
 	}
 	function savePiece(event: Event) {
 		event.preventDefault();
 		const current = draft();
-		const unchangedCatalog = Boolean(
-			existing()?.catalogWorkId &&
-				existing()?.catalogWorkId === current.catalogWorkId,
-		);
 		const validationError =
-			validatePieceTitle(current.title) ||
+			validatePieceTitle(current.title, current.catalogWorkId) ||
 			validatePieceComposer(current.composer) ||
-			validatePieceDuration(current.durationMinutes, current.durationSeconds) ||
-			validatePieceCatalogWork(current, {
-				requiresConcerto: props.requiresConcerto,
-				catalogWorks: unchangedCatalog ? undefined : props.catalogWorks,
-			});
+			validatePieceDuration(current.durationMinutes, current.durationSeconds);
 		if (validationError) {
 			setError(validationError);
 			return;
@@ -120,18 +118,20 @@ export function FestivalPieceEditor(props: FestivalPieceEditorProps) {
 			return;
 		}
 		props.onChange(next);
-		setActiveIndex(next.length < props.maxPieces ? next.length : null);
-		setDraft(emptyDraft());
-		setError("");
+		const nextIndex = next.length < props.maxPieces ? next.length : null;
+		setActiveIndex(nextIndex);
+		resetDraft();
 		props.onDirtyChange?.(false);
+		props.onDraftChange?.(null, nextIndex);
 	}
 	function discardPiece() {
-		setDraft(
-			existing()
-				? repertoirePieceToDraft(existing() as RepertoirePiece)
-				: emptyDraft(),
-		);
-		setError("");
+		const piece = existing();
+		resetDraft(piece);
+		props.onDraftChange?.(piece ? draft() : null, activeIndex());
+	}
+	function clearPiece() {
+		resetDraft();
+		props.onDraftChange?.(null, activeIndex());
 	}
 	return (
 		<section class="parent-piece-editor">
@@ -174,7 +174,8 @@ export function FestivalPieceEditor(props: FestivalPieceEditorProps) {
 													props.pieces.filter((_, i) => i !== index()),
 												);
 												setActiveIndex(null);
-												setDraft(emptyDraft());
+												resetDraft();
+												props.onDraftChange?.(null, null);
 											}}
 										>
 											Remove piece {index() + 1}
@@ -209,104 +210,38 @@ export function FestivalPieceEditor(props: FestivalPieceEditorProps) {
 							finish without another piece.
 						</p>
 					</Show>
-					<Show when={props.showCatalog ?? props.requiresConcerto}>
-						<div class="parent-fields">
-							<Show when={props.catalogSearch}>
-								{(search) => (
-									<>
-										<label class="field">
-											<span>Search the concerto catalog</span>
-											<input
-												type="search"
-												value={search().query()}
-												onInput={(event) =>
-													search().setQuery(event.currentTarget.value)
-												}
-												onKeyDown={(event) => {
-													if (event.key === "Enter") event.preventDefault();
-												}}
-											/>
-										</label>
-										<Show when={search().loading()}>
-											<p role="status">Searching the catalog…</p>
-										</Show>
-										<Show when={search().error()}>
-											<p class="field-error" role="alert">
-												{search().error()}
-											</p>
-											<Button
-												type="button"
-												variant="secondary"
-												onClick={search().retry}
-											>
-												Retry search
-											</Button>
-										</Show>
-									</>
-								)}
-							</Show>
-							<label class="field" for={`${prefix()}-catalog`}>
-								<span>Concerto catalog work</span>
-								<select
-									id={`${prefix()}-catalog`}
-									value={draft().catalogWorkId ?? ""}
-									onChange={(event) => {
-										setDraft((current) =>
-											applyCatalogWorkSelection(
-												current,
-												event.currentTarget.value,
-												props.catalogWorks,
-											),
-										);
-										setError("");
-									}}
-								>
-									<option value="" selected={!draft().catalogWorkId}>
-										Select a concerto work…
-									</option>
-									<Show
-										when={
-											draft().catalogWorkId &&
-											!(props.catalogWorks ?? []).some(
-												(work) => work.id === draft().catalogWorkId,
-											)
-										}
-									>
-										<option value={draft().catalogWorkId ?? ""} selected>
-											{draft().title || "Previously selected work"}
-										</option>
-									</Show>
-									<For
-										each={(props.catalogWorks ?? []).filter(
-											(work) =>
-												work.isActive &&
-												work.classifications?.includes("concerto"),
-										)}
-									>
-										{(work) => (
-											<option
-												value={work.id}
-												selected={draft().catalogWorkId === work.id}
-											>
-												{work.title}
-												{work.composerName ? ` — ${work.composerName}` : ""}
-											</option>
-										)}
-									</For>
-								</select>
-							</label>
-						</div>
-					</Show>
 					<div class="parent-fields">
-						<label class="field" for={`${prefix()}-title`}>
-							<span>Title</span>
-							<input
-								id={`${prefix()}-title`}
-								value={draft().title}
-								onInput={(event) => update("title", event.currentTarget.value)}
-								required
-							/>
-						</label>
+						<Show
+							when={props.catalogScope}
+							fallback={
+								<label class="field" for={`${prefix()}-title`}>
+									<span>Title</span>
+									<input
+										id={`${prefix()}-title`}
+										value={draft().title}
+										onInput={(event) =>
+											update("title", event.currentTarget.value)
+										}
+										required
+									/>
+								</label>
+							}
+						>
+							{(scope) => (
+								<Show when={draftRevision()} keyed>
+									<ConcertoTitleField
+										id={`${prefix()}-title`}
+										organizationSlug={scope().organizationSlug}
+										festivalSlug={scope().festivalSlug}
+										title={draft().title}
+										catalogWorkId={draft().catalogWorkId}
+										onTitleInput={(title) => update("title", title)}
+										onSelect={chooseCatalogWork}
+										onManual={() => update("catalogWorkId", undefined)}
+									/>
+								</Show>
+							)}
+						</Show>
 						<label class="field" for={`${prefix()}-composer`}>
 							<span>Composer</span>
 							<input
@@ -376,7 +311,10 @@ export function FestivalPieceEditor(props: FestivalPieceEditorProps) {
 						<Button type="submit" variant="secondary">
 							Save piece
 						</Button>
-						<Show when={isDirty()}>
+						<Button type="button" variant="secondary" onClick={clearPiece}>
+							Clear
+						</Button>
+						<Show when={existing() && isDirty()}>
 							<Button type="button" variant="secondary" onClick={discardPiece}>
 								Discard piece changes
 							</Button>

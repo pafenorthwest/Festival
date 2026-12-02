@@ -1,7 +1,11 @@
-import type { PublicMembershipProductSummary } from "@festival/common";
+import {
+	getMembershipDivisionSelectionInstructions,
+	type PublicMembershipProductSummary,
+} from "@festival/common";
 import { createResource, createSignal, For, onMount, Show } from "solid-js";
 import type { FestivalAppController } from "../app/useFestivalAppController.js";
 import { Button } from "../components/Button.js";
+import { CHECKBOX_HELP_TEXT, HelpTooltip } from "../components/HelpTooltip.js";
 import {
 	ApiError,
 	customerMembershipPurchaseSignInPath,
@@ -11,6 +15,10 @@ import {
 	resumeCustomerMembershipPurchase,
 	startCustomerCheckout,
 } from "../lib/api.js";
+import {
+	readSafeResource,
+	type SafeResource,
+} from "../lib/readSafeResource.js";
 import { buildOrgMembershipPath } from "../lib/routes.js";
 import { sanitizeShopifyDescriptionHtml } from "../lib/sanitize-html.js";
 import {
@@ -49,6 +57,7 @@ function createCheckoutController(app: FestivalAppController) {
 		entitlementClass: null as string | null,
 		csrfToken: null as string | null,
 		divisionId: "",
+		divisionTouched: false,
 		staffAccessConsent: false,
 		directoryOptIn: true,
 		submitting: false,
@@ -96,6 +105,7 @@ async function preparePurchase(
 		entitlementClass,
 		csrfToken,
 		divisionId: "",
+		divisionTouched: false,
 		staffAccessConsent: false,
 		directoryOptIn: resolveInitialCheckoutDirectoryOptIn(
 			readPendingTeacherDirectoryOptIn(slug),
@@ -103,7 +113,6 @@ async function preparePurchase(
 		status: "",
 	});
 }
-
 function cancelMembershipPurchase(ctrl: CheckoutController) {
 	const slug = ctrl.slug();
 	if (ctrl.state().submitting || !slug) return;
@@ -112,6 +121,7 @@ function cancelMembershipPurchase(ctrl: CheckoutController) {
 		entitlementClass: null,
 		csrfToken: null,
 		divisionId: "",
+		divisionTouched: false,
 		staffAccessConsent: false,
 		error: "",
 		status: "",
@@ -208,7 +218,6 @@ function resumePurchaseFromLocation(ctrl: CheckoutController) {
 		.catch((error) => ctrl.patch({ error: purchaseErrorMessage(error) }))
 		.finally(() => ctrl.patch({ pendingOfferingId: null }));
 }
-
 function MembershipConsentSteps(props: {
 	isTeacher: boolean;
 	ctrl: CheckoutController;
@@ -218,21 +227,30 @@ function MembershipConsentSteps(props: {
 		<>
 			<section class="membership-checkout-step">
 				<h3>2. Agree to sharing data</h3>
-				<label class="membership-consent">
-					<input
-						type="checkbox"
-						checked={s().staffAccessConsent}
-						disabled={s().submitting}
-						aria-describedby="membership-consent-required"
-						onInput={(e) =>
-							props.ctrl.patch({ staffAccessConsent: e.currentTarget.checked })
-						}
+				<div class="checkbox-help-row">
+					<label class="membership-consent">
+						<input
+							type="checkbox"
+							checked={s().staffAccessConsent}
+							disabled={s().submitting}
+							aria-describedby="membership-consent-required"
+							onInput={(e) =>
+								props.ctrl.patch({
+									staffAccessConsent: e.currentTarget.checked,
+								})
+							}
+						/>
+						<span>
+							Agree to sharing Shopify-provided contact details to support my
+							membership
+						</span>
+					</label>
+					<HelpTooltip
+						id="membership-consent-help"
+						label="About data sharing consent"
+						text={CHECKBOX_HELP_TEXT.membershipDataConsent}
 					/>
-					<span>
-						Agree to sharing Shopify-provided contact details to support my
-						membership
-					</span>
-				</label>
+				</div>
 				<p class="muted" id="membership-consent-required">
 					Required to purchase this membership. See our{" "}
 					<a href="/privacy-policy">Privacy Policy</a> for details.
@@ -241,29 +259,34 @@ function MembershipConsentSteps(props: {
 			<Show when={props.isTeacher}>
 				<section class="membership-checkout-step">
 					<h3>Public Teacher Directory</h3>
-					<label class="membership-consent">
-						<input
-							type="checkbox"
-							checked={s().directoryOptIn}
-							disabled={s().submitting}
-							onChange={(e) => {
-								const checked = e.currentTarget.checked;
-								props.ctrl.patch({ directoryOptIn: checked });
-								const slug = props.ctrl.slug();
-								if (slug) writePendingTeacherDirectoryOptIn(slug, checked);
-							}}
+					<div class="checkbox-help-row">
+						<label class="membership-consent">
+							<input
+								type="checkbox"
+								checked={s().directoryOptIn}
+								disabled={s().submitting}
+								onChange={(e) => {
+									const checked = e.currentTarget.checked;
+									props.ctrl.patch({ directoryOptIn: checked });
+									const slug = props.ctrl.slug();
+									if (slug) writePendingTeacherDirectoryOptIn(slug, checked);
+								}}
+							/>
+							<span>
+								List my name and division in the Public Teacher Directory
+							</span>
+						</label>
+						<HelpTooltip
+							id="membership-directory-help"
+							label="About Public Teacher Directory publishing"
+							text={CHECKBOX_HELP_TEXT.publicDirectoryPublishing}
 						/>
-						<span>
-							List my name and approved divisions in the Public Teacher
-							Directory
-						</span>
-					</label>
+					</div>
 				</section>
 			</Show>
 		</>
 	);
 }
-
 function MembershipSubmitStep(props: {
 	isTeacher: boolean;
 	blocked: boolean;
@@ -310,17 +333,15 @@ function MembershipSubmitStep(props: {
 		</section>
 	);
 }
-
-type DivisionsResource = {
-	(): Awaited<ReturnType<typeof getPublicDivisions>> | undefined;
-	loading: boolean;
-	error: unknown;
-};
+type DivisionsResource = SafeResource<
+	Awaited<ReturnType<typeof getPublicDivisions>>
+> & { loading: boolean };
 function MembershipDivisionStep(props: {
 	divisions: DivisionsResource;
 	ctrl: CheckoutController;
 }) {
 	const s = () => props.ctrl.state();
+	const invalid = () => s().divisionTouched && !s().divisionId;
 	return (
 		<section class="membership-checkout-step">
 			<h3>
@@ -328,15 +349,30 @@ function MembershipDivisionStep(props: {
 			</h3>
 			<select
 				id="membership-division"
+				aria-describedby="membership-division-instructions"
+				aria-invalid={invalid()}
 				value={s().divisionId}
 				disabled={s().submitting || props.divisions.loading}
-				onInput={(e) => props.ctrl.patch({ divisionId: e.currentTarget.value })}
+				onInput={(e) =>
+					props.ctrl.patch({
+						divisionId: e.currentTarget.value,
+						divisionTouched: true,
+					})
+				}
 			>
 				<option value="">Select a division</option>
-				<For each={props.divisions()?.divisions ?? []}>
+				<For each={readSafeResource(props.divisions)?.divisions ?? []}>
 					{(d) => <option value={d.id}>{d.displayName}</option>}
 				</For>
 			</select>
+			<p
+				id="membership-division-instructions"
+				class={invalid() ? "field-error" : "muted"}
+				aria-live="polite"
+			>
+				<Show when={invalid()}>A division is required. </Show>
+				{getMembershipDivisionSelectionInstructions("exactly_one")}
+			</p>
 			<Show when={props.divisions.loading}>
 				<p class="muted">Loading available divisions.</p>
 			</Show>
@@ -441,10 +477,9 @@ export function MembershipPage(props: { app: FestivalAppController }) {
 	const [divisions] = createResource(ctrl.slug, getPublicDivisions);
 	onMount(() => resumePurchaseFromLocation(ctrl));
 	const s = () => ctrl.state();
+	const products = () => readSafeResource(response)?.membershipProducts;
 	const isEmpty = () =>
-		!response.loading &&
-		!response.error &&
-		response()?.membershipProducts.length === 0;
+		!response.loading && !response.error && products()?.length === 0;
 	return (
 		<section class="panel membership-page">
 			<Show when={response.loading}>
@@ -468,9 +503,7 @@ export function MembershipPage(props: { app: FestivalAppController }) {
 			</Show>
 			<Show when={s().selectedOfferingId}>
 				<MembershipCheckoutDetails
-					product={response()?.membershipProducts.find(
-						(p) => p.id === s().selectedOfferingId,
-					)}
+					product={products()?.find((p) => p.id === s().selectedOfferingId)}
 					divisions={divisions}
 					ctrl={ctrl}
 				/>
@@ -479,10 +512,7 @@ export function MembershipPage(props: { app: FestivalAppController }) {
 				<p class="muted">No memberships are available right now.</p>
 			</Show>
 			<Show when={!s().selectedOfferingId && !s().pendingOfferingId}>
-				<MembershipProductGrid
-					products={response()?.membershipProducts ?? []}
-					ctrl={ctrl}
-				/>
+				<MembershipProductGrid products={products() ?? []} ctrl={ctrl} />
 			</Show>
 		</section>
 	);

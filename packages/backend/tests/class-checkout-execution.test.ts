@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { InMemoryCheckoutRepository } from "../src/checkout/checkout-repository.js";
 import { InMemoryClassCheckoutExecutionRepository } from "../src/checkout/class-checkout-execution.js";
+import { resolvedCheckoutStatus } from "../src/domains/class-checkout/class-checkout-errors.js";
 
 function required<T>(value: T | null | undefined): T {
 	if (value == null) throw new Error("Expected fixture value");
@@ -33,6 +34,136 @@ function fixture() {
 }
 
 describe("class checkout execution evidence and ownership", () => {
+	it("releases an expired unpaid cart while keeping its checkout history", async () => {
+		let now = Date.parse("2026-11-08T12:00:00Z");
+		const checkout = new InMemoryCheckoutRepository(() => new Date(now));
+		const input = {
+			organizationId: "org",
+			customerId: "customer",
+			sessionId: "session",
+			idempotencyKey: "key",
+			intentType: "class_entry" as const,
+			shopifyProductGid: "product",
+			shopifyVariantGid: "variant",
+			amount: "50.00",
+			currencyCode: "USD",
+			expiresAtIso: new Date(now + 30_000).toISOString(),
+			classExecution: {
+				fingerprint: "fingerprint",
+				requestSnapshot: { lines: [] },
+			},
+		};
+		const created = await checkout.createIntent(input);
+		if (created.kind !== "created") throw new Error("Expected initial intent");
+		const intentId = created.intent.id;
+		const repository = checkout.classExecutions;
+		const worker = required(
+			await repository.claim({
+				organizationId: "org",
+				intentId,
+				owner: "worker",
+			}),
+		);
+		const claim = {
+			organizationId: "org",
+			intentId,
+			owner: "worker",
+			generation: worker.generation,
+		};
+		const cart = await checkout.attachCart({
+			organizationId: input.organizationId,
+			customerId: input.customerId,
+			sessionId: input.sessionId,
+			intentId,
+			shopifyCartId: "remote",
+			integrationVersion: 1,
+			expiresAtIso: input.expiresAtIso,
+			executionClaim: claim,
+		});
+		await repository.transition({
+			claim,
+			shopifyCartId: "remote",
+			state: "completed",
+			releaseLease: true,
+		});
+		const { recoveryReference, generation } = worker;
+		const lookup = { organizationId: "org", recoveryReference };
+		const clear = {
+			...lookup,
+			expectedGeneration: generation,
+			actorId: "admin",
+		};
+		expect(await repository.listAbandonedCarts(lookup)).toEqual([]);
+		expect(await repository.clearAbandonedCart(clear)).toBeNull();
+		now += 31_000;
+		expect(await repository.listAbandonedCarts(lookup)).toEqual([
+			{
+				recoveryReference,
+				generation,
+				expiresAtIso: input.expiresAtIso,
+				customerId: input.customerId,
+				correlationId: created.intent.correlationId,
+			},
+		]);
+		expect(
+			await checkout.hasProcessingIntent(
+				"org",
+				"customer",
+				new Date(now).toISOString(),
+			),
+		).toBe(true);
+		expect(await repository.clearAbandonedCart(clear)).toEqual({
+			intentId,
+			customerId: "customer",
+		});
+		expect(await repository.clearAbandonedCart(clear)).toBeNull();
+		expect(
+			await checkout.hasProcessingIntent(
+				"org",
+				"customer",
+				new Date(now).toISOString(),
+			),
+		).toBe(false);
+		expect(
+			(await checkout.listPendingClassCheckouts("org", "customer")).candidates,
+		).toEqual([]);
+		expect(
+			await checkout.findIntentByCorrelation(
+				"org",
+				created.intent.correlationId,
+			),
+		).toMatchObject({
+			id: intentId,
+			status: "superseded",
+			cartReference: cart.reference,
+		});
+		const cleared = required(await repository.get("org", intentId));
+		expect(cleared).toMatchObject({
+			checkpoint: "attached",
+			state: "rejected",
+			generation: generation + 1,
+		});
+		expect(resolvedCheckoutStatus("superseded", cleared)).toMatchObject({
+			status: "resolved",
+			reasonCode: "checkout_abandoned",
+		});
+		expect(await repository.events("org", intentId)).toContainEqual(
+			expect.objectContaining({
+				eventType: "abandoned_cart_cleared",
+				evidence: { actorId: "admin", resolution: "abandoned_cart_cleared" },
+			}),
+		);
+		expect(
+			(
+				await checkout.createIntent({
+					...input,
+					idempotencyKey: "new-key",
+					expiresAtIso: new Date(now + 30_000).toISOString(),
+				})
+			).kind,
+		).toBe("created");
+	});
+
 	it("blocks fresh keys and sessions for expired unfulfilled known carts before status is queried", async () => {
 		let now = Date.parse("2026-11-08T12:00:00Z");
 		const checkout = new InMemoryCheckoutRepository(() => new Date(now));

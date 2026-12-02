@@ -50,10 +50,19 @@ async function fixture() {
 				integrationVersion: 1,
 				expiresAtIso,
 			});
-		const place = async (runner: Runner, id: string, classId = "class-a") => {
+		const place = async (
+			runner: Runner,
+			id: string,
+			classId = "class-a",
+			childId = "child",
+		) => {
 			await runner.unsafe(
-				`INSERT INTO ${schema}.class_entitlements (id, organization_id, festival_id, festival_class_id, parent_customer_id, child_id, checkout_intent_id, shopify_order_gid, shopify_order_line_gid, paid_amount_cents, paid_currency_code, status) VALUES ($1, 'org', 'festival', $2, 'parent', 'child', $1, $1, $1, 5000, 'USD', 'confirmed')`,
-				[id, classId],
+				`INSERT INTO ${schema}.festival_children (id, organization_id, parent_customer_id, display_name, created_at) VALUES ($1, 'org', 'parent', $1, NOW()) ON CONFLICT DO NOTHING`,
+				[childId],
+			);
+			await runner.unsafe(
+				`INSERT INTO ${schema}.class_registrations (id, organization_id, festival_id, festival_class_id, parent_customer_id, child_id, checkout_intent_id, shopify_order_gid, shopify_order_line_gid, paid_amount_cents, paid_currency_code, state, registered_at) VALUES ($1, 'org', 'festival', $2, 'parent', $3, $1, $1, $1, 5000, 'USD', 'registered', NOW())`,
+				[id, classId, childId],
 			);
 		};
 		const persisted = async (id: string) => {
@@ -98,7 +107,7 @@ postgresTest(
 			await f.place(sql, "other-class", "class-b");
 			await f.place(sql, "cancelled");
 			await sql.unsafe(
-				`UPDATE ${f.schema}.class_entitlements SET status = 'cancelled' WHERE id = 'cancelled'`,
+				`UPDATE ${f.schema}.class_registrations SET state = 'withdrawn', withdrawn_at = NOW() WHERE id = 'cancelled'`,
 			);
 			await transaction.unsafe("BEGIN");
 			await f.place(transaction, "uncommitted");
@@ -143,6 +152,7 @@ for (const cutoff of ["capacity decrease", "confirmed placement"] as const) {
 		async () => {
 			const f = await fixture();
 			const blocker = await sql.reserve();
+			let blockerInTransaction = false;
 			let attachment: ReturnType<typeof f.attach> | undefined;
 			try {
 				await f.intent("candidate");
@@ -154,6 +164,7 @@ for (const cutoff of ["capacity decrease", "confirmed placement"] as const) {
 					await f.place(sql, "paid");
 				}
 				await blocker.unsafe("BEGIN");
+				blockerInTransaction = true;
 				const [{ pid }] = await blocker.unsafe(
 					"SELECT pg_backend_pid() AS pid",
 				);
@@ -172,6 +183,7 @@ for (const cutoff of ["capacity decrease", "confirmed placement"] as const) {
 				);
 				const blockedPid = await blockedBy(Number(pid));
 				await blocker.unsafe("COMMIT");
+				blockerInTransaction = false;
 				expect(blockedPid).not.toBeNull();
 				expect(await outcome).toMatchObject({
 					cart: null,
@@ -186,7 +198,7 @@ for (const cutoff of ["capacity decrease", "confirmed placement"] as const) {
 				);
 				expect(carts).toHaveLength(0);
 			} finally {
-				await blocker.unsafe("ROLLBACK");
+				if (blockerInTransaction) await blocker.unsafe("ROLLBACK");
 				blocker.release();
 				await attachment?.catch(() => undefined);
 				await resetPostgresFixture(f.schema);
@@ -203,6 +215,7 @@ for (const cutoff of ["capacity decrease", "confirmed placement"] as const) {
 			const f = await fixture();
 			const blocker = await sql.reserve();
 			const writer = await sql.reserve();
+			let blockerInTransaction = false;
 			let attachment: ReturnType<typeof f.attach> | undefined;
 			let change: Promise<unknown> | undefined;
 			try {
@@ -221,6 +234,7 @@ for (const cutoff of ["capacity decrease", "confirmed placement"] as const) {
 					`CREATE FUNCTION ${f.schema}.pause_cart_insert() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_advisory_xact_lock(${barrier}); RETURN NEW; END $$; CREATE TRIGGER pause_cart_insert BEFORE INSERT ON ${f.schema}.checkout_carts FOR EACH ROW EXECUTE FUNCTION ${f.schema}.pause_cart_insert()`,
 				);
 				await blocker.unsafe("BEGIN");
+				blockerInTransaction = true;
 				await blocker.unsafe("SELECT pg_advisory_xact_lock($1)", [barrier]);
 				const [{ pid }] = await blocker.unsafe(
 					"SELECT pg_backend_pid() AS pid",
@@ -243,6 +257,7 @@ for (const cutoff of ["capacity decrease", "confirmed placement"] as const) {
 				void change.catch(() => undefined);
 				const writerBlocked = await blockedBy(attachingPid as number);
 				await blocker.unsafe("COMMIT");
+				blockerInTransaction = false;
 				expect(writerBlocked).not.toBeNull();
 				const cart = await attachment;
 				await change;
@@ -251,7 +266,7 @@ for (const cutoff of ["capacity decrease", "confirmed placement"] as const) {
 					cart_reference: cart.reference,
 				});
 			} finally {
-				await blocker.unsafe("ROLLBACK");
+				if (blockerInTransaction) await blocker.unsafe("ROLLBACK");
 				blocker.release();
 				await attachment?.catch(() => undefined);
 				await change?.catch(() => undefined);
@@ -269,10 +284,12 @@ postgresTest(
 		const f = await fixture();
 		const blocker = await sql.reserve();
 		const writer = await sql.reserve();
+		let blockerInTransaction = false;
 		let audited: Promise<unknown> | undefined;
 		let direct: Promise<unknown> | undefined;
 		try {
 			await blocker.unsafe("BEGIN");
+			blockerInTransaction = true;
 			await blocker.unsafe(
 				"SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
 				[`${f.schema}:class-capacity-cutoff`],
@@ -319,9 +336,10 @@ postgresTest(
 			} while (Date.now() < deadline);
 			expect(blockers.map(Number)).toContain(Number(pid));
 			await blocker.unsafe("COMMIT");
+			blockerInTransaction = false;
 			await Promise.all([audited, direct]);
 		} finally {
-			await blocker.unsafe("ROLLBACK");
+			if (blockerInTransaction) await blocker.unsafe("ROLLBACK");
 			blocker.release();
 			await Promise.allSettled([audited, direct]);
 			writer.release();
@@ -409,10 +427,10 @@ postgresTest(
 			const first = await f.attach("first");
 			const second = await f.attach("second");
 			expect(first.reference).not.toBe(second.reference);
-			await f.place(sql, "first");
-			await f.place(sql, "second");
+			await f.place(sql, "first", "class-a", "child");
+			await f.place(sql, "second", "class-a", "child-2");
 			const rows = await sql.unsafe(
-				`SELECT COUNT(*)::int AS count FROM ${f.schema}.class_entitlements WHERE status = 'confirmed'`,
+				`SELECT COUNT(*)::int AS count FROM ${f.schema}.class_registrations WHERE state = 'registered'`,
 			);
 			expect(rows[0]?.count).toBe(2);
 			await f.intent("third");

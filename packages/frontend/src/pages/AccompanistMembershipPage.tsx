@@ -1,18 +1,38 @@
-import { createEffect, createSignal, For, onMount, Show } from "solid-js";
+import {
+	getMembershipDivisionSelectionError,
+	getMembershipDivisionSelectionInstructions,
+	type MembershipDivisionSelectionPolicy,
+} from "@festival/common";
+import {
+	createEffect,
+	createMemo,
+	createSignal,
+	For,
+	onMount,
+	Show,
+} from "solid-js";
 import { Button } from "../components/Button.js";
+import {
+	CHECKBOX_HELP_TEXT,
+	CUSTOMER_HELP_TEXT,
+	HelpTooltip,
+} from "../components/HelpTooltip.js";
 import {
 	ApiError,
 	acquireAccompanistMembership,
 	customerAccompanistMembershipSignInPath,
 	getAccompanistMembershipForm,
+	getCustomerAccompanistProfile,
 	getCustomerProfile,
 	getCustomerSession,
+	upsertCustomerAccompanistProfile,
 } from "../lib/api.js";
 import {
 	buildOrgCustomerAccountMembershipsPath,
 	buildOrgRootPath,
 } from "../lib/routes.js";
 import { loadAfterCustomerSession } from "./accompanistMembershipGate.js";
+import { resolveInitialAccompanistDirectoryOptIn } from "./teacherDirectoryHelpers.js";
 
 export function AccompanistMembershipPage(props: { slug: string }) {
 	const [csrfToken, setCsrfToken] = createSignal("");
@@ -23,8 +43,24 @@ export function AccompanistMembershipPage(props: { slug: string }) {
 	const [divisions, setDivisions] = createSignal<
 		Array<{ id: string; displayName: string }>
 	>([]);
+	const [policy, setPolicy] =
+		createSignal<MembershipDivisionSelectionPolicy>("exactly_one");
 	const [selected, setSelected] = createSignal<string[]>([]);
-	const [staffAccessConsent, setStaffAccessConsent] = createSignal(false);
+	const [showDivisionValidation, setShowDivisionValidation] =
+		createSignal(false);
+	const [divisionSaveError, setDivisionSaveError] = createSignal("");
+	const selectionError = createMemo(() =>
+		showDivisionValidation()
+			? getMembershipDivisionSelectionError(
+					policy(),
+					selected(),
+					divisions().length,
+				)
+			: null,
+	);
+	const divisionError = () => selectionError() ?? divisionSaveError();
+	const [publicDirectoryOptIn, setPublicDirectoryOptIn] = createSignal(true);
+	const [membershipActivated, setMembershipActivated] = createSignal(false);
 	const [loading, setLoading] = createSignal(true);
 	const [authenticated, setAuthenticated] = createSignal(false);
 	const [needsSignIn, setNeedsSignIn] = createSignal(false);
@@ -41,23 +77,28 @@ export function AccompanistMembershipPage(props: { slug: string }) {
 					Promise.all([
 						getCustomerProfile(props.slug),
 						getAccompanistMembershipForm(props.slug),
+						getCustomerAccompanistProfile(props.slug),
 					]),
 			);
 			if (!result.authenticated || !result.session.session.authenticated) {
 				setNeedsSignIn(true);
 				return;
 			}
-			const [profile, form] = result.protectedData;
+			const [profile, form, existingProfile] = result.protectedData;
 			setCsrfToken(result.session.session.csrfToken);
 			setName(profile.profile.name ?? "");
 			setEmail(profile.profile.email ?? "");
 			setPhone(profile.profile.phone ?? "");
 			setCity(profile.profile.mailingAddress?.city ?? "");
 			setDivisions(form.divisions);
+			setPolicy(form.policy.policy);
 			setSelected(
 				form.policy.policy === "one_to_all"
 					? form.divisions.map((division) => division.id)
 					: form.divisions.slice(0, 1).map((division) => division.id),
+			);
+			setPublicDirectoryOptIn(
+				resolveInitialAccompanistDirectoryOptIn(existingProfile),
 			);
 			setAuthenticated(true);
 		} catch (reason) {
@@ -109,36 +150,63 @@ export function AccompanistMembershipPage(props: { slug: string }) {
 	}
 
 	function toggle(id: string) {
+		setDivisionSaveError("");
 		setSelected((current) =>
 			current.includes(id)
 				? current.filter((entry) => entry !== id)
 				: [...current, id],
 		);
+		setShowDivisionValidation(true);
 	}
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
-		if (!staffAccessConsent() || submitting()) return;
+		if (submitting()) return;
 		setError("");
+		setDivisionSaveError("");
+		setShowDivisionValidation(true);
+		if (selectionError()) return;
+		const divisionIds = selected();
 		setSubmitting(true);
+		let activated = membershipActivated();
 		try {
-			await acquireAccompanistMembership(props.slug, csrfToken(), {
-				name: name(),
-				email: email(),
-				city: city(),
-				phone: phone(),
-				divisionIds: selected(),
-				staffAccessConsent: staffAccessConsent(),
+			if (!activated) {
+				await acquireAccompanistMembership(props.slug, csrfToken(), {
+					name: name(),
+					email: email(),
+					city: city(),
+					phone: phone(),
+					divisionIds,
+				});
+				activated = true;
+				setMembershipActivated(true);
+			}
+			await upsertCustomerAccompanistProfile(props.slug, csrfToken(), {
+				displayName: name().trim(),
+				publicDirectoryOptIn: publicDirectoryOptIn(),
+				divisionIds,
 			});
-			setStaffAccessConsent(false);
 			window.location.assign(
 				buildOrgCustomerAccountMembershipsPath(props.slug),
 			);
 		} catch (reason) {
-			setError(
-				reason instanceof Error
-					? reason.message
-					: "Accompanist membership could not be saved.",
-			);
+			const invalidDivision =
+				reason instanceof ApiError && reason.code === "invalid_division";
+			if (invalidDivision) setDivisionSaveError(reason.message);
+			if (activated) {
+				const detail =
+					!invalidDivision && reason instanceof Error
+						? ` (${reason.message})`
+						: "";
+				setError(
+					`Your accompanist membership was activated, but your Public Directory preference could not be saved${detail}. You can update your directory listing on Account Memberships.`,
+				);
+			} else if (!invalidDivision) {
+				setError(
+					reason instanceof Error
+						? reason.message
+						: "Accompanist membership could not be saved.",
+				);
+			}
 		} finally {
 			setSubmitting(false);
 		}
@@ -236,45 +304,64 @@ export function AccompanistMembershipPage(props: { slug: string }) {
 							required
 						/>
 					</label>
-					<fieldset>
-						<legend>Divisions</legend>
+					<fieldset
+						class="field"
+						aria-describedby="accompanist-division-instructions accompanist-division-error"
+						aria-invalid={Boolean(divisionError())}
+					>
+						<legend class="help-legend">
+							Divisions
+							<HelpTooltip
+								id="accompanist-divisions-help"
+								label="About accompanist divisions"
+								text={CUSTOMER_HELP_TEXT.accompanistDivisions}
+							/>
+						</legend>
+						<p class="muted" id="accompanist-division-instructions">
+							{getMembershipDivisionSelectionInstructions(policy())}
+						</p>
 						<For each={divisions()}>
 							{(division) => (
-								<label>
+								<label class="membership-consent">
 									<input
 										type="checkbox"
 										checked={selected().includes(division.id)}
+										disabled={submitting()}
 										onChange={() => toggle(division.id)}
-									/>{" "}
-									{division.displayName}
+									/>
+									<span>{division.displayName}</span>
 								</label>
 							)}
 						</For>
+						<p
+							class="field-error"
+							id="accompanist-division-error"
+							aria-live="polite"
+						>
+							{divisionError()}
+						</p>
 					</fieldset>
-					<label class="membership-consent">
-						<input
-							type="checkbox"
-							checked={staffAccessConsent()}
-							disabled={submitting()}
-							required
-							aria-describedby="accompanist-consent-required"
-							onInput={(event) =>
-								setStaffAccessConsent(event.currentTarget.checked)
-							}
+					<div class="checkbox-help-row">
+						<label class="membership-consent">
+							<input
+								type="checkbox"
+								checked={publicDirectoryOptIn()}
+								disabled={submitting()}
+								onChange={(event) =>
+									setPublicDirectoryOptIn(event.currentTarget.checked)
+								}
+							/>
+							<span>
+								List my name and approved divisions in the Public Directory
+							</span>
+						</label>
+						<HelpTooltip
+							id="accompanist-directory-opt-in-help"
+							label="About Public Directory publishing"
+							text={CHECKBOX_HELP_TEXT.accompanistDirectoryPublishing}
 						/>
-						<span>
-							Agree to sharing Shopify-provided contact details to support my
-							membership
-						</span>
-					</label>
-					<p class="muted" id="accompanist-consent-required">
-						Required to acquire this membership. See our{" "}
-						<a href="/privacy-policy">Privacy Policy</a> for details.
-					</p>
-					<Button
-						type="submit"
-						disabled={!staffAccessConsent() || submitting()}
-					>
+					</div>
+					<Button type="submit" disabled={submitting()}>
 						{submitting() ? "Saving…" : "Activate membership"}
 					</Button>
 				</form>

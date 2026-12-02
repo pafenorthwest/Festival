@@ -96,25 +96,25 @@ describe("InMemoryWaitlistRepository", () => {
 		expect(withdraw2.alreadyWithdrawn).toBe(true);
 		expect(withdraw2.entry?.status).toBe("withdrawn");
 
-		const reactivated = await repo.createOrReactivateEntry({
+		const rejoined = await repo.createOrReactivateEntry({
 			organizationId: orgId,
 			festivalId,
 			festivalClassId: classId,
 			parentCustomerId: parentId,
 			childId,
 		});
-		expect(reactivated.alreadyJoined).toBe(false);
-		expect(reactivated.action).toBe("rejoined");
-		expect(reactivated.entry.status).toBe("active");
-		expect(reactivated.entry.id).toBe(created.entry.id);
+		expect(rejoined.alreadyJoined).toBe(false);
+		expect(rejoined.action).toBe("joined");
+		expect(rejoined.entry.status).toBe("active");
+		expect(rejoined.entry.id).not.toBe(created.entry.id);
 
-		const events = await repo.listEventsForEntry(orgId, created.entry.id);
-		expect(events.length).toBe(3);
-		expect(events.map((e) => e.eventType)).toEqual([
+		const priorEvents = await repo.listEventsForEntry(orgId, created.entry.id);
+		expect(priorEvents.map((e) => e.eventType)).toEqual([
 			"joined",
 			"withdrawn",
-			"rejoined",
 		]);
+		const newEvents = await repo.listEventsForEntry(orgId, rejoined.entry.id);
+		expect(newEvents.map((e) => e.eventType)).toEqual(["joined"]);
 	});
 
 	it("returns null entry on withdraw if never existed", async () => {

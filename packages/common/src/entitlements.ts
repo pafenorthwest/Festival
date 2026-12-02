@@ -41,22 +41,63 @@ export function isAccompanistDivisionSelectionPolicy(
 	);
 }
 
+const MEMBERSHIP_DIVISION_SELECTION_INSTRUCTIONS: Record<
+	MembershipDivisionSelectionPolicy,
+	string
+> = {
+	exactly_one: "Select one division.",
+	one_to_two: "Select one or two divisions.",
+	one_to_all:
+		"Select at least one division. You may select multiple divisions.",
+};
+
+export function getMembershipDivisionSelectionInstructions(
+	policy: MembershipDivisionSelectionPolicy,
+): string {
+	return MEMBERSHIP_DIVISION_SELECTION_INSTRUCTIONS[policy];
+}
+
+export function getMembershipDivisionSelectionError(
+	policy: MembershipDivisionSelectionPolicy,
+	selectedDivisionIds: readonly string[],
+	activeDivisionCount: number,
+): string | null {
+	if (new Set(selectedDivisionIds).size !== selectedDivisionIds.length) {
+		return "Each membership division may be selected only once.";
+	}
+	const count = selectedDivisionIds.length;
+	switch (policy) {
+		case "exactly_one":
+			if (count === 0)
+				return getMembershipDivisionSelectionInstructions(policy);
+			if (count > 1)
+				return "You can select only one division. Deselect the extra divisions.";
+			break;
+		case "one_to_two":
+			if (count === 0) return "Select at least one division.";
+			if (count > 2)
+				return "You can select at most two divisions. Deselect the extra divisions.";
+			break;
+		case "one_to_all":
+			if (count === 0) return "Select at least one division.";
+			if (count > activeDivisionCount)
+				return "Select only the divisions currently available.";
+			break;
+	}
+	return null;
+}
+
 export function validateMembershipDivisionSelection(
 	policy: MembershipDivisionSelectionPolicy,
 	selectedDivisionIds: readonly string[],
 	activeDivisionCount: number,
 ): void {
-	if (new Set(selectedDivisionIds).size !== selectedDivisionIds.length) {
-		throw new Error("Each membership division may be selected only once.");
-	}
-	const count = selectedDivisionIds.length;
-	if (
-		(policy === "exactly_one" && count !== 1) ||
-		(policy === "one_to_two" && (count < 1 || count > 2)) ||
-		(policy === "one_to_all" && (count < 1 || count > activeDivisionCount))
-	) {
-		throw new Error("Selected divisions do not satisfy the membership policy.");
-	}
+	const error = getMembershipDivisionSelectionError(
+		policy,
+		selectedDivisionIds,
+		activeDivisionCount,
+	);
+	if (error) throw new Error(error);
 }
 
 /** @deprecated Use validateMembershipDivisionSelection. */
@@ -161,7 +202,10 @@ export type CreateEntitlementGrantSnapshotInput = Omit<
 /** Normalizes an email already verified by Shopify before it binds entitlement ownership. */
 export function normalizeVerifiedShopifyIdentityEmail(value: string): string {
 	const normalized = value.trim().toLowerCase();
-	if ((normalized.match(/[a-z0-9]/gi) ?? []).length < 8) {
+	if (
+		normalized.length > 254 ||
+		!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized)
+	) {
 		throw new Error("Verified Shopify identity email is required.");
 	}
 	return normalized;
@@ -243,8 +287,8 @@ export function assertValidEntitlementGrantSnapshotInput(
 	parseCalendarDate(input.endsOn);
 	const minEndsOn = addCalendarDays(input.startsOn, input.durationDays);
 	const maxEndsOn = addCalendarDays(
-		input.startsOn,
-		input.durationDays + TEACHER_MEMBERSHIP_RENEWAL_WINDOW_DAYS,
+		minEndsOn,
+		TEACHER_MEMBERSHIP_RENEWAL_WINDOW_DAYS,
 	);
 	if (input.endsOn < minEndsOn || input.endsOn > maxEndsOn) {
 		throw new Error(
@@ -480,6 +524,7 @@ export interface RegistrationEligibleClass {
 export interface CustomerClassEntitlementSummary {
 	readonly id: string;
 	readonly festivalId: string;
+	readonly festivalShortName?: string;
 	readonly festivalClassId: string;
 	readonly childId: string;
 	readonly status: ClassEntitlementStatus;
@@ -492,6 +537,7 @@ export interface CustomerFestivalClassSummary {
 	readonly festivalId: string;
 	readonly displayName: string;
 	readonly classSubtypeId: string;
+	readonly requiresConcerto?: boolean;
 	readonly divisionId: string;
 	readonly minimumAge: number;
 	readonly maximumAge: number;

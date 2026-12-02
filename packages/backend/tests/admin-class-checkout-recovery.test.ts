@@ -5,6 +5,21 @@ import type { ClassCheckoutService } from "../src/checkout/class-checkout-servic
 import { InMemoryOrganizationRepository } from "../src/repo/in-memory-organization-repository.js";
 import { buildAdminClassCheckoutRecoveryRoutes } from "../src/routes/admin-class-checkout-recovery.routes.js";
 
+const abandonedCart = {
+	recoveryReference: "CCR-08B4965465B9",
+	generation: 2,
+	expiresAtIso: "2026-11-15T00:00:00.000Z",
+	customerId: "parent",
+	correlationId: "cart-correlation",
+};
+const customerProfile = {
+	name: "Test Parent",
+	email: "parent@example.com",
+	phone: null,
+	mailingAddress: null,
+	updatedAtIso: null,
+};
+
 function mockRecoveryService(calls: unknown[]): ClassCheckoutService {
 	const record =
 		<T>(value: T) =>
@@ -13,6 +28,8 @@ function mockRecoveryService(calls: unknown[]): ClassCheckoutService {
 			return value;
 		};
 	return {
+		listAbandonedCarts: record([abandonedCart]),
+		clearAbandonedCart: record({ cleared: true }),
 		listRecoveries: record([
 			{
 				recoveryReference: "recovery",
@@ -31,7 +48,7 @@ function mockRecoveryService(calls: unknown[]): ClassCheckoutService {
 }
 
 async function fixture(
-	options: { publicOrigin?: string } = {
+	options: { publicOrigin?: string; customerProfileVisible?: boolean } = {
 		publicOrigin: "https://festival.example",
 	},
 ) {
@@ -57,12 +74,21 @@ async function fixture(
 		});
 	}
 	const calls: unknown[] = [];
+	const profileCalls: [string, string, string][] = [];
 	const app = new Hono();
 	app.route(
 		"/api",
 		buildAdminClassCheckoutRecoveryRoutes({
 			repository,
 			classCheckoutService: mockRecoveryService(calls),
+			customerAccountService: {
+				findAdminCustomerProfile: async (...args) => {
+					profileCalls.push(args);
+					return options.customerProfileVisible === false
+						? null
+						: { customerId: args[1], profile: customerProfile };
+				},
+			},
 			publicOrigin: options.publicOrigin,
 			authVerifier: {
 				verify: async (uid: string): Promise<AuthenticatedUser> => ({
@@ -73,7 +99,7 @@ async function fixture(
 			},
 		}),
 	);
-	return { app, calls, organization };
+	return { app, calls, organization, profileCalls };
 }
 
 describe("class checkout operator recovery routes", () => {
@@ -84,6 +110,206 @@ describe("class checkout operator recovery routes", () => {
 		"X-CSRF-Token": "operator-command",
 		"Content-Type": "application/json",
 	};
+
+	it("looks up abandoned carts by customer or an exact normalized reference", async () => {
+		const f = await fixture();
+		for (const query of [
+			"customerId=parent",
+			"recoveryReference=%20ccr-08b4965465b9%20",
+		]) {
+			const result = await f.app.request(`${base}/abandoned-carts?${query}`, {
+				headers,
+			});
+			expect(result.status).toBe(200);
+			expect(result.headers.get("Cache-Control")).toBe("no-store");
+			expect(await result.json()).toEqual({
+				carts: [
+					{
+						...abandonedCart,
+						customerName: customerProfile.name,
+						customerEmail: customerProfile.email,
+					},
+				],
+			});
+		}
+		expect(f.calls).toEqual([
+			{ organizationId: f.organization.id, customerId: "parent" },
+			{
+				organizationId: f.organization.id,
+				recoveryReference: abandonedCart.recoveryReference,
+			},
+		]);
+		expect(f.profileCalls).toEqual([
+			[f.organization.id, "parent", "admin"],
+			[f.organization.id, "parent", "admin"],
+		]);
+	});
+
+	it("returns matching identifiers when the customer profile is unavailable to staff", async () => {
+		const f = await fixture({ customerProfileVisible: false });
+		const result = await f.app.request(
+			`${base}/abandoned-carts?recoveryReference=${abandonedCart.recoveryReference}`,
+			{ headers },
+		);
+		expect(result.status).toBe(200);
+		expect(await result.json()).toEqual({
+			carts: [{ ...abandonedCart, customerName: null, customerEmail: null }],
+		});
+	});
+
+	it("rejects unscoped, ambiguous, or partial abandoned cart lookups", async () => {
+		const f = await fixture();
+		for (const query of [
+			"",
+			"customerId=parent&recoveryReference=CCR-08B4965465B9",
+			"recoveryReference=CCR-08B496",
+			"customerId=parent&customerId=another",
+		]) {
+			const result = await f.app.request(`${base}/abandoned-carts?${query}`, {
+				headers,
+			});
+			expect(result.status).toBe(400);
+		}
+		expect(f.calls).toEqual([]);
+	});
+
+	it("requires an Admin, same-origin CSRF, and affirmative payment confirmation before clearing", async () => {
+		const f = await fixture();
+		const clearPath = `${base}/${abandonedCart.recoveryReference}/clear-abandoned`;
+		const confirmed = { expectedGeneration: 2, confirmNoPayment: true };
+		const requestCases = [
+			{
+				headers: { ...headers, Authorization: "Bearer reader" },
+				body: confirmed,
+				status: 403,
+			},
+			{
+				headers: { ...headers, Origin: "https://other.example" },
+				body: confirmed,
+				status: 403,
+			},
+			{
+				headers: { ...headers, "X-CSRF-Token": "" },
+				body: confirmed,
+				status: 403,
+			},
+			{ headers, body: { expectedGeneration: 2 }, status: 400 },
+			{
+				headers,
+				body: { expectedGeneration: 2, confirmNoPayment: false },
+				status: 400,
+			},
+			{
+				headers,
+				body: { expectedGeneration: -1, confirmNoPayment: true },
+				status: 400,
+			},
+			{
+				headers,
+				body: { expectedGeneration: 1e20, confirmNoPayment: true },
+				status: 400,
+			},
+		];
+		for (const request of requestCases) {
+			const result = await f.app.request(clearPath, {
+				method: "POST",
+				headers: request.headers,
+				body: JSON.stringify(request.body),
+			});
+			expect(result.status).toBe(request.status);
+		}
+		expect(f.calls).toEqual([]);
+	});
+
+	it("passes the authenticated actor and current generation when clearing a cart", async () => {
+		const f = await fixture();
+		const result = await f.app.request(
+			`${base}/${abandonedCart.recoveryReference.toLowerCase()}/clear-abandoned`,
+			{
+				method: "POST",
+				headers,
+				body: JSON.stringify({ expectedGeneration: 2, confirmNoPayment: true }),
+			},
+		);
+		expect(result.status).toBe(200);
+		expect(result.headers.get("Cache-Control")).toBe("no-store");
+		expect(await result.json()).toEqual({ cleared: true });
+		expect(f.calls).toEqual([
+			{
+				organizationId: f.organization.id,
+				actorId: "admin",
+				recoveryReference: abandonedCart.recoveryReference,
+				expectedGeneration: 2,
+				confirmNoPayment: true,
+			},
+		]);
+	});
+
+	for (const endpoint of ["reap", "recovery/resolve"]) {
+		const body = JSON.stringify({
+			action: "abandon_unknown",
+			expectedGeneration: 2,
+			reason: "Reviewed the unresolved provider call",
+			acknowledgeUnknown: true,
+		});
+		it.each([
+			["https://Festival.Example:443", "https://festival.example"],
+			["https://Festival.Example/", "https://festival.example"],
+			["http://LOCALHOST:80", "http://localhost"],
+			["https://Festival.Example:8443", "https://festival.example:8443"],
+		])(`accepts equivalent configured origin %s for ${endpoint}`, async (publicOrigin, origin) => {
+			const f = await fixture({ publicOrigin });
+			const result = await f.app.request(`${base}/${endpoint}`, {
+				method: "POST",
+				headers: { ...headers, Origin: origin },
+				body,
+			});
+			expect(result.status).toBe(200);
+			expect(f.calls).toHaveLength(1);
+		});
+		it.each([
+			undefined,
+			"",
+			"null",
+			"not-a-url",
+			"mailto:operator@festival.example",
+			"file:///festival",
+			"https://operator:secret@festival.example",
+			"https://@festival.example",
+			"https://festival.example/admin",
+			"https://festival.example/.",
+			"https://festival.example?mode=admin",
+			"https://festival.example?",
+			"https://festival.example#admin",
+		])(`rejects invalid configured origin %s for ${endpoint}`, async (publicOrigin) => {
+			const f = await fixture({ publicOrigin });
+			const result = await f.app.request(`${base}/${endpoint}`, {
+				method: "POST",
+				headers,
+				body,
+			});
+			expect(result.status).toBe(403);
+			expect(await result.json()).toEqual({ error: "CSRF validation failed." });
+			expect(f.calls).toEqual([]);
+		});
+		it.each([
+			undefined,
+			"",
+			"   ",
+		])(`requires CSRF evidence %s with a normalized origin for ${endpoint}`, async (csrf) => {
+			const f = await fixture({ publicOrigin: "https://Festival.Example:443" });
+			const requestHeaders = new Headers(headers);
+			requestHeaders.delete("X-CSRF-Token");
+			if (csrf !== undefined) requestHeaders.set("X-CSRF-Token", csrf);
+			const result = await f.app.request(`${base}/${endpoint}`, {
+				method: "POST",
+				headers: requestHeaders,
+				body,
+			});
+			expect(result.status).toBe(403);
+			expect(f.calls).toEqual([]);
+		});
+	}
 	it("requires admin tenant membership for evidence and resolution", async () => {
 		const f = await fixture();
 		for (const token of ["reader", "outsider"]) {

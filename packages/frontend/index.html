@@ -3,6 +3,23 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <style>
+      html.high-contrast {
+        color-scheme: dark;
+        --bullet-paper: #000;
+        background: var(--bullet-paper);
+      }
+    </style>
+    <script>
+      // Restore the canvas theme before loading the app or its stylesheets.
+      try {
+        if (localStorage.getItem("festival:high-contrast") === "high-contrast") {
+          document.documentElement.classList.add("high-contrast");
+        }
+      } catch {
+        // The switch can still change the theme for this page.
+      }
+    </script>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined" />
     <title>Festival Registration</title>

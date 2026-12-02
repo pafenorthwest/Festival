@@ -24,6 +24,7 @@ function createSubtype(
 	id: string,
 	displayName: string,
 	requiredSubtypeId?: string | null,
+	collaborative = false,
 ): RegistrationCatalogValue {
 	return {
 		id,
@@ -32,6 +33,7 @@ function createSubtype(
 		isActive: true,
 		displayOrder: 1,
 		requiredSubtypeId: requiredSubtypeId ?? null,
+		collaborative,
 		createdAtIso: "2026-01-01T00:00:00.000Z",
 		updatedAtIso: "2026-01-01T00:00:00.000Z",
 	};

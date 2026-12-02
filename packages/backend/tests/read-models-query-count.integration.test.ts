@@ -161,19 +161,19 @@ async function seedClassWithEntitlements(
 		`INSERT INTO ${schema}.festival_class_configurations (id, organization_id, festival_id, display_name, class_subtype_id, division_id, minimum_age, maximum_age, price, maximum_performance_pieces, performance_minutes, capacity, shopify_product_gid, shopify_variant_gid) VALUES ($1, 'org-rm', 'fest-rm', $2, 'sub-solo', 'div-piano', $3, $4, '45.00', 2, 10, $5, $6, $7)`,
 		[id, `Class ${id}`, minAge, maxAge, capacity, `prod-${id}`, `var-${id}`],
 	);
-	const statuses = [
-		...Array.from({ length: confirmed }, () => "confirmed"),
-		...Array.from({ length: cancelled }, () => "cancelled"),
+	const states = [
+		...Array.from({ length: confirmed }, () => "registered"),
+		...Array.from({ length: cancelled }, () => "withdrawn"),
 	];
-	for (const [idx, status] of statuses.entries()) {
+	for (const [idx, state] of states.entries()) {
 		const cid = `other-${id}-${idx}`;
 		await sql.unsafe(
 			`INSERT INTO ${schema}.festival_children (id, organization_id, parent_customer_id, display_name, created_at) VALUES ($1, 'org-rm', 'cus-other', $1, $2)`,
 			[cid, NOW_ISO],
 		);
 		await sql.unsafe(
-			`INSERT INTO ${schema}.class_entitlements (id, organization_id, festival_id, festival_class_id, parent_customer_id, child_id, checkout_intent_id, shopify_order_gid, shopify_order_line_gid, paid_amount_cents, paid_currency_code, status) VALUES ($1, 'org-rm', 'fest-rm', $2, 'cus-other', $3, 'intent-rm', $4, $5, 4500, 'USD', $6)`,
-			[`ent-${cid}`, id, cid, `ord-${cid}`, `ln-${cid}`, status],
+			`INSERT INTO ${schema}.class_registrations (id, organization_id, festival_id, festival_class_id, parent_customer_id, child_id, checkout_intent_id, shopify_order_gid, shopify_order_line_gid, paid_amount_cents, paid_currency_code, state) VALUES ($1, 'org-rm', 'fest-rm', $2, 'cus-other', $3, 'intent-rm', $4, $5, 4500, 'USD', $6)`,
+			[`ent-${cid}`, id, cid, `ord-${cid}`, `ln-${cid}`, state],
 		);
 	}
 }
@@ -240,7 +240,7 @@ async function seedRegistrationEntry(
 	);
 	const ts = new Date(NOW.getTime() - idx * 60_000).toISOString();
 	await sql.unsafe(
-		`INSERT INTO ${schema}.class_entitlements (id, organization_id, festival_id, festival_class_id, parent_customer_id, child_id, checkout_intent_id, checkout_intent_line_id, shopify_order_gid, shopify_order_line_gid, paid_amount_cents, paid_currency_code, status, created_at, updated_at) VALUES ($1, 'org-rm', 'fest-rm', $2, 'cus-parent', 'child-reg', 'intent-rm', $3, $4, $5, 4500, 'USD', 'confirmed', $6, $6)`,
+		`INSERT INTO ${schema}.class_registrations (id, organization_id, festival_id, festival_class_id, parent_customer_id, child_id, checkout_intent_id, checkout_intent_line_id, shopify_order_gid, shopify_order_line_gid, paid_amount_cents, paid_currency_code, state, created_at, updated_at) VALUES ($1, 'org-rm', 'fest-rm', $2, 'cus-parent', 'child-reg', 'intent-rm', $3, $4, $5, 4500, 'USD', 'registered', $6, $6)`,
 		[eid, cid, lid, `ord-${idx}`, `ln-${idx}`, ts],
 	);
 	if (mode === "no_metadata") return;
@@ -255,7 +255,7 @@ async function seedRegistrationEntry(
 				]
 			: [];
 	await sql.unsafe(
-		`INSERT INTO ${schema}.registration_metadata (id, organization_id, festival_id, checkout_intent_id, checkout_intent_line_id, class_entitlement_id, teacher_membership_id, accompanist_membership_id, repertoire_json, registration_snapshot, created_at) VALUES ($1, 'org-rm', 'fest-rm', 'intent-rm', $2, $3, 'mem-teacher', NULL, $4::jsonb, $5::jsonb, $6)`,
+		`INSERT INTO ${schema}.registration_metadata (id, organization_id, festival_id, checkout_intent_id, checkout_intent_line_id, class_registration_id, teacher_membership_id, accompanist_membership_id, repertoire_json, registration_snapshot, created_at) VALUES ($1, 'org-rm', 'fest-rm', 'intent-rm', $2, $3, 'mem-teacher', NULL, $4::jsonb, $5::jsonb, $6)`,
 		[mid, lid, eid, JSON.stringify(pieces), makeSnapshotJson(cid), NOW_ISO],
 	);
 	if (mode === "with_pieces") await seedOrderedRepertoire(schema, mid);

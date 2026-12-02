@@ -38,7 +38,7 @@ export function FestivalRegistrationCartCard(
 
 			<div
 				class="panel flow-panel"
-				style="background: rgba(255, 255, 255, 0.65);"
+				style="background: var(--registration-cart-card-fill, rgba(255, 255, 255, 0.65));"
 			>
 				<div class="division-row-heading">
 					<span>Performer:</span>

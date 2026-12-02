@@ -163,13 +163,13 @@ integrationTest(
 				decisionAfterFailure,
 			] = await Promise.all([
 				sql.unsafe(
-					`SELECT COUNT(*)::int AS count FROM ${schema}.class_entitlements WHERE checkout_intent_id = $1`,
+					`SELECT COUNT(*)::int AS count FROM ${schema}.class_registrations WHERE checkout_intent_id = $1`,
 					[checkoutIntentId],
 				) as Promise<Array<{ count: number }>>,
 				sql.unsafe(
-					`SELECT class_entitlement_id FROM ${schema}.registration_metadata WHERE checkout_intent_line_id IN ($1, $2)`,
+					`SELECT class_registration_id FROM ${schema}.registration_metadata WHERE checkout_intent_line_id IN ($1, $2)`,
 					[firstIntentLineId, secondIntentLineId],
-				) as Promise<Array<{ class_entitlement_id: string | null }>>,
+				) as Promise<Array<{ class_registration_id: string | null }>>,
 				sql.unsafe(
 					`SELECT COUNT(*)::int AS count FROM ${schema}.membership_validation_decisions WHERE organization_id = $1 AND shopify_order_gid = $2`,
 					[orgId, decision.shopifyOrderGid],
@@ -177,8 +177,8 @@ integrationTest(
 			]);
 			expect(afterFailedFinalization[0]?.count).toBe(0);
 			expect(metadataAfterFailure).toEqual([
-				{ class_entitlement_id: null },
-				{ class_entitlement_id: null },
+				{ class_registration_id: null },
+				{ class_registration_id: null },
 			]);
 			expect(decisionAfterFailure[0]?.count).toBe(0);
 
@@ -253,7 +253,7 @@ integrationTest(
 			const [createdEntitlements, linkedMetadata, processedDeliveries] =
 				await Promise.all([
 					sql.unsafe(
-						`SELECT entitlement.checkout_intent_line_id, entitlement.shopify_order_line_gid FROM ${schema}.class_entitlements AS entitlement JOIN ${schema}.checkout_intent_lines AS intent_line ON intent_line.id = entitlement.checkout_intent_line_id WHERE entitlement.checkout_intent_id = $1 ORDER BY intent_line.line_index`,
+						`SELECT entitlement.checkout_intent_line_id, entitlement.shopify_order_line_gid FROM ${schema}.class_registrations AS entitlement JOIN ${schema}.checkout_intent_lines AS intent_line ON intent_line.id = entitlement.checkout_intent_line_id WHERE entitlement.checkout_intent_id = $1 ORDER BY intent_line.line_index`,
 						[checkoutIntentId],
 					) as Promise<
 						Array<{
@@ -262,9 +262,9 @@ integrationTest(
 						}>
 					>,
 					sql.unsafe(
-						`SELECT class_entitlement_id FROM ${schema}.registration_metadata WHERE checkout_intent_line_id IN ($1, $2)`,
+						`SELECT class_registration_id FROM ${schema}.registration_metadata WHERE checkout_intent_line_id IN ($1, $2)`,
 						[firstIntentLineId, secondIntentLineId],
-					) as Promise<Array<{ class_entitlement_id: string | null }>>,
+					) as Promise<Array<{ class_registration_id: string | null }>>,
 					sql.unsafe(
 						`SELECT COUNT(*)::int AS count FROM ${schema}.shopify_webhook_deliveries WHERE id IN ($1, $2) AND status = 'processed'`,
 						[replayDeliveries[0]?.id, replayDeliveries[1]?.id],
@@ -282,10 +282,10 @@ integrationTest(
 			]);
 			expect(linkedMetadata).toEqual([
 				expect.objectContaining({
-					class_entitlement_id: expect.any(String),
+					class_registration_id: expect.any(String),
 				}),
 				expect.objectContaining({
-					class_entitlement_id: expect.any(String),
+					class_registration_id: expect.any(String),
 				}),
 			]);
 			expect(processedDeliveries[0]?.count).toBe(2);

@@ -32,7 +32,7 @@
 	letter-spacing: 0.13em;
 }
 .parent-shell .muted {
-	color: #6d7178;
+	color: var(--bullet-soft-ink);
 }
 .parent-shell p {
 	line-height: 1.6;
@@ -109,7 +109,22 @@
 	border-color: rgba(31, 36, 49, 0.45);
 }
 .parent-shell .parent-header-button[aria-current="page"] {
+	position: relative;
 	background: rgba(31, 36, 49, 0.08);
+}
+.parent-shell
+	:is(
+		.parent-header-button,
+		.parent-side-navigation .org-nav-link
+	)[aria-current="page"]::after {
+	position: absolute;
+	content: "";
+	pointer-events: none;
+}
+.parent-shell .parent-header-button[aria-current="page"]::after {
+	inset-block-end: 0;
+	inset-inline: 5px;
+	border-block-end: 3px solid currentColor;
 }
 .parent-header-button .material-symbols-outlined {
 	font-size: 21px;
@@ -200,8 +215,24 @@
 	background: rgba(31, 36, 49, 0.12);
 	font-weight: 600;
 }
+.parent-shell
+	.parent-side-navigation
+	.org-nav-link[aria-current="page"]::after {
+	inset-block: 4px;
+	inset-inline-start: 0;
+	border-inline-start: 3px solid currentColor;
+}
+@media (forced-colors: active) {
+	.parent-shell
+		:is(
+			.parent-header-button,
+			.parent-side-navigation .org-nav-link
+		)[aria-current="page"]::after {
+		border-color: CanvasText;
+	}
+}
 .parent-shell :focus-visible {
-	outline: 3px solid rgba(182, 135, 44, 0.55);
+	outline: 3px solid var(--bullet-ink);
 	outline-offset: 3px;
 }
 :root .parent-shell [hidden] {
@@ -256,11 +287,14 @@
 .parent-shell textarea {
 	min-width: 0;
 	padding: 11px 12px;
-	border: 1px solid #d5d6d3;
+	border: 1px solid var(--bullet-field-border);
 	border-radius: 3px;
 	background: rgba(255, 255, 255, 0.94);
 	font-size: 15px;
 	line-height: 1.4;
+}
+.parent-shell :is(input, select, textarea)[aria-invalid="true"] {
+	border-color: var(--bullet-field-error);
 }
 .parent-shell .field {
 	min-width: 0;
@@ -272,7 +306,6 @@
 	font-weight: 600;
 }
 .parent-shell .field-error {
-	color: #a74332;
 	font-size: 14px;
 }
 .parent-shell .parent-page-heading {
@@ -330,24 +363,24 @@
 	display: inline-flex;
 	padding: 4px 7px;
 	border-radius: 3px;
-	background: #eef0f1;
-	color: #606971;
+	background: var(--bullet-status-neutral-fill);
+	color: var(--bullet-status-neutral-ink);
 	font-size: 12px;
 	font-weight: 600;
 	line-height: 1.3;
 }
 .parent-shell .status-available,
 .parent-shell .badge-success {
-	background: #eef6ef;
-	color: #246748;
+	background: var(--bullet-status-success-fill);
+	color: var(--bullet-status-success-ink);
 }
 .parent-shell .status-waitlist {
-	background: #f7f0df;
-	color: #84601e;
+	background: var(--bullet-status-waitlist-fill);
+	color: var(--bullet-status-waitlist-ink);
 }
 .parent-shell .status-warning {
-	background: #fbf0e7;
-	color: #9a5130;
+	background: var(--bullet-status-warning-fill);
+	color: var(--bullet-status-warning-ink);
 }
 .parent-shell .parent-note {
 	margin: 20px 0;
@@ -402,7 +435,8 @@
 	text-decoration: none;
 	box-shadow: none;
 }
-.parent-shell .festival-home-banner.teachers {
+.parent-shell .festival-home-banner.teachers,
+.parent-shell .customer-membership-acquire-actions .teachers {
 	--role-accent: #4459d6;
 	--role-fill: #eef0fb;
 	--role-hover: #e5e8f8;
@@ -423,16 +457,24 @@
 	--role-text: #1b6548;
 	--role-border: #d0e2d6;
 }
-.parent-shell .festival-home-banner.accompanists {
+.parent-shell .festival-home-banner.accompanists,
+.parent-shell .customer-membership-acquire-actions .accompanists {
 	--role-accent: #b6872c;
 	--role-fill: #f7f0e2;
 	--role-hover: #f1e6ce;
 	--role-text: #775817;
 	--role-border: #e8dcc1;
 }
+.parent-shell .customer-membership-acquire-actions .button:enabled {
+	color: var(--role-text);
+	background: var(--role-fill);
+}
 .parent-shell
 	.parent-festival-home
-	.festival-home-banner:is(:hover, :focus-visible) {
+	.festival-home-banner:is(:hover, :focus-visible),
+.parent-shell
+	.customer-membership-acquire-actions
+	.button:enabled:is(:hover, :focus-visible) {
 	color: var(--role-text);
 	background: var(--role-hover);
 }
@@ -569,23 +611,23 @@
 	display: inline-flex;
 	padding: 4px 7px;
 	border-radius: 3px;
-	background: #eef0f1;
-	color: #606971;
+	background: var(--bullet-status-neutral-fill);
+	color: var(--bullet-status-neutral-ink);
 	font-size: 12px;
 	font-weight: 600;
 	line-height: 1.3;
 }
 .parent-shell .parent-status-available {
-	background: #eef6ef;
-	color: #246748;
+	background: var(--bullet-status-success-fill);
+	color: var(--bullet-status-success-ink);
 }
 .parent-shell .parent-status-waitlist {
-	background: #f7f0df;
-	color: #84601e;
+	background: var(--bullet-status-waitlist-fill);
+	color: var(--bullet-status-waitlist-ink);
 }
 .parent-shell .parent-status-warning {
-	background: #fbf0e7;
-	color: #9a5130;
+	background: var(--bullet-status-warning-fill);
+	color: var(--bullet-status-warning-ink);
 }
 .parent-shell .parent-piece-actions {
 	display: flex;

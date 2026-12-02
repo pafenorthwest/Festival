@@ -1299,6 +1299,122 @@ describe("organization routes", () => {
 		);
 	});
 
+	it("persists America/Los_Angeles registration windows in UTC across initial create, PUT update, and reload under a different runtime timezone (#458)", async () => {
+		const previousTz = process.env.TZ;
+		process.env.TZ = "America/New_York";
+		try {
+			const { app, repository } = await createTestAppWithMembershipProducts();
+			await createOrganizationViaApi(app);
+			const org = await repository.findOrganizationBySlug("pafe");
+			if (!org) throw new Error("Expected pafe org.");
+
+			const tzResponse = await app.fetch(
+				new Request(
+					"http://test/api/organizations/pafe/admin/timezone",
+					withAuth("admin", {
+						method: "POST",
+						body: JSON.stringify({ timezone: "America/Los_Angeles" }),
+					}),
+				),
+			);
+			expect(tzResponse.status).toBe(200);
+
+			const createResponse = await app.fetch(
+				new Request(
+					"http://test/api/organizations/pafe/admin/festivals",
+					withAuth("admin", {
+						method: "POST",
+						body: JSON.stringify({
+							name: "PAFE Spring 2027",
+							shortName: "spring-27",
+							startDate: "2027-03-30",
+							endDate: "2027-04-03",
+							registrationOpensAt: "2027-01-12T12:00",
+							registrationClosesAt: "2027-02-16T23:59",
+						}),
+					}),
+				),
+			);
+			expect(createResponse.status).toBe(201);
+			await expect(createResponse.json()).resolves.toMatchObject({
+				festival: {
+					shortName: "spring-27",
+					registrationOpensAt: "2027-01-12T20:00:00.000Z",
+					registrationClosesAt: "2027-02-17T07:59:00.000Z",
+				},
+			});
+
+			// Clear and re-save via PUT registration-window (initial window editor save)
+			const clearResponse = await app.fetch(
+				new Request(
+					"http://test/api/organizations/pafe/admin/festivals/spring-27/registration-window",
+					withAuth("admin", {
+						method: "PUT",
+						body: JSON.stringify({
+							registrationOpensAt: null,
+							registrationClosesAt: null,
+						}),
+					}),
+				),
+			);
+			expect(clearResponse.status).toBe(200);
+
+			const putResponse = await app.fetch(
+				new Request(
+					"http://test/api/organizations/pafe/admin/festivals/spring-27/registration-window",
+					withAuth("admin", {
+						method: "PUT",
+						body: JSON.stringify({
+							registrationOpensAt: "2027-01-12T12:00",
+							registrationClosesAt: "2027-02-16T23:59",
+						}),
+					}),
+				),
+			);
+			expect(putResponse.status).toBe(200);
+			await expect(putResponse.json()).resolves.toMatchObject({
+				festival: {
+					shortName: "spring-27",
+					registrationOpensAt: "2027-01-12T20:00:00.000Z",
+					registrationClosesAt: "2027-02-17T07:59:00.000Z",
+				},
+			});
+
+			// Verify persisted record and reload response
+			const persisted = await repository.findFestivalByShortName(
+				org.id,
+				"spring-27",
+			);
+			expect(persisted).toMatchObject({
+				registrationOpensAt: "2027-01-12T20:00:00.000Z",
+				registrationClosesAt: "2027-02-17T07:59:00.000Z",
+			});
+
+			const reloadResponse = await app.fetch(
+				new Request(
+					"http://test/api/organizations/pafe/admin/festivals",
+					withAuth("admin"),
+				),
+			);
+			expect(reloadResponse.status).toBe(200);
+			await expect(reloadResponse.json()).resolves.toMatchObject({
+				festivals: [
+					{
+						shortName: "spring-27",
+						registrationOpensAt: "2027-01-12T20:00:00.000Z",
+						registrationClosesAt: "2027-02-17T07:59:00.000Z",
+					},
+				],
+			});
+		} finally {
+			if (previousTz === undefined) {
+				delete process.env.TZ;
+			} else {
+				process.env.TZ = previousTz;
+			}
+		}
+	});
+
 	it("keeps class subtypes isolated to their festival", async () => {
 		const { app } = await createTestApp();
 		await createOrganizationViaApi(app);

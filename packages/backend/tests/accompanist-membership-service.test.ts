@@ -1,11 +1,230 @@
 import { describe, expect, it } from "bun:test";
-import { InMemoryOrganizationRepository } from "../src/repo/in-memory-organization-repository.js";
-import { AccompanistMembershipConflictError } from "../src/repo/organization-repository.js";
-import { AccompanistMembershipService } from "../src/services/accompanist-membership-service.js";
+import { randomUUID } from "node:crypto";
+import type {
+	AccompanistMembershipGrant,
+	CreateEntitlementGrantSnapshotInput,
+	EntitlementGrantSnapshot,
+	MembershipDivisionSelectionPolicy,
+	OrganizationDivision,
+} from "@festival/common";
+import { lifecycleForEntitlementRead } from "../src/commerce/entitlement-lifecycle.js";
+import {
+	AccompanistMembershipConflictError,
+	type CreateAccompanistMembershipGrantInput,
+	type CreateMembershipProductRecordInput,
+	type MembershipCustomerContact,
+	MembershipEntitlementService,
+	type ProductRecord,
+} from "../src/domains/teacher-directory/index.js";
 
-async function setup() {
+function createEntitlementTestStore(
+	getNow: () => Date,
+	policy: MembershipDivisionSelectionPolicy,
+) {
+	const orgs = new Map<string, { id: string; name: string; slug: string }>();
+	const divisions = new Map<string, OrganizationDivision>();
+	const products = new Map<string, ProductRecord>();
+	const teacherGrants = new Map<string, EntitlementGrantSnapshot>();
+	const accompanistGrants = new Map<string, AccompanistMembershipGrant>();
+	const revokedIds = new Set<string>();
+	const contacts = new Map<string, MembershipCustomerContact>();
+	const identityEmails = new Map<string, string>();
+
+	const store = {
+		async createOrganization(input: { name: string; slug: string }) {
+			const org = { id: randomUUID(), ...input };
+			orgs.set(org.id, org);
+			return org;
+		},
+		async createDivision(input: {
+			organizationId: string;
+			displayName: string;
+			normalizedName: string;
+		}) {
+			const nowIso = getNow().toISOString();
+			const div: OrganizationDivision = {
+				id: randomUUID(),
+				...input,
+				displayOrder: 0,
+				isActive: true,
+				createdAtIso: nowIso,
+				updatedAtIso: nowIso,
+			};
+			divisions.set(div.id, div);
+			return div;
+		},
+		async listDivisions(organizationId: string, activeOnly = false) {
+			return [...divisions.values()].filter(
+				(d) =>
+					d.organizationId === organizationId && (!activeOnly || d.isActive),
+			);
+		},
+		async getOrganizationTimezone() {
+			return "UTC";
+		},
+		async getAccompanistDivisionPolicy(organizationId: string) {
+			return {
+				organizationId,
+				policy,
+				updatedAtIso: getNow().toISOString(),
+			};
+		},
+		async createMembershipProductRecord(
+			input: CreateMembershipProductRecordInput,
+		) {
+			const nowIso = getNow().toISOString();
+			const prod: ProductRecord = {
+				id: randomUUID(),
+				...input,
+				productCategory: "membership",
+				createdAtIso: nowIso,
+				updatedAtIso: nowIso,
+			};
+			products.set(prod.id, prod);
+			return prod;
+		},
+		async listMembershipProductRecords(organizationId: string) {
+			return [...products.values()].filter(
+				(p) => p.organizationId === organizationId,
+			);
+		},
+		async findMembershipProductRecordByClass(
+			organizationId: string,
+			entitlementClass: string,
+		) {
+			return (
+				[...products.values()].find(
+					(p) =>
+						p.organizationId === organizationId &&
+						p.entitlementClass === entitlementClass &&
+						p.isActive,
+				) ?? null
+			);
+		},
+		async createEntitlementGrantSnapshot(
+			input: CreateEntitlementGrantSnapshotInput,
+		) {
+			const grant: EntitlementGrantSnapshot = {
+				...input,
+				id: randomUUID(),
+				createdAtIso: getNow().toISOString(),
+			};
+			teacherGrants.set(grant.id, grant);
+			if (input.verifiedIdentityEmail) {
+				identityEmails.set(
+					`${input.organizationId}\0${input.customerId}`,
+					input.verifiedIdentityEmail,
+				);
+			}
+			return grant;
+		},
+		async listEntitlementGrantSnapshots(
+			organizationId: string,
+			customerId?: string,
+		) {
+			const today = getNow().toISOString().slice(0, 10);
+			return [...teacherGrants.values()]
+				.filter(
+					(g) =>
+						g.organizationId === organizationId &&
+						(!customerId || g.customerId === customerId),
+				)
+				.map((g) => ({
+					...g,
+					status: revokedIds.has(g.id)
+						? ("revoked" as const)
+						: lifecycleForEntitlementRead(g, today),
+				}));
+		},
+		async findMembershipCustomerContacts(
+			organizationId: string,
+			customerIds: string[],
+		) {
+			const map = new Map<string, MembershipCustomerContact>();
+			for (const id of customerIds) {
+				const explicit = contacts.get(`${organizationId}\0${id}`);
+				const identityEmail = identityEmails.get(`${organizationId}\0${id}`);
+				const email = explicit?.email ?? identityEmail;
+				if (explicit || email) {
+					map.set(id, {
+						...explicit,
+						customerId: id,
+						...(email ? { email } : {}),
+					});
+				}
+			}
+			return map;
+		},
+		async revokeEntitlement(input: {
+			organizationId?: string;
+			entitlementId: string;
+			actorUserId?: string;
+			reason?: string;
+			revokedAtIso?: string;
+		}) {
+			revokedIds.add(input.entitlementId);
+			return { existing: false };
+		},
+		async createAccompanistMembershipGrant(
+			input: CreateAccompanistMembershipGrantInput,
+		) {
+			const today = getNow().toISOString().slice(0, 10);
+			const status = lifecycleForEntitlementRead(input, today);
+			const grant: AccompanistMembershipGrant = {
+				...input,
+				id: randomUUID(),
+				status,
+				isCurrent: status === "active",
+				createdAtIso: getNow().toISOString(),
+			};
+			accompanistGrants.set(grant.id, grant);
+			return grant;
+		},
+		async listAccompanistMembershipGrants(input: {
+			organizationId: string;
+			customerId?: string;
+			currentOnly?: boolean;
+		}) {
+			const today = getNow().toISOString().slice(0, 10);
+			return [...accompanistGrants.values()]
+				.map((g) => {
+					const status = revokedIds.has(g.id)
+						? ("revoked" as const)
+						: lifecycleForEntitlementRead(g, today);
+					return {
+						...g,
+						status,
+						isCurrent: status === "active",
+					};
+				})
+				.filter(
+					(g) =>
+						g.organizationId === input.organizationId &&
+						(!input.customerId || g.customerId === input.customerId) &&
+						(!input.currentOnly || g.status === "active"),
+				);
+		},
+		setCustomerContact(
+			organizationId: string,
+			contact: MembershipCustomerContact,
+		) {
+			const name = contact.name?.trim();
+			const email = contact.email?.trim();
+			contacts.set(`${organizationId}\0${contact.customerId}`, {
+				customerId: contact.customerId,
+				...(name ? { name } : {}),
+				...(email ? { email } : {}),
+				...(contact.phone ? { phone: contact.phone } : {}),
+				...(contact.city ? { city: contact.city } : {}),
+			});
+		},
+	};
+	return store;
+}
+
+async function setup(policy: MembershipDivisionSelectionPolicy = "one_to_all") {
 	let now = new Date("2026-09-12T12:00:00.000Z");
-	const repository = new InMemoryOrganizationRepository(() => now);
+	const repository = createEntitlementTestStore(() => now, policy);
 	const organization = await repository.createOrganization({
 		name: "Festival",
 		slug: "festival",
@@ -15,7 +234,26 @@ async function setup() {
 		displayName: "Piano",
 		normalizedName: "piano",
 	});
-	const service = new AccompanistMembershipService(repository, () => now);
+	const domainService = new MembershipEntitlementService({
+		entitlements: repository,
+		products: repository,
+		organizations: repository,
+		now: () => now,
+	});
+	const service = {
+		acquire: (
+			input: Parameters<typeof domainService.acquireAccompanistMembership>[0],
+		) => domainService.acquireAccompanistMembership(input),
+		listCurrentRoster: (organizationId: string) =>
+			domainService.listCurrentRoster(organizationId),
+		listEntitlementReport: (
+			organizationId: string,
+			filters: Parameters<typeof domainService.listEntitlementReport>[1],
+			page: Parameters<typeof domainService.listEntitlementReport>[2],
+		) => domainService.listEntitlementReport(organizationId, filters, page),
+		getSummaryCounts: (organizationId: string) =>
+			domainService.getSummaryCounts(organizationId),
+	};
 	return {
 		repository,
 		organization,
@@ -28,9 +266,61 @@ async function setup() {
 }
 
 describe("AccompanistMembershipService", () => {
-	for (const staffAccessConsent of [undefined, false, "true", 1, null]) {
-		it(`rejects direct acquisition with consent ${String(staffAccessConsent)} without creating a grant`, async () => {
-			const { repository, organization, division, service } = await setup();
+	it("explains the two-division limit and accepts a corrected registration", async () => {
+		const { repository, organization, division, service } =
+			await setup("one_to_two");
+		const strings = await repository.createDivision({
+			organizationId: organization.id,
+			displayName: "Strings",
+			normalizedName: "strings",
+		});
+		const winds = await repository.createDivision({
+			organizationId: organization.id,
+			displayName: "Winds",
+			normalizedName: "winds",
+		});
+		const acquire = (divisionIds: string[]) =>
+			service.acquire({
+				organizationId: organization.id,
+				organizationTimezone: "UTC",
+				customerId: "customer-1",
+				verifiedShopifyCustomerEmail: "shopper@example.com",
+				payload: {
+					name: "Ava Piano",
+					email: "ava@example.com",
+					city: "Seattle",
+					phone: "+1 206 555 0100",
+					divisionIds,
+				},
+			});
+		await expect(
+			acquire([division.id, strings.id, winds.id]),
+		).rejects.toMatchObject({
+			status: 400,
+			message:
+				"You can select at most two divisions. Deselect the extra divisions.",
+		});
+		expect(
+			await repository.listAccompanistMembershipGrants({
+				organizationId: organization.id,
+			}),
+		).toEqual([]);
+		expect((await acquire([division.id, strings.id])).membership.status).toBe(
+			"active",
+		);
+	});
+
+	it("acquires without staffAccessConsent and rejects deprecated staffAccessConsent fields with 400", async () => {
+		const { repository, organization, division, service } = await setup();
+		const basePayload = {
+			name: "Ava Piano",
+			email: "ava@example.com",
+			city: "Seattle",
+			phone: "+1 206 555 0100",
+			divisionIds: [division.id],
+		};
+
+		for (const staffAccessConsent of [true, false] as const) {
 			await expect(
 				service.acquire({
 					organizationId: organization.id,
@@ -38,22 +328,30 @@ describe("AccompanistMembershipService", () => {
 					customerId: "customer-1",
 					verifiedShopifyCustomerEmail: "shopper@example.com",
 					payload: {
-						name: "Ava Piano",
-						email: "ava@example.com",
-						city: "Seattle",
-						phone: "+1 206 555 0100",
-						divisionIds: [division.id],
+						...basePayload,
 						staffAccessConsent,
-					},
+					} as unknown as Parameters<typeof service.acquire>[0]["payload"],
 				}),
-			).rejects.toMatchObject({ status: 400 });
+			).rejects.toMatchObject({
+				status: 400,
+				message: "Accompanist form contains unsupported fields.",
+			});
 			expect(
 				await repository.listAccompanistMembershipGrants({
 					organizationId: organization.id,
 				}),
 			).toEqual([]);
+		}
+
+		const acquired = await service.acquire({
+			organizationId: organization.id,
+			organizationTimezone: "UTC",
+			customerId: "customer-1",
+			verifiedShopifyCustomerEmail: "shopper@example.com",
+			payload: basePayload,
 		});
-	}
+		expect(acquired.membership.status).toBe("active");
+	});
 
 	it("creates immutable current membership contact and division snapshots without checkout", async () => {
 		const { organization, division, service } = await setup();
@@ -67,7 +365,6 @@ describe("AccompanistMembershipService", () => {
 				email: "AVA@example.com",
 				city: "Seattle",
 				phone: "+1 206 555 0100",
-				staffAccessConsent: true,
 				divisionIds: [division.id],
 			},
 		});
@@ -85,7 +382,6 @@ describe("AccompanistMembershipService", () => {
 			email: "ava@example.com",
 			city: "Seattle",
 			phone: "+1 206 555 0100",
-			staffAccessConsent: true,
 			divisionIds: [division.id],
 		};
 		await service.acquire({
@@ -118,7 +414,6 @@ describe("AccompanistMembershipService", () => {
 				email: "ava@example.com",
 				city: "Seattle",
 				phone: "+1 206 555 0100",
-				staffAccessConsent: true,
 				divisionIds: [division.id],
 			},
 		};
@@ -163,7 +458,6 @@ describe("AccompanistMembershipService", () => {
 					email: "ava@example.com",
 					city: "Seattle",
 					phone: "+1 206 555 0100",
-					staffAccessConsent: true,
 					divisionIds: [division.id],
 				},
 			}),
@@ -178,7 +472,6 @@ describe("AccompanistMembershipService", () => {
 			email: "ava@example.com",
 			city: "Seattle",
 			phone: "+1 206 555 0100",
-			staffAccessConsent: true,
 			divisionIds: [division.id],
 		};
 		await service.acquire({
@@ -230,7 +523,6 @@ describe("AccompanistMembershipService", () => {
 				email: "ava@example.com",
 				city: "Seattle",
 				phone: "+1 206 555 0100",
-				staffAccessConsent: true,
 				divisionIds: [division.id],
 			},
 		});
@@ -255,7 +547,6 @@ describe("AccompanistMembershipService", () => {
 			email: "shared-contact@example.com",
 			city: "Seattle",
 			phone: "+1 206 555 0100",
-			staffAccessConsent: true,
 			divisionIds: [division.id],
 		};
 		await service.acquire({
@@ -298,7 +589,6 @@ describe("AccompanistMembershipService", () => {
 					email: "ava@example.com",
 					city: "Seattle",
 					phone: "+1 206 555 0100",
-					staffAccessConsent: true,
 					divisionIds: [division.id],
 				},
 			}),
@@ -345,7 +635,6 @@ describe("AccompanistMembershipService", () => {
 				email: "ava@example.com",
 				city: "Seattle",
 				phone: "+1 206 555 0100",
-				staffAccessConsent: true,
 				divisionIds: [division.id],
 			},
 		});
@@ -385,7 +674,6 @@ describe("AccompanistMembershipService", () => {
 					email: "acc@example.com",
 					city: "Seattle",
 					phone: "+1 206 555 0101",
-					staffAccessConsent: true,
 					divisionIds: [division.id],
 				},
 			});
@@ -773,7 +1061,6 @@ describe("AccompanistMembershipService.listEntitlementReport", () => {
 				email: "acc@example.com",
 				city: "Seattle",
 				phone: "+1 206 555 0101",
-				staffAccessConsent: true,
 				divisionIds: [division.id],
 			},
 		});
@@ -943,6 +1230,7 @@ describe("AccompanistMembershipService.listEntitlementReport", () => {
 			pageSize: 100,
 			totalPages: 1,
 			divisions: [],
+			editableDivisions: [],
 		});
 	});
 
@@ -963,7 +1251,6 @@ describe("AccompanistMembershipService.listEntitlementReport", () => {
 				email: "singer@example.com",
 				city: "Seattle",
 				phone: "+1 206 555 0102",
-				staffAccessConsent: true,
 				divisionIds: [voice.id],
 			},
 		});

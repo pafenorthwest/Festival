@@ -1,0 +1,95 @@
+.masthead-actions {
+	align-items: center;
+}
+
+.theme-toggle {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	gap: 0.45rem;
+	min-height: 44px;
+	padding: 3px 4px;
+	border: 0;
+	border-radius: 6px;
+	background: transparent;
+	color: var(--bullet-soft-ink);
+	box-shadow: none;
+}
+
+.theme-toggle:focus-visible {
+	outline: 2px solid var(--bullet-ink);
+	outline-offset: 2px;
+}
+
+.theme-toggle-label {
+	font:
+		700 0.625rem / 1.15 system-ui,
+		sans-serif;
+	text-align: start;
+	text-transform: uppercase;
+}
+
+.theme-toggle[aria-checked="false"] .theme-toggle-label:first-child,
+.theme-toggle[aria-checked="true"] .theme-toggle-label:last-child {
+	color: var(--bullet-ink);
+}
+
+.theme-toggle-track {
+	--thumb-size: 1.5rem;
+	--thumb-inset: 2px;
+	position: relative;
+	display: block;
+	width: 3.5rem;
+	height: calc(var(--thumb-size) + 2 * var(--thumb-inset) + 2px);
+	border: 1px solid #606773;
+	border-radius: 999px;
+	background: #d7dae3;
+	box-shadow: inset 0 2px 4px rgb(19 25 42 / 30%);
+}
+
+.theme-toggle-thumb {
+	position: absolute;
+	inset-block-start: var(--thumb-inset);
+	inset-inline-start: var(--thumb-inset);
+	display: grid;
+	place-items: center;
+	width: var(--thumb-size);
+	height: var(--thumb-size);
+	border: 1px solid #606773;
+	border-radius: 50%;
+	background: linear-gradient(#fff, #e7e9f0);
+	color: #252c3b;
+	box-shadow: 0 1px 2px rgb(19 25 42 / 35%);
+	transition: inset-inline-start 160ms ease-in-out;
+}
+
+.theme-toggle-thumb .material-symbols-outlined {
+	width: 1rem;
+	overflow: hidden;
+	font-size: 1rem;
+}
+
+.theme-toggle[aria-checked="true"] .theme-toggle-track {
+	border-color: var(--bullet-panel-border);
+	background: var(--bullet-panel);
+	box-shadow: inset 0 2px 4px #000;
+}
+
+.theme-toggle[aria-checked="true"] .theme-toggle-thumb {
+	inset-inline-start: calc(100% - var(--thumb-size) - var(--thumb-inset));
+	border-color: var(--bullet-panel-border);
+	background: var(--bullet-accent-strong);
+	color: var(--bullet-paper);
+}
+
+@media (max-width: 760px) {
+	.theme-toggle-label {
+		display: none;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.theme-toggle-thumb {
+		transition: none;
+	}
+}

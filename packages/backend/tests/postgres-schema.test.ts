@@ -7,7 +7,7 @@ import {
 test("canonical PostgreSQL bootstrap contains no legacy migrations or row mutations", () => {
 	const schema = buildCanonicalPostgresSchemaSql("fresh_orgs");
 	expect(schema).not.toMatch(
-		/ALTER TABLE|DROP (?:COLUMN|CONSTRAINT|INDEX)|\n\s*(?:INSERT INTO|UPDATE [A-Za-z_])/,
+		/ALTER TABLE(?!\s+\S+\s+ADD CONSTRAINT\s+\w+\s+FOREIGN KEY\b)|DROP (?:COLUMN|CONSTRAINT|INDEX)|\n\s*(?:INSERT INTO|UPDATE [A-Za-z_])/,
 	);
 });
 

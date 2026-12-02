@@ -2,14 +2,17 @@
 name: festival-session
 description: >-
   Executes, reviews, and hands off stateless multi-session SDD packets (s00–s14)
-  defined in specs/pre-thanksgiving-program.md. Activate this skill whenever
+  defined in specs/archive/pre-thanksgiving-program.md. Activate this skill whenever
   starting, implementing, validating, reviewing, or handing off a packet in
-  specs/pre-thanksgiving-program.md.
+  specs/archive/pre-thanksgiving-program.md.
 ---
 
 # Festival Multi-Session Packet Runbook
 
 Execute pre-Thanksgiving program packets (`s00`–`s14`) deterministically with bounded context windows, strict scope isolation, and native Windows PowerShell (`pwsh`) tooling.
+
+> [!NOTE]
+> The Pre-Thanksgiving program (`specs/archive/pre-thanksgiving-program.md`) is archived; active Early 2027 work is tracked in [docs/early-2027-enhancements-plan.md](../../../docs/early-2027-enhancements-plan.md).
 
 ## Context-Hygiene Rules
 
@@ -26,11 +29,11 @@ Execute pre-Thanksgiving program packets (`s00`–`s14`) deterministically with 
 1. Sync remote refs first and verify upstream ledger state against `origin/main` (never trust a potentially stale local `main` or worktree `HEAD`):
    ```powershell
    git fetch origin --prune
-   git show origin/main:specs/pre-thanksgiving-program.md
+   git show origin/main:specs/archive/pre-thanksgiving-program.md
    ```
    Confirm the target packet's upstream dependencies are all marked `DONE` on `origin/main` before proceeding.
 2. Read the program and architecture anchors (targeted sections only):
-   - `specs/pre-thanksgiving-program.md` (verified against `origin/main`) — verify packet scope and confirm all upstream dependencies are marked `DONE`.
+   - `specs/archive/pre-thanksgiving-program.md` (verified against `origin/main`) — verify packet scope and confirm all upstream dependencies are marked `DONE`.
    - `specs/bounded-contexts-2026.md` — confirm owning bounded context, permitted ports, and cross-context invariants.
    - `goals/<slug>/goals.vN.md` and `tasks/<slug>/spec.md` — review locked goals, success criteria, and path boundaries.
 3. Enforce goal state before touching code:
@@ -53,7 +56,7 @@ Execute pre-Thanksgiving program packets (`s00`–`s14`) deterministically with 
    git checkout -B <prefix>/<slug> origin/main
    bun install --frozen-lockfile
    ```
-2. Restrict edits strictly to paths listed under `### In scope` in `tasks/<slug>/spec.md` (plus `tasks/<slug>/` review/spec updates and the packet row in `specs/pre-thanksgiving-program.md` at handoff).
+2. Restrict edits strictly to paths listed under `### In scope` in `tasks/<slug>/spec.md` (plus `tasks/<slug>/` review/spec updates and the packet row in `specs/archive/pre-thanksgiving-program.md` at handoff).
 3. Never stage, modify, or delete unrelated `goals/` or `tasks/` directories or pre-existing untracked workspace files.
 
 ---
@@ -93,7 +96,7 @@ Execute pre-Thanksgiving program packets (`s00`–`s14`) deterministically with 
    ```
 4. Finalize `## Delivery` and `## Quality gate results` in `tasks/<slug>/spec.md`.
 5. Dispatch a git subagent to execute ledger handoff and CI-gated PR merge:
-   - Stage **only** in-scope packet files, mark the packet `DONE` in `specs/pre-thanksgiving-program.md`, and create a conventional commit.
+   - Stage **only** in-scope packet files, mark the packet `DONE` in `specs/archive/pre-thanksgiving-program.md`, and create a conventional commit.
    - Push the packet branch to `origin` (`git push -u origin <prefix>/<slug>`) and open a PR against `main` (`gh pr create --base main ...`).
    - Wait for `Pull Request Checks / verify` (`pr-checks.yml`) to pass green (`gh pr checks <pr_number> --watch --interval 10`); fix any CI failure on the branch before merging—never merge on failing or pending checks.
    - Pause first whenever the packet spec or user requests explicit confirmation, then merge the PR into `main` (`gh pr merge <pr_number> --merge`).

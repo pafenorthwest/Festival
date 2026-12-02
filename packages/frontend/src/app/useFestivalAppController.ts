@@ -14,6 +14,9 @@ export function useFestivalAppController() {
 		...state,
 		...loaders,
 		...actions,
+		get slug() {
+			return state.slug;
+		},
 	};
 }
 
