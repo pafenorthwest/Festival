@@ -70,4 +70,98 @@ $$;
 REVOKE ALL ON FUNCTION monitoring.operational_counts() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION monitoring.operational_counts() TO festival_monitor;
 
+CREATE OR REPLACE FUNCTION monitoring.security_counts()
+RETURNS TABLE (
+  shopify_scope_drift_tenants integer,
+  shopify_ownership_conflict_tenants integer,
+  webhook_replayed_deliveries integer,
+  customer_account_failed_integrations integer,
+  recent_revoked_customer_sessions_15m integer,
+  failed_reconciliation_runs_24h integer,
+  reconciliation_needs_review_decisions integer,
+  suspicious_financial_decisions_24h integer,
+  failed_refund_events integer,
+  recent_billing_adjustments_1h integer
+)
+LANGUAGE sql
+SECURITY DEFINER
+SET search_path = pg_catalog
+AS $$
+  SELECT
+    (
+      SELECT count(*)::integer
+      FROM orgs.shopify_integrations
+      WHERE (verification_status = 'failed' AND last_failure_category = 'missing_scope')
+         OR webhook_failure_category = 'missing_scope'
+         OR (
+           verification_status = 'ok'
+           AND (
+             NOT can_read_products
+             OR NOT can_write_products
+             OR NOT can_write_inventory
+             OR NOT can_read_orders
+           )
+         )
+    ) AS shopify_scope_drift_tenants,
+    (
+      SELECT count(*)::integer
+      FROM orgs.shopify_integrations
+      WHERE last_failure_category = 'shop_ownership_conflict'
+    ) AS shopify_ownership_conflict_tenants,
+    (
+      SELECT count(*)::integer
+      FROM orgs.shopify_webhook_deliveries
+      WHERE attempt_count > 1
+         OR failure_code = 'paid_line_conflict'
+    ) AS webhook_replayed_deliveries,
+    (
+      SELECT count(*)::integer
+      FROM orgs.shopify_customer_account_integrations
+      WHERE readiness = 'failed'
+    ) AS customer_account_failed_integrations,
+    (
+      SELECT count(*)::integer
+      FROM orgs.shopify_customer_sessions
+      WHERE revoked_at >= now() - interval '15 minutes'
+    ) AS recent_revoked_customer_sessions_15m,
+    (
+      SELECT count(*)::integer
+      FROM orgs.membership_reconciliation_runs
+      WHERE status = 'failed'
+        AND started_at >= now() - interval '24 hours'
+    ) AS failed_reconciliation_runs_24h,
+    (
+      SELECT count(*)::integer
+      FROM orgs.membership_validation_decisions
+      WHERE status = 'needs_review'
+    ) AS reconciliation_needs_review_decisions,
+    (
+      SELECT count(*)::integer
+      FROM orgs.membership_validation_decisions
+      WHERE status IN ('rejected', 'needs_review')
+        AND reason_code IN (
+          'payment_mismatch',
+          'payment_incomplete',
+          'order_not_paid',
+          'customer_mismatch',
+          'offering_mismatch',
+          'duplicate_purchase'
+        )
+        AND created_at >= now() - interval '24 hours'
+    ) AS suspicious_financial_decisions_24h,
+    (
+      SELECT count(*)::integer
+      FROM orgs.refund_events
+      WHERE status = 'failed'
+    ) AS failed_refund_events,
+    (
+      SELECT count(*)::integer
+      FROM orgs.billing_adjustments
+      WHERE created_at >= now() - interval '1 hour'
+    ) AS recent_billing_adjustments_1h;
+$$;
+
+REVOKE ALL ON FUNCTION monitoring.security_counts() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION monitoring.security_counts() TO festival_monitor;
+
 COMMIT;

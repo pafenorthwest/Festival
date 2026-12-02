@@ -228,3 +228,44 @@ Configure two HTTP checks in **Grafana Cloud -> Testing & synthetics -> Syntheti
   ```promql
   festival_operational_recovery_required_class_checkouts
   ```
+
+---
+
+## 4. Security Alerting & Synthetic Verification (Issue #95)
+
+Security alert rules are versioned in `cloud-setup/monitoring/security-alert-rules.yml` and unit-tested with `promtool test rules` via `cloud-setup/monitoring/security-alert-rules.test.yml`. All rules carry `owner: platform-security-ops` and route responders to `cloud-setup/hardening/` runbooks.
+
+> **Privacy & cardinality invariant**: `loki.process "nginx_security_metrics"` in `config.alloy` never captures `$remote_addr`, drops non-security (`security_event="none"`) log lines, and emits only bounded `route_group` and `security_event` labels on `festival_http_security_events_total` (or `loki_process_custom_festival_http_security_events_total` if prefixed by Alloy). Zero log lines leave the host.
+
+### Security Alert Rules (`festival_security_alerts`)
+
+| # | Alert Name | Signal Source | Trigger Condition | For | Severity | Owner & Runbook |
+|---|------------|---------------|-------------------|-----|----------|-----------------|
+| 1 | `AuthFailureBurstDetected` | Nginx (`festival_http_security_events_total`) | `>= 10` HTTP `401` on `/api/*` in `5m` | `1m` | Warning | `platform-security-ops` -> `cloud-setup/hardening/` |
+| 2 | `CsrfOrCrossTenantDenialBurstDetected` | Nginx + Postgres (`monitoring.security_counts()`) | `>= 5` HTTP `403` on `/api/*` in `5m` or `shopify_ownership_conflict_tenants > 0` | `1m` | Critical | `platform-security-ops` -> `cloud-setup/hardening/` |
+| 3 | `WebhookHmacFailureDetected` | Nginx (`festival_http_security_events_total`) | `>= 1` HTTP `401` on `/api/shopify/webhooks/*` in `10m` | `0m` | Critical | `platform-security-ops` -> `cloud-setup/hardening/` |
+| 4 | `WebhookReplayOrConflictDetected` | Nginx + Postgres (`monitoring.security_counts()`) | `>= 1` HTTP `409` on `/api/shopify/webhooks/*` in `10m` or `delta(webhook_replayed_deliveries[15m]) >= 1` | `0m` | Warning | `platform-security-ops` -> `cloud-setup/hardening/` |
+| 5 | `ShopifyScopeDriftDetected` | Postgres (`monitoring.security_counts()`) | `shopify_scope_drift_tenants > 0` | `2m` | Critical | `platform-security-ops` -> `cloud-setup/hardening/` |
+| 6 | `CustomerTokenRefreshFailureDetected` | Postgres (`monitoring.security_counts()`) | `customer_account_failed_integrations > 0` or `recent_revoked_customer_sessions_15m >= 5` | `2m` | Warning | `platform-security-ops` -> `cloud-setup/hardening/` |
+| 7 | `UnusualFinancialActivityDetected` | Postgres (`security_counts()` + `operational_counts()`) | `suspicious_financial_decisions_24h > 0`, `recovery_required_class_checkouts > 0`, `failed_refund_events > 0`, or `recent_billing_adjustments_1h >= 5` | `1m` | Critical | `platform-security-ops` -> `cloud-setup/hardening/` |
+| 8 | `ReconciliationMismatchOrFailureDetected` | Postgres (`monitoring.security_counts()`) | `failed_reconciliation_runs_24h > 0` or `reconciliation_needs_review_decisions > 0` | `2m` | Warning | `platform-security-ops` -> `cloud-setup/hardening/` |
+
+### Safe Synthetic Verification Procedures
+
+1. **Deterministic PromQL Rule Unit Tests (Offline / CI)**:
+   Run `promtool test rules` against `security-alert-rules.yml` and `security-alert-rules.test.yml` using the pinned Prometheus image:
+   ```bash
+   docker run --rm --entrypoint promtool \
+     -v "$PWD/cloud-setup/monitoring:/rules:ro" \
+     prom/prometheus:v3.1.0 \
+     test rules /rules/security-alert-rules.test.yml
+   ```
+   Confirms zero false positives on healthy baseline series and exact firing thresholds/durations for all 8 alerts.
+
+2. **Staging Edge Security Counter Verification (Non-Destructive)**:
+   - Against a staging host only, send a single signed-invalid request to `/api/shopify/webhooks/orders-paid` (expects HTTP `401`) and verify `festival_http_security_events_total{route_group="/api/shopify/webhooks",security_event="webhook_hmac_failure"}` increments without logging client IP labels.
+   - Confirm `WebhookHmacFailureDetected` transitions to `Firing` and auto-resolves after the `10m` window with no further `401` events.
+
+3. **PostgreSQL Security Exporter Verification (Read-Only)**:
+   - Execute `SELECT * FROM monitoring.security_counts();` as `festival_monitor` and verify all 10 `festival_security_*` gauges appear on `postgres-exporter:9187/metrics` with zero `orgs.*` direct table grants.
+   - Never inject synthetic production rows into financial, refund, or billing tables; validate DB-backed alert firing exclusively via `promtool test rules` or isolated staging fixtures.

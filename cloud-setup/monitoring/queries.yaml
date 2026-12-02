@@ -24,3 +24,50 @@ festival_operational:
     - recovery_required_class_checkouts:
         usage: "GAUGE"
         description: "Count of recovery_required rows in orgs.class_checkout_executions"
+
+festival_security:
+  query: |
+    SELECT
+      shopify_scope_drift_tenants,
+      shopify_ownership_conflict_tenants,
+      webhook_replayed_deliveries,
+      customer_account_failed_integrations,
+      recent_revoked_customer_sessions_15m,
+      failed_reconciliation_runs_24h,
+      reconciliation_needs_review_decisions,
+      suspicious_financial_decisions_24h,
+      failed_refund_events,
+      recent_billing_adjustments_1h
+    FROM monitoring.security_counts();
+  master: true
+  metrics:
+    - shopify_scope_drift_tenants:
+        usage: "GAUGE"
+        description: "Count of tenant Shopify integrations exhibiting missing or drifted scopes"
+    - shopify_ownership_conflict_tenants:
+        usage: "GAUGE"
+        description: "Count of tenant Shopify integrations with shop_ownership_conflict failure category"
+    - webhook_replayed_deliveries:
+        usage: "GAUGE"
+        description: "Count of Shopify webhook deliveries with attempt_count > 1 or paid_line_conflict"
+    - customer_account_failed_integrations:
+        usage: "GAUGE"
+        description: "Count of Shopify Customer Account integrations in failed readiness state"
+    - recent_revoked_customer_sessions_15m:
+        usage: "GAUGE"
+        description: "Count of Shopify customer sessions revoked in the last 15 minutes"
+    - failed_reconciliation_runs_24h:
+        usage: "GAUGE"
+        description: "Count of failed membership reconciliation runs started in the last 24 hours"
+    - reconciliation_needs_review_decisions:
+        usage: "GAUGE"
+        description: "Count of membership validation decisions currently in needs_review status"
+    - suspicious_financial_decisions_24h:
+        usage: "GAUGE"
+        description: "Count of rejected or needs_review financial mismatch decisions in the last 24 hours"
+    - failed_refund_events:
+        usage: "GAUGE"
+        description: "Count of failed rows in orgs.refund_events"
+    - recent_billing_adjustments_1h:
+        usage: "GAUGE"
+        description: "Count of billing adjustments recorded in the last 1 hour"

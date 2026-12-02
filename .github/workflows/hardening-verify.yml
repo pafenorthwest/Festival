@@ -1,0 +1,442 @@
+name: Production Edge & Hardening Verification
+
+on:
+  pull_request:
+    paths:
+      - 'cloud-setup/**'
+      - 'docker/nginx.festival.conf'
+      - 'nginx/festival.conf'
+      - '.github/workflows/hardening-verify.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  static-and-unit-checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Shell syntax and shellcheck
+        run: |
+          set -euo pipefail
+          bash -n cloud-setup/hardening/*.sh cloud-setup/monitoring/*.sh
+          shellcheck cloud-setup/hardening/*.sh cloud-setup/monitoring/*.sh
+
+      - name: PromQL security alert rules check and unit tests
+        run: |
+          set -euo pipefail
+          docker run --rm --entrypoint /bin/promtool \
+            -v "$PWD/cloud-setup/monitoring:/rules:ro" \
+            prom/prometheus:v3.1.0 \
+            check rules /rules/security-alert-rules.yml
+
+          docker run --rm --entrypoint /bin/promtool \
+            -v "$PWD/cloud-setup/monitoring:/rules:ro" \
+            prom/prometheus:v3.1.0 \
+            test rules /rules/security-alert-rules.test.yml
+
+      - name: Firewall dry-run validation
+        run: |
+          set -euo pipefail
+
+          ipv4_out="$(bash cloud-setup/hardening/01-configure-firewall.sh \
+            --management-cidr 198.51.100.10/32 \
+            --wan-iface eth0 \
+            --dry-run)"
+          echo "$ipv4_out"
+          grep -Fq 'Ensure IPV6=yes in /etc/default/ufw' <<< "$ipv4_out"
+          grep -Fq 'ufw default deny incoming' <<< "$ipv4_out"
+          grep -Fq '198.51.100.10/32' <<< "$ipv4_out"
+          grep -Fq 'DOCKER-USER' <<< "$ipv4_out"
+          grep -Fq 'ip6tables' <<< "$ipv4_out"
+
+          ipv6_out="$(bash cloud-setup/hardening/01-configure-firewall.sh \
+            --management-cidr 2001:db8:1::/64 \
+            --wan-iface eth0 \
+            --dry-run)"
+          grep -Fq '2001:db8:1::/64' <<< "$ipv6_out"
+          grep -Fq 'DOCKER-USER' <<< "$ipv6_out"
+
+          for invalid_cidr in '0.0.0.0/0' '::/0'; do
+            if bash cloud-setup/hardening/01-configure-firewall.sh \
+              --management-cidr "$invalid_cidr" \
+              --wan-iface eth0 \
+              --dry-run >/dev/null 2>&1; then
+              echo "ERROR: Expected non-zero exit for wildcard CIDR ${invalid_cidr}" >&2
+              exit 1
+            fi
+          done
+          echo "Firewall dry-run validation passed."
+
+      - name: Compose port-binding audit
+        run: |
+          set -euo pipefail
+          bash cloud-setup/hardening/02-verify-edge-and-ports.sh --check-compose
+
+      - name: Secret rotation verification (03-rotate-env-secret.sh)
+        run: |
+          set -euo pipefail
+
+          env_fixture="cloud-setup/.env"
+          cleanup() {
+            rm -f -- "$env_fixture"
+          }
+          trap cleanup EXIT
+
+          old_token="InitialReconciliationTokenSentinel1234567890"
+          pem_oneline="$(
+            openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 2>/dev/null \
+              | python3 -c 'import sys; print(sys.stdin.read().strip().replace("\n", "\\n"))'
+          )"
+
+          umask 077
+          cat <<EOF > "$env_fixture"
+          DB_PASSWORD=InitialDbPasswordFixture1234567890
+          FIREBASE_PROJECT_ID=festival-ci-fixture
+          FIREBASE_CLIENT_EMAIL=firebase-adminsdk@festival-ci-fixture.iam.gserviceaccount.com
+          FIREBASE_PRIVATE_KEY="${pem_oneline}"
+          FRONT_FIREBASE_API_KEY=AIzaSyFixtureTestKeyForCiValidation0001
+          FRONT_FIREBASE_AUTH_DOMAIN=festival-ci-fixture.firebaseapp.com
+          FRONT_FIREBASE_PROJECT_ID=festival-ci-fixture
+          FRONT_FIREBASE_APP_ID=1:123456789012:web:abcdef1234567890
+          FESTIVAL_PUBLIC_ORIGIN=https://festival-ci.invalid
+          API_ALLOWED_ORIGINS=https://festival-ci.invalid
+          TRUST_PROXY_HEADERS=true
+          FESTIVAL_RECONCILIATION_TOKEN=${old_token}
+          EOF
+          chmod 600 "$env_fixture"
+
+          bash cloud-setup/02-validate-env.sh
+
+          sha_before="$(sha256sum "$env_fixture" | awk '{print $1}')"
+          dry_out="$(bash cloud-setup/hardening/03-rotate-env-secret.sh \
+            --env-file "$env_fixture" \
+            --key FESTIVAL_RECONCILIATION_TOKEN \
+            --dry-run 2>&1)"
+          echo "$dry_out"
+          sha_after_dry="$(sha256sum "$env_fixture" | awk '{print $1}')"
+          test "$sha_before" = "$sha_after_dry"
+
+          apply_out="$(bash cloud-setup/hardening/03-rotate-env-secret.sh \
+            --env-file "$env_fixture" \
+            --key FESTIVAL_RECONCILIATION_TOKEN \
+            --apply \
+            --validator cloud-setup/02-validate-env.sh 2>&1)"
+          echo "$apply_out"
+
+          mode_after="$(stat -c '%a' "$env_fixture")"
+          test "$mode_after" = "600"
+
+          new_token="$(grep -E '^FESTIVAL_RECONCILIATION_TOKEN=' "$env_fixture" | head -n 1 | cut -d= -f2-)"
+          test -n "$new_token"
+          test "$new_token" != "$old_token"
+
+          if grep -Fq "$old_token" <<< "$dry_out" || grep -Fq "$old_token" <<< "$apply_out"; then
+            echo "ERROR: Old secret leaked into stdout/stderr!" >&2
+            exit 1
+          fi
+          if grep -Fq "$new_token" <<< "$apply_out"; then
+            echo "ERROR: New secret leaked into stdout/stderr!" >&2
+            exit 1
+          fi
+          echo "Secret rotation verification passed."
+
+  container-isolation-and-db-checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Container Nginx edge and port isolation verification
+        run: |
+          set -euo pipefail
+
+          docker network create hardening-test-net
+
+          docker run -d \
+            --name hardening-test-backend \
+            --network hardening-test-net \
+            --network-alias backend \
+            python:3.12-alpine \
+            python3 -m http.server 3000
+
+          docker run -d \
+            --name hardening-test-frontend \
+            --network hardening-test-net \
+            -p 127.0.0.1:8080:8080 \
+            -v "$PWD/docker/nginx.festival.conf:/etc/nginx/conf.d/default.conf:ro" \
+            nginx:1.27-alpine
+
+          for _ in $(seq 1 20); do
+            if curl -sf http://127.0.0.1:8080/healthz >/dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+          curl -sf http://127.0.0.1:8080/healthz >/dev/null
+
+          bash cloud-setup/hardening/02-verify-edge-and-ports.sh \
+            --check-docker \
+            --container-prefix hardening-test \
+            --edge-url http://127.0.0.1:8080
+
+      - name: PostgreSQL 17 security telemetry and single-tenant disable isolation
+        run: |
+          set -euo pipefail
+
+          docker run -d \
+            --name hardening-test-postgres \
+            --network hardening-test-net \
+            -e POSTGRES_USER=festivaladmin \
+            -e POSTGRES_PASSWORD=adminpass_ci_only \
+            -e POSTGRES_DB=festival_octv3_db \
+            postgres:17-alpine
+
+          for _ in $(seq 1 30); do
+            if docker exec hardening-test-postgres pg_isready -U festivaladmin -d festival_octv3_db >/dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+          docker exec hardening-test-postgres pg_isready -U festivaladmin -d festival_octv3_db
+
+          docker exec -i hardening-test-postgres \
+            psql -X -U festivaladmin -d festival_octv3_db -v ON_ERROR_STOP=1 \
+            < database/postgres17-schema.sql >/dev/null
+
+          monitor_pass="MonitorPassCiHardening123456"
+          docker exec -i -e "FESTIVAL_MONITOR_PASSWORD=${monitor_pass}" hardening-test-postgres \
+            psql -X -U festivaladmin -d festival_octv3_db -v ON_ERROR_STOP=1 \
+            < cloud-setup/monitoring/01-postgres-monitor-role.sql >/dev/null
+
+          echo "=== 1. Seed synthetic security telemetry rows and verify monitoring.security_counts() ==="
+          docker exec -i hardening-test-postgres \
+            psql -X -U festivaladmin -d festival_octv3_db -v ON_ERROR_STOP=1 <<'SQL'
+          INSERT INTO orgs.organizations (id, name, slug) VALUES
+            ('org-sec-drift', 'Security Drift Org', 'sec-drift'),
+            ('org-sec-conflict', 'Security Conflict Org', 'sec-conflict');
+
+          INSERT INTO orgs.festival_customers (
+            id, organization_id, shopify_customer_gid, created_at, updated_at
+          ) VALUES (
+            'cust-sec-1', 'org-sec-drift', 'gid://shopify/Customer/9001', now(), now()
+          );
+
+          INSERT INTO orgs.shopify_integrations (
+            organization_id, store_domain, client_id, encrypted_client_secret,
+            verification_status, last_failure_category, webhook_readiness_status
+          ) VALUES
+            ('org-sec-drift', 'drift.myshopify.com', 'cid-drift', 'enc-drift', 'failed', 'missing_scope', 'unknown'),
+            ('org-sec-conflict', 'conflict.myshopify.com', 'cid-conflict', 'enc-conflict', 'failed', 'shop_ownership_conflict', 'unknown');
+
+          INSERT INTO orgs.shopify_webhook_deliveries (
+            id, organization_id, shop_domain, webhook_id, topic, api_version,
+            shopify_order_gid, payload_sha256, status, attempt_count, received_at
+          ) VALUES (
+            'wh-replay-1', 'org-sec-drift', 'drift.myshopify.com', 'wh-id-1', 'orders/paid', '2026-07',
+            'gid://shopify/Order/9001', repeat('a', 64), 'processed', 2, now() - interval '5 minutes'
+          );
+
+          INSERT INTO orgs.shopify_customer_account_integrations (
+            organization_id, storefront_domain, client_id, encrypted_client_secret, readiness
+          ) VALUES (
+            'org-sec-drift', 'drift.example.invalid', 'ca-drift', 'enc-ca-drift', 'failed'
+          );
+
+          INSERT INTO orgs.shopify_customer_sessions (
+            session_id, organization_id, customer_id, shopify_customer_gid,
+            encrypted_tokens, csrf_token, integration_version,
+            created_at, last_seen_at, expires_at, revoked_at
+          ) VALUES (
+            'sess-sec-1', 'org-sec-drift', 'cust-sec-1', 'gid://shopify/Customer/9001',
+            'enc-tok-sec', 'csrf-sec-1', 1,
+            now() - interval '10 minutes', now() - interval '5 minutes',
+            now() + interval '1 hour', now() - interval '2 minutes'
+          );
+
+          INSERT INTO orgs.membership_reconciliation_runs (
+            id, organization_id, status, discovered_count, processed_count,
+            started_at, finished_at, failure_category
+          ) VALUES (
+            'rec-run-1', 'org-sec-drift', 'failed', 1, 0,
+            now() - interval '10 minutes', now() - interval '9 minutes', 'upstream'
+          );
+
+          INSERT INTO orgs.membership_validation_decisions (
+            id, organization_id, shopify_order_gid, status, reason_code, created_at, updated_at
+          ) VALUES (
+            'mvd-1', 'org-sec-drift', 'gid://shopify/Order/9002', 'needs_review', 'payment_mismatch',
+            now() - interval '5 minutes', now() - interval '5 minutes'
+          );
+
+          INSERT INTO orgs.refund_events (
+            id, organization_id, amount_cents, status, failure_reason
+          ) VALUES (
+            'ref-1', 'org-sec-drift', 2500, 'failed', 'upstream_error'
+          );
+
+          INSERT INTO orgs.billing_adjustments (
+            organization_id, customer_id, admin_user_id, adjustment_type, amount_cents, reason, created_at
+          ) VALUES (
+            'org-sec-drift', 'cust-sec-1', 'admin-sec-1', 'credit_issue', 1500, 'ci telemetry verification',
+            now() - interval '5 minutes'
+          );
+          SQL
+
+          sec_counts="$(
+            docker exec -e "PGPASSWORD=${monitor_pass}" hardening-test-postgres \
+              psql -X -t -A -U festival_monitor -d festival_octv3_db -v ON_ERROR_STOP=1 -c "
+                SELECT
+                  shopify_scope_drift_tenants,
+                  shopify_ownership_conflict_tenants,
+                  webhook_replayed_deliveries,
+                  customer_account_failed_integrations,
+                  recent_revoked_customer_sessions_15m,
+                  failed_reconciliation_runs_24h,
+                  reconciliation_needs_review_decisions,
+                  suspicious_financial_decisions_24h,
+                  failed_refund_events,
+                  recent_billing_adjustments_1h
+                FROM monitoring.security_counts();
+              "
+          )"
+          echo "monitoring.security_counts() = ${sec_counts}"
+          test "$sec_counts" = "1|1|1|1|1|1|1|1|1|1"
+
+          perm_err=""
+          if perm_err="$(
+            docker exec -e "PGPASSWORD=${monitor_pass}" hardening-test-postgres \
+              psql -X -U festival_monitor -d festival_octv3_db -v ON_ERROR_STOP=1 \
+              -c "SELECT id FROM orgs.organizations LIMIT 1;" 2>&1
+          )"; then
+            echo "ERROR: festival_monitor unexpectedly read orgs.organizations!" >&2
+            exit 1
+          fi
+          grep -Fqi 'permission denied' <<< "$perm_err"
+          echo "Verified festival_monitor least privilege (permission denied on orgs.organizations)."
+
+          echo "=== 2. Seed two tenants and verify 04-disable-tenant-integration.sh isolation ==="
+          docker exec -i hardening-test-postgres \
+            psql -X -U festivaladmin -d festival_octv3_db -v ON_ERROR_STOP=1 <<'SQL'
+          INSERT INTO orgs.organizations (id, name, slug) VALUES
+            ('org-alpha', 'Tenant Alpha', 'tenant-alpha'),
+            ('org-beta', 'Tenant Beta', 'tenant-beta');
+
+          INSERT INTO orgs.festival_customers (
+            id, organization_id, shopify_customer_gid, created_at, updated_at
+          ) VALUES
+            ('cust-alpha-1', 'org-alpha', 'gid://shopify/Customer/1001', now(), now()),
+            ('cust-beta-1', 'org-beta', 'gid://shopify/Customer/2001', now(), now());
+
+          INSERT INTO orgs.shopify_integrations (
+            organization_id, store_domain, client_id, encrypted_client_secret,
+            encrypted_storefront_private_token, verification_status,
+            can_read_products, can_write_products, can_write_inventory, can_read_orders,
+            integration_version, webhook_readiness_status, webhook_checked_at
+          ) VALUES
+            (
+              'org-alpha', 'alpha.myshopify.com', 'cid-alpha',
+              'SENTINEL_ALPHA_CLIENT_SECRET_DO_NOT_LEAK',
+              'SENTINEL_ALPHA_STOREFRONT_TOKEN_DO_NOT_LEAK',
+              'ok', true, true, true, true, 3, 'ready', now()
+            ),
+            (
+              'org-beta', 'beta.myshopify.com', 'cid-beta',
+              'SENTINEL_BETA_CLIENT_SECRET_DO_NOT_LEAK',
+              'SENTINEL_BETA_STOREFRONT_TOKEN_DO_NOT_LEAK',
+              'ok', true, true, true, true, 5, 'ready', now()
+            );
+
+          INSERT INTO orgs.shopify_customer_account_integrations (
+            organization_id, storefront_domain, client_id, encrypted_client_secret,
+            readiness, can_read_orders, integration_version
+          ) VALUES
+            ('org-alpha', 'alpha.example.invalid', 'ca-alpha', 'SENTINEL_ALPHA_CA_SECRET_DO_NOT_LEAK', 'ready', true, 2),
+            ('org-beta', 'beta.example.invalid', 'ca-beta', 'SENTINEL_BETA_CA_SECRET_DO_NOT_LEAK', 'ready', true, 4);
+
+          INSERT INTO orgs.shopify_customer_sessions (
+            session_id, organization_id, customer_id, shopify_customer_gid,
+            encrypted_tokens, csrf_token, integration_version,
+            created_at, last_seen_at, expires_at, revoked_at
+          ) VALUES
+            (
+              'sess-alpha-1', 'org-alpha', 'cust-alpha-1', 'gid://shopify/Customer/1001',
+              'SENTINEL_ALPHA_SESSION_TOKEN_DO_NOT_LEAK', 'SENTINEL_ALPHA_CSRF_DO_NOT_LEAK', 2,
+              now(), now(), now() + interval '1 hour', NULL
+            ),
+            (
+              'sess-beta-1', 'org-beta', 'cust-beta-1', 'gid://shopify/Customer/2001',
+              'SENTINEL_BETA_SESSION_TOKEN_DO_NOT_LEAK', 'SENTINEL_BETA_CSRF_DO_NOT_LEAK', 4,
+              now(), now(), now() + interval '1 hour', NULL
+            );
+
+          INSERT INTO orgs.shopify_customer_oauth_states (
+            state_hash, organization_id, nonce, return_to, expires_at
+          ) VALUES
+            ('SENTINEL_ALPHA_OAUTH_STATE_DO_NOT_LEAK', 'org-alpha', 'SENTINEL_ALPHA_NONCE_DO_NOT_LEAK', '/alpha', now() + interval '10 minutes'),
+            ('SENTINEL_BETA_OAUTH_STATE_DO_NOT_LEAK', 'org-beta', 'SENTINEL_BETA_NONCE_DO_NOT_LEAK', '/beta', now() + interval '10 minutes');
+          SQL
+
+          query_tenant_state() {
+            local org_id="$1"
+            docker exec hardening-test-postgres \
+              psql -X -t -A -U festivaladmin -d festival_octv3_db -v ON_ERROR_STOP=1 -c "
+                SELECT
+                  si.verification_status,
+                  si.webhook_readiness_status,
+                  si.integration_version,
+                  ca.readiness,
+                  ca.integration_version,
+                  (SELECT count(*) FROM orgs.shopify_customer_sessions s WHERE s.organization_id = '${org_id}' AND s.revoked_at IS NULL),
+                  (SELECT count(*) FROM orgs.shopify_customer_oauth_states o WHERE o.organization_id = '${org_id}')
+                FROM orgs.shopify_integrations si
+                JOIN orgs.shopify_customer_account_integrations ca ON ca.organization_id = si.organization_id
+                WHERE si.organization_id = '${org_id}';
+              "
+          }
+
+          dry_disable_out="$(bash cloud-setup/hardening/04-disable-tenant-integration.sh \
+            --dry-run \
+            --org-slug tenant-alpha \
+            --container hardening-test-postgres 2>&1)"
+          echo "$dry_disable_out"
+          grep -Fq 'mode=dry-run' <<< "$dry_disable_out"
+
+          alpha_after_dry="$(query_tenant_state org-alpha)"
+          beta_after_dry="$(query_tenant_state org-beta)"
+          echo "After dry-run: alpha=${alpha_after_dry} beta=${beta_after_dry}"
+          test "$alpha_after_dry" = "ok|ready|3|ready|2|1|1"
+          test "$beta_after_dry" = "ok|ready|5|ready|4|1|1"
+
+          apply_disable_out="$(bash cloud-setup/hardening/04-disable-tenant-integration.sh \
+            --apply \
+            --org-slug tenant-alpha \
+            --container hardening-test-postgres 2>&1)"
+          echo "$apply_disable_out"
+          grep -Fq 'mode=applied' <<< "$apply_disable_out"
+
+          if grep -Fq 'SENTINEL_' <<< "$dry_disable_out" || grep -Fq 'SENTINEL_' <<< "$apply_disable_out"; then
+            echo "ERROR: Secret/token/CSRF sentinel leaked in 04-disable-tenant-integration.sh output!" >&2
+            exit 1
+          fi
+
+          alpha_after_apply="$(query_tenant_state org-alpha)"
+          beta_after_apply="$(query_tenant_state org-beta)"
+          echo "After apply: alpha=${alpha_after_apply} beta=${beta_after_apply}"
+          test "$alpha_after_apply" = "failed|failed|4|failed|3|0|0"
+          test "$beta_after_apply" = "ok|ready|5|ready|4|1|1"
+          echo "Single-tenant disable isolation verified."
+
+      - name: Cleanup containers and networks
+        if: always()
+        run: |
+          set +e
+          docker rm -f hardening-test-frontend hardening-test-backend hardening-test-postgres 2>/dev/null || true
+          docker network rm hardening-test-net 2>/dev/null || true

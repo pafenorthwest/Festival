@@ -59,7 +59,7 @@ loki.source.docker "frontend_nginx" {
   host          = "tcp://docker-socket-proxy:2375"
   targets       = discovery.relabel.frontend_container.output
   relabel_rules = discovery.relabel.frontend_stdout.rules
-  forward_to    = [loki.process.nginx_metrics.receiver]
+  forward_to    = [loki.process.nginx_metrics.receiver, loki.process.nginx_security_metrics.receiver]
 }
 
 loki.process "nginx_metrics" {
@@ -104,6 +104,51 @@ loki.process "nginx_metrics" {
       description       = "HTTP request latency in seconds from frontend Nginx"
       source            = "request_time"
       buckets           = [0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 1.5, 2.5, 5.0, 10.0]
+      max_idle_duration = "24h"
+    }
+  }
+
+  // Zero log lines leave the host.
+  forward_to = []
+}
+
+loki.process "nginx_security_metrics" {
+  // Matches docker/nginx.festival.conf `festival_safe` format:
+  //   $remote_addr $request_method $uri $status $body_bytes_sent $request_time
+  // Intentionally does NOT capture $remote_addr.
+  stage.regex {
+    expression = "^\\S+ (?P<method>[A-Z]+) (?P<uri>\\S+) (?P<status>\\d{3}) (?P<bytes>\\d+) (?P<request_time>[0-9.]+)$"
+  }
+
+  stage.template {
+    source   = "route_group"
+    template = "{{ if eq .uri \"/healthz\" }}/healthz{{ else if hasPrefix \"/api/shopify/webhooks/\" .uri }}/api/shopify/webhooks{{ else if hasPrefix \"/api/organizations\" .uri }}/api/organizations{{ else if hasPrefix \"/api/auth\" .uri }}/api/auth{{ else if hasPrefix \"/api/shopify\" .uri }}/api/shopify{{ else if hasPrefix \"/api/admin\" .uri }}/api/admin{{ else if hasPrefix \"/api\" .uri }}/api{{ else if hasPrefix \"/assets\" .uri }}/assets{{ else }}/spa{{ end }}"
+  }
+
+  stage.template {
+    source   = "security_event"
+    template = "{{ if and (eq .status \"401\") (hasPrefix \"/api/shopify/webhooks/\" .uri) }}webhook_hmac_failure{{ else if and (eq .status \"409\") (hasPrefix \"/api/shopify/webhooks/\" .uri) }}webhook_replay_conflict{{ else if and (eq .status \"401\") (hasPrefix \"/api/\" .uri) }}auth_failure{{ else if and (eq .status \"403\") (hasPrefix \"/api/\" .uri) }}csrf_or_access_denied{{ else if and (eq .status \"413\") (hasPrefix \"/api/\" .uri) }}payload_limit_exceeded{{ else }}none{{ end }}"
+  }
+
+  stage.labels {
+    values = {
+      route_group    = "",
+      security_event = "",
+    }
+  }
+
+  stage.match {
+    selector = "{security_event=\"none\"}"
+    action   = "drop"
+  }
+
+  stage.metrics {
+    metric.counter {
+      name              = "http_security_events_total"
+      prefix            = "festival_"
+      description       = "Total bounded HTTP security events served by frontend Nginx"
+      source            = "status"
+      action            = "inc"
       max_idle_duration = "24h"
     }
   }

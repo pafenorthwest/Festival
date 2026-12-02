@@ -1,0 +1,247 @@
+rule_files:
+  - security-alert-rules.yml
+
+evaluation_interval: 1m
+
+tests:
+  - name: Healthy baseline emits zero security alerts
+    interval: 1m
+    input_series:
+      - series: 'festival_http_security_events_total{route_group="/api/auth",security_event="auth_failure"}'
+        values: '0x15'
+      - series: 'festival_http_security_events_total{route_group="/api/admin",security_event="csrf_or_access_denied"}'
+        values: '0x15'
+      - series: 'festival_http_security_events_total{route_group="/api/shopify/webhooks",security_event="webhook_hmac_failure"}'
+        values: '0x15'
+      - series: 'festival_http_security_events_total{route_group="/api/shopify/webhooks",security_event="webhook_replay_conflict"}'
+        values: '0x15'
+      - series: 'festival_security_shopify_scope_drift_tenants'
+        values: '0x15'
+      - series: 'festival_security_shopify_ownership_conflict_tenants'
+        values: '0x15'
+      - series: 'festival_security_webhook_replayed_deliveries'
+        values: '2x15'
+      - series: 'festival_security_customer_account_failed_integrations'
+        values: '0x15'
+      - series: 'festival_security_recent_revoked_customer_sessions_15m'
+        values: '1x15'
+      - series: 'festival_security_failed_reconciliation_runs_24h'
+        values: '0x15'
+      - series: 'festival_security_reconciliation_needs_review_decisions'
+        values: '0x15'
+      - series: 'festival_security_suspicious_financial_decisions_24h'
+        values: '0x15'
+      - series: 'festival_operational_recovery_required_class_checkouts'
+        values: '0x15'
+      - series: 'festival_security_failed_refund_events'
+        values: '0x15'
+      - series: 'festival_security_recent_billing_adjustments_1h'
+        values: '2x15'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: AuthFailureBurstDetected
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: CsrfOrCrossTenantDenialBurstDetected
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: WebhookHmacFailureDetected
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: WebhookReplayOrConflictDetected
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: ShopifyScopeDriftDetected
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: CustomerTokenRefreshFailureDetected
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: UnusualFinancialActivityDetected
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: ReconciliationMismatchOrFailureDetected
+        exp_alerts: []
+
+  - name: AuthFailureBurstDetected fires after 1m when >=10 401s occur in 5m
+    interval: 1m
+    input_series:
+      - series: 'festival_http_security_events_total{route_group="/api/auth",security_event="auth_failure"}'
+        values: '0 0 12 12 12 12'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: AuthFailureBurstDetected
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: AuthFailureBurstDetected
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              owner: platform-security-ops
+            exp_annotations:
+              summary: "Burst of API authentication failures detected"
+              description: "At least 10 HTTP 401 authentication failures were observed on /api/* routes within 5m."
+              runbook: "cloud-setup/hardening/"
+
+  - name: CsrfOrCrossTenantDenialBurstDetected fires on 403 burst or ownership conflict
+    interval: 1m
+    input_series:
+      - series: 'festival_http_security_events_total{route_group="/api/admin",security_event="csrf_or_access_denied"}'
+        values: '0 0 6 6 6 6'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: CsrfOrCrossTenantDenialBurstDetected
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: CsrfOrCrossTenantDenialBurstDetected
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              owner: platform-security-ops
+            exp_annotations:
+              summary: "CSRF/access denial burst or cross-tenant Shopify ownership conflict detected"
+              description: "Elevated HTTP 403 denials on /api/* routes (>=5 in 5m) or a tenant shop_ownership_conflict was detected."
+              runbook: "cloud-setup/hardening/"
+
+  - name: CsrfOrCrossTenantDenialBurstDetected fires on shop_ownership_conflict gauge
+    interval: 1m
+    input_series:
+      - series: 'festival_security_shopify_ownership_conflict_tenants'
+        values: '0 1 1 1'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: CsrfOrCrossTenantDenialBurstDetected
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: CsrfOrCrossTenantDenialBurstDetected
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              owner: platform-security-ops
+            exp_annotations:
+              summary: "CSRF/access denial burst or cross-tenant Shopify ownership conflict detected"
+              description: "Elevated HTTP 403 denials on /api/* routes (>=5 in 5m) or a tenant shop_ownership_conflict was detected."
+              runbook: "cloud-setup/hardening/"
+
+  - name: WebhookHmacFailureDetected fires immediately on first 401 webhook failure
+    interval: 1m
+    input_series:
+      - series: 'festival_http_security_events_total{route_group="/api/shopify/webhooks",security_event="webhook_hmac_failure"}'
+        values: '_ _ 1x12'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: WebhookHmacFailureDetected
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: WebhookHmacFailureDetected
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              owner: platform-security-ops
+            exp_annotations:
+              summary: "Shopify webhook HMAC verification failure detected"
+              description: "One or more HTTP 401 responses were returned on /api/shopify/webhooks/* within 10m."
+              runbook: "cloud-setup/hardening/"
+      - eval_time: 13m
+        alertname: WebhookHmacFailureDetected
+        exp_alerts: []
+
+  - name: WebhookReplayOrConflictDetected fires on HTTP 409 or DB replay gauge increase
+    interval: 1m
+    input_series:
+      - series: 'festival_security_webhook_replayed_deliveries'
+        values: '0 0 1 1 1'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: WebhookReplayOrConflictDetected
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: WebhookReplayOrConflictDetected
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              owner: platform-security-ops
+            exp_annotations:
+              summary: "Shopify webhook replay or paid-line conflict detected"
+              description: "An HTTP 409 webhook replay conflict or an increase in replayed/conflicting Shopify webhook deliveries was detected."
+              runbook: "cloud-setup/hardening/"
+
+  - name: ShopifyScopeDriftDetected fires after 2m when scope drift gauge > 0
+    interval: 1m
+    input_series:
+      - series: 'festival_security_shopify_scope_drift_tenants'
+        values: '0 1 1 1 1'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: ShopifyScopeDriftDetected
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: ShopifyScopeDriftDetected
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              owner: platform-security-ops
+            exp_annotations:
+              summary: "Shopify integration scope drift detected"
+              description: "One or more tenant Shopify integrations are missing required product, inventory, order, or webhook scopes."
+              runbook: "cloud-setup/hardening/"
+
+  - name: CustomerTokenRefreshFailureDetected fires after 2m on failed integration or revocation spike
+    interval: 1m
+    input_series:
+      - series: 'festival_security_recent_revoked_customer_sessions_15m'
+        values: '0 6 6 6 6'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: CustomerTokenRefreshFailureDetected
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: CustomerTokenRefreshFailureDetected
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              owner: platform-security-ops
+            exp_annotations:
+              summary: "Customer Account API readiness failure or session revocation spike detected"
+              description: "A Shopify Customer Account integration entered failed readiness or >=5 customer sessions were revoked within 15m."
+              runbook: "cloud-setup/hardening/"
+
+  - name: UnusualFinancialActivityDetected fires after 1m on suspicious financial decision or refund failure
+    interval: 1m
+    input_series:
+      - series: 'festival_security_failed_refund_events'
+        values: '0 1 1 1'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: UnusualFinancialActivityDetected
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: UnusualFinancialActivityDetected
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              owner: platform-security-ops
+            exp_annotations:
+              summary: "Unusual financial or checkout recovery activity detected"
+              description: "Suspicious financial validation decisions, recovery-required class checkouts, failed refund events, or a billing adjustment burst (>=5 in 1h) were detected."
+              runbook: "cloud-setup/hardening/"
+
+  - name: ReconciliationMismatchOrFailureDetected fires after 2m on failed reconciliation run
+    interval: 1m
+    input_series:
+      - series: 'festival_security_failed_reconciliation_runs_24h'
+        values: '0 1 1 1 1'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: ReconciliationMismatchOrFailureDetected
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: ReconciliationMismatchOrFailureDetected
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              owner: platform-security-ops
+            exp_annotations:
+              summary: "Membership reconciliation failure or needs_review decisions detected"
+              description: "A membership reconciliation run failed in the last 24h or validation decisions are queued in needs_review state."
+              runbook: "cloud-setup/hardening/"
