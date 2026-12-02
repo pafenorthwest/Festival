@@ -44,6 +44,7 @@ export interface SubtypeDependencyDescriptor {
 
 export interface ProposedPurchaseLineItem {
 	id?: string;
+	classRegistrationId?: string;
 	childId: string;
 	festivalClassId: string;
 	teacherId?: string;
@@ -259,11 +260,16 @@ function checkDuplicateRegistration(
 	itemIndex: number,
 	ctx: EvaluationContext,
 ): ClassEligibilityResult | null {
+	const isLinkedRegistration = Boolean(
+		item.classRegistrationId || item.bypassWindowAndCapacity,
+	);
 	const hasEntitlement = ctx.activeEntitlements.some(
 		(e) =>
 			e.childId === item.childId &&
 			e.festivalClassId === item.festivalClassId &&
-			isActiveEntitlement(e.status),
+			(isLinkedRegistration
+				? isPlacedEntitlement(e.status)
+				: isActiveEntitlement(e.status)),
 	);
 	if (hasEntitlement) {
 		return {

@@ -109,6 +109,9 @@ export async function assertCartEligibility(
 			items: params.validatedLines.map((line) => ({
 				childId: line.child.id,
 				festivalClassId: line.festivalClass.id,
+				...(line.classRegistrationId
+					? { classRegistrationId: line.classRegistrationId }
+					: {}),
 				bypassWindowAndCapacity: line.bypassWindowAndCapacity,
 			})),
 			mode: "cart",
