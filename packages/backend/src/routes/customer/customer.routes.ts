@@ -6,6 +6,7 @@ import {
 	type CustomerAccountService,
 } from "../../customer/customer-account-service.js";
 import { AppError } from "../../errors/app-error.js";
+import { parseMediaType } from "../../security/request-security.js";
 import { assertNoBearerPrincipal } from "../customer-auth/customer-auth.routes.js";
 import { resolveRequestOrigin } from "../shared/csrf-guard.js";
 
@@ -113,11 +114,25 @@ async function logoutHandler(
 	try {
 		assertNoBearerPrincipal(c.req.header("Authorization"));
 		const accountService = requireCustomerAccountService(service);
-		const body = await c.req.parseBody();
+		const contentTypeHeader = c.req.header("content-type");
+		if (
+			(c.req.raw.body !== null || contentTypeHeader !== undefined) &&
+			parseMediaType(contentTypeHeader) !== "application/x-www-form-urlencoded"
+		) {
+			return c.json(
+				{ error: "Content-Type must be application/x-www-form-urlencoded." },
+				415,
+			);
+		}
+		const csrfToken =
+			c.req.raw.body !== null
+				? (new URLSearchParams(await c.req.text()).get("csrfToken") ??
+					undefined)
+				: undefined;
 		const redirect = await accountService.logout(
 			requireOrganizationSlug(c),
 			getCookie(c, CUSTOMER_SESSION_COOKIE),
-			typeof body.csrfToken === "string" ? body.csrfToken : undefined,
+			csrfToken,
 			resolveRequestOrigin(c),
 		);
 		deleteCookie(c, CUSTOMER_SESSION_COOKIE, { path: "/api/", secure: true });
