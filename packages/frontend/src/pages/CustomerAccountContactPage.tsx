@@ -158,6 +158,7 @@ export function CustomerAccountContactPage(props: {
 			if (!isCurrentLoad(sessionKey, generation) || dirty || savingProfile()) {
 				return;
 			}
+			setError("");
 			const nextSignature = profileSignature(profileResponse.profile);
 			setProfile(toProfileForm(profileResponse.profile));
 			lastProfileSignature = nextSignature;
@@ -272,7 +273,7 @@ export function CustomerAccountContactPage(props: {
 
 	async function saveProfile() {
 		const sessionKey = activeSessionKey();
-		if (!sessionKey) return;
+		if (!sessionKey || savingProfile()) return;
 		cancelFollowUp();
 		loadGeneration += 1;
 		const generation = loadGeneration;

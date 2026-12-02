@@ -1190,8 +1190,8 @@ describe("ShopifyAdminApiClient", () => {
 		expect(profileQuery).toContain("shippingAddress");
 	});
 
-	// The mapper checks saved customer fields first, so a valid saved email
-	// or phone masks a different value from the checkout order.
+	// Order-level email and phone take precedence over saved customer fields
+	// when mapping digital checkout contact details.
 	it.each([
 		{ description: "blank", email: null, phone: null },
 		{

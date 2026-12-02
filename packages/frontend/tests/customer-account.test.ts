@@ -1014,8 +1014,8 @@ it("keeps an unsaved contact draft out of the next authenticated account", async
 		(nameInput().props.onInput as (event: Event) => void)(inputEvent);
 		expect(nameInput().props.value).toBe("First account private draft");
 
-		// Focus reloads the session and installs the new CSRF token. The dirty
-		// guard drops the new profile response and leaves the old draft in place.
+		// Focus reloads the session for the second account, resets dirty state,
+		// and loads the second account's profile instead of keeping the old draft.
 		account = "second";
 		win.dispatchEvent(new Event("focus"));
 		await flushUi();
@@ -1464,6 +1464,168 @@ describe("CustomerAccountContactPage post-checkout reconciliation", () => {
 			);
 			expect(inputs()[1]?.props.value).toBe("updated@example.com");
 			expect(inputs()[2]?.props.value).toBe("+12065550199");
+		} finally {
+			dispose();
+			g.window = prevWin;
+			g.document = prevDoc;
+			globalThis.fetch = prevFetch;
+		}
+	});
+
+	it("clears a transient profile load error after a subsequent background refresh succeeds", async () => {
+		const g = globalThis as { window?: unknown; document?: unknown };
+		const prevWin = g.window;
+		const prevDoc = g.document;
+		const prevFetch = globalThis.fetch;
+		const { win, docRoot, mount } = createEnv("", []);
+		const doc = Object.assign(new EventTarget(), {
+			visibilityState: "visible",
+		});
+
+		let failProfileLoad = true;
+		const mockFetch = (async (input: string | URL | Request) => {
+			const u = String(input);
+			if (u.endsWith("/customer/session")) {
+				return Response.json({
+					session: { authenticated: true, csrfToken: "csrf-recover" },
+				});
+			}
+			if (u.endsWith("/customer/profile")) {
+				if (failProfileLoad) {
+					throw new Error("Temporary profile outage");
+				}
+				return Response.json({
+					profile: {
+						name: "Recovered Contact",
+						email: "recovered@example.com",
+						phone: "+12065550144",
+						mailingAddress: {
+							line1: "100 Recovery Way",
+							city: "Seattle",
+							region: "WA",
+							postalCode: "98101",
+							countryCode: "US",
+						},
+						updatedAtIso: "2026-09-21T20:00:00.000Z",
+					},
+				});
+			}
+			throw new Error(`Unexpected URL: ${u}`);
+		}) as typeof fetch;
+		g.window = Object.assign(win, { fetch: mockFetch });
+		g.document = doc;
+		globalThis.fetch = mockFetch;
+
+		const dispose = solidDom.render(
+			() =>
+				solidDom.createComponent(ContactPage, {
+					slug: "pafe",
+					followUpDelaysMs: [],
+				}),
+			mount,
+		);
+		try {
+			await flushUi();
+			const alerts = () =>
+				queryAll(docRoot, "p").filter((p) => p.props.role === "alert");
+			expect(alerts()).toHaveLength(1);
+			expect(textOf(docRoot)).toContain("Temporary profile outage");
+
+			failProfileLoad = false;
+			win.dispatchEvent(new Event("focus"));
+			await flushUi();
+
+			expect(queryAll(docRoot, "input")[0]?.props.value).toBe(
+				"Recovered Contact",
+			);
+			expect(alerts()).toHaveLength(0);
+			expect(textOf(docRoot)).not.toContain("Temporary profile outage");
+		} finally {
+			dispose();
+			g.window = prevWin;
+			g.document = prevDoc;
+			globalThis.fetch = prevFetch;
+		}
+	});
+
+	it("ignores duplicate form submissions while a profile save is already in flight", async () => {
+		const g = globalThis as { window?: unknown; document?: unknown };
+		const prevWin = g.window;
+		const prevDoc = g.document;
+		const prevFetch = globalThis.fetch;
+		const { win, docRoot, mount } = createEnv("", []);
+		const doc = Object.assign(new EventTarget(), {
+			visibilityState: "visible",
+		});
+
+		const savedProfile = {
+			name: "Jordan Parent",
+			email: "jordan@example.com",
+			phone: "+12065550155",
+			mailingAddress: {
+				line1: "200 Guard St",
+				city: "Seattle",
+				region: "WA",
+				postalCode: "98101",
+				countryCode: "US",
+			},
+			updatedAtIso: "2026-09-21T20:10:00.000Z",
+		};
+		let postCount = 0;
+		const pendingPosts: Array<(response: Response) => void> = [];
+		const mockFetch = (async (
+			input: string | URL | Request,
+			init?: RequestInit,
+		) => {
+			const u = String(input);
+			if (u.endsWith("/customer/session")) {
+				return Response.json({
+					session: { authenticated: true, csrfToken: "csrf-save-guard" },
+				});
+			}
+			if (u.endsWith("/customer/profile")) {
+				if (init?.method === "POST") {
+					postCount += 1;
+					return await new Promise<Response>((resolve) => {
+						pendingPosts.push(resolve);
+					});
+				}
+				return Response.json({ profile: savedProfile });
+			}
+			throw new Error(`Unexpected URL: ${u}`);
+		}) as typeof fetch;
+		g.window = Object.assign(win, { fetch: mockFetch });
+		g.document = doc;
+		globalThis.fetch = mockFetch;
+
+		const dispose = solidDom.render(
+			() =>
+				solidDom.createComponent(ContactPage, {
+					slug: "pafe",
+					followUpDelaysMs: [],
+				}),
+			mount,
+		);
+		try {
+			await flushUi();
+			const [form] = queryAll(docRoot, "form");
+			if (!form) throw new Error("Missing contact form");
+
+			fireDom(form, "onSubmit");
+			fireDom(form, "onSubmit");
+			await flushUi();
+			expect(postCount).toBe(1);
+			expect(pendingPosts).toHaveLength(1);
+
+			pendingPosts.shift()?.(Response.json({ profile: savedProfile }));
+			await flushUi();
+			expect(textOf(docRoot)).toContain("Profile saved in Festival.");
+
+			fireDom(form, "onSubmit");
+			await flushUi();
+			expect(postCount).toBe(2);
+			pendingPosts.shift()?.(Response.json({ profile: savedProfile }));
+			await flushUi();
 		} finally {
 			dispose();
 			g.window = prevWin;

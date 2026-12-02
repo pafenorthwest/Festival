@@ -448,8 +448,8 @@ describe("Class Order Projection and Entitlements", () => {
 			(await f.checkout.classExecutions.get(f.organization.id, f.intent.id))
 				?.state,
 		).toBe("rejected");
-		// Finalization can downgrade an order to needs_review. The projection
-		// caller discards that result and imports the contact details anyway.
+		// Finalization can downgrade an order to needs_review; projection skips
+		// importing checkout contact details when the order is not confirmed.
 		expect(
 			await f.customers.getCustomer(f.organization.id, f.customer.id),
 		).not.toMatchObject({ name: { value: "Checkout Name" } });
@@ -1010,8 +1010,8 @@ describe("Class Order Projection and Entitlements", () => {
 			}),
 		).toMatchObject([{ shopifyOrderGid: firstOrder.id, status: "confirmed" }]);
 
-		// A profile failure reopens the processed delivery. Reconciliation
-		// aborts on its retry before discovering the later paid order.
+		// A profile import failure keeps the delivery processed so reconciliation
+		// still discovers and projects subsequent paid orders.
 		await f.service.reconcile(f.organization.id).catch(() => undefined);
 		expect(
 			await f.commerce.listClassEntitlements({
