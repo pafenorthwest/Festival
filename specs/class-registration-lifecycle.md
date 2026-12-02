@@ -72,7 +72,7 @@ Festival exports eligible active, confirmed registrations for scheduling. Staff 
 4. [Registration reports and scheduling](class-registration/phase-4-reports-and-scheduling.md)
 5. [Performance and defense in depth](class-registration/phase-5-performance.md)
 
-Ensemble is a separate work item tracked in [#494](https://github.com/pafenorthwest/Festival/issues/494) and [#493](https://github.com/pafenorthwest/Festival/issues/493). It uses the shared registration identity and the Collaborative-gated Draft state and supplies roster information at checkout. Ensemble scheduling is deferred to a future release.
+Ensemble is a separate work item tracked in [#494](https://github.com/pafenorthwest/Festival/issues/494) and [#493](https://github.com/pafenorthwest/Festival/issues/493). It uses the shared registration identity and the Collaborative-gated Draft state and supplies roster information at checkout. Ensemble scheduling is an in-scope fast follow under [#495](https://github.com/pafenorthwest/Festival/issues/495), after the initial Solo and Concerto scheduling release. It does not block registration launch or the reports release.
 
 ## Release milestones
 
@@ -80,5 +80,5 @@ Ensemble is a separate work item tracked in [#494](https://github.com/pafenorthw
 | --- | --- |
 | January 12, 2027 at noon Pacific | Phase 1 schema and lifecycle, Phase 2 checkout and payment integration, and Phase 3 parent and staff workflows. Verify the Pacific registration window and live full payment. Check that the catalog has active Solo prerequisites for the same festival, division, and exact age band before opening. Run Phase 5's smaller correctness tests and one 500-user burst before opening. The separate Ensemble work item is also targeted for this opening. |
 | Registration reports | Phase 4 role-specific My Registrations and CSV exports ship while schedule assignments are still unavailable. Include Class time and Room and show **Not yet available** until publication. |
-| Schedule publication | Phase 4 eligible roster export, staff CSV dry run, and explicit versioned publication. Published section start and room populate the same reports and CSV exports. |
+| Schedule publication | Phase 4 eligible roster export, staff CSV dry run, and explicit versioned publication for Solo and Concerto first, then Ensemble as a fast follow. Published section start and room populate the same reports and CSV exports. |
 | Post-launch hardening | Phase 5 full registration journey at 500 concurrent users, separate 1,000-request mixed burst, and measured tuning. Independent Shopify validation remains deferred for 2027. |

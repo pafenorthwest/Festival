@@ -1,5 +1,6 @@
 import type { FestivalSummary } from "@festival/common";
 import { createEffect, createSignal, Show } from "solid-js";
+import { formatDateOnly } from "../app/appFormatting.js";
 import type { FestivalDraft } from "../app/appTypes.js";
 import { updateFestivalRegistrationWindow } from "../lib/api.js";
 import {
@@ -7,6 +8,32 @@ import {
 	toRegistrationWindowInputValue,
 } from "../pages/adminFestivalsHelpers.js";
 import { Button } from "./Button.js";
+
+export interface FestivalDetailsSectionProps {
+	festival: FestivalSummary;
+	windowSummary: string;
+}
+
+export function FestivalDetailsSection(props: FestivalDetailsSectionProps) {
+	return (
+		<div class="festival-row-details">
+			<div class="festival-row-header">
+				<strong class="festival-row-name">{props.festival.name}</strong>
+				<span class="festival-row-season">
+					{props.festival.shortName}
+					{props.festival.isPrimary ? " (Primary)" : ""}
+				</span>
+			</div>
+			<div class="festival-row-meta">
+				<div class="festival-row-dates">
+					<span>Start: {formatDateOnly(props.festival.startDate)}</span>
+					<span>End: {formatDateOnly(props.festival.endDate)}</span>
+				</div>
+				<span class="festival-registration-window">{props.windowSummary}</span>
+			</div>
+		</div>
+	);
+}
 
 export interface FestivalRegistrationWindowEditorProps {
 	festival: FestivalSummary;
@@ -107,31 +134,33 @@ export function FestivalRegistrationWindowEditor(
 			<p class="muted">
 				Organization timezone: {props.timezone ?? "Loading..."}
 			</p>
-			<label class="field">
-				<span>Registration opens at</span>
-				<input
-					type="datetime-local"
-					value={opensDraft()}
-					onInput={(e) => {
-						setOpensDirty(true);
-						setOpensDraft(e.currentTarget.value);
-					}}
-					disabled={isSaving() || !props.timezone}
-				/>
-			</label>
-			<label class="field">
-				<span>Registration closes at</span>
-				<input
-					type="datetime-local"
-					value={closesDraft()}
-					onInput={(e) => {
-						setClosesDirty(true);
-						setClosesDraft(e.currentTarget.value);
-					}}
-					disabled={isSaving() || !props.timezone}
-				/>
-			</label>
-			<div class="festival-subtype-edit-actions">
+			<div class="festival-window-editor-fields">
+				<label class="field">
+					<span>Registration opens at</span>
+					<input
+						type="datetime-local"
+						value={opensDraft()}
+						onInput={(e) => {
+							setOpensDirty(true);
+							setOpensDraft(e.currentTarget.value);
+						}}
+						disabled={isSaving() || !props.timezone}
+					/>
+				</label>
+				<label class="field">
+					<span>Registration closes at</span>
+					<input
+						type="datetime-local"
+						value={closesDraft()}
+						onInput={(e) => {
+							setClosesDirty(true);
+							setClosesDraft(e.currentTarget.value);
+						}}
+						disabled={isSaving() || !props.timezone}
+					/>
+				</label>
+			</div>
+			<div class="festival-window-editor-actions">
 				<Button
 					type="button"
 					disabled={isSaving() || !props.timezone}

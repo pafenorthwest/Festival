@@ -1,6 +1,6 @@
 # Phase 4 Registration reports and scheduling
 
-Phase 4 has two delivery points. First, ship My Registrations and CSV exports with Class time and Room columns. Both show “Not yet available” before publication. Then, staff publish the schedule through a validated CSV import. Published section starts and rooms populate the same reports and CSV exports. Ensemble scheduling is deferred to a future release.
+Ship My Registrations and CSV exports first, with Class time and Room showing “Not yet available” until publication. Then ship staff scheduling for Solo and Concerto. Ensemble scheduling stays in scope as a fast follow under [#495](https://github.com/pafenorthwest/Festival/issues/495) and does not block registration launch, reports, or the first scheduling release.
 
 ## What already works on main
 
@@ -18,7 +18,7 @@ At main commit eb64003, parents can view purchased classes and make permitted re
 
 ## Staff scheduling handoff
 
-**Export the eligible roster.** Provide a staff-only, festival-scoped roster CSV for scheduling outside Festival. Include eligible active Registered entries with stable registration IDs, class, division, configured age band, duration, performer and staff references, and recorded availability where present. Distinguish missing availability from saved availability. Exclude Ensemble registrations. Keep birth dates and payment data out of the export.
+**Export the eligible roster.** Provide a staff-only, festival-scoped roster CSV for scheduling outside Festival. Include eligible active Registered entries with stable registration IDs, class, division, configured age band, duration, performer and staff references, and recorded availability where present. Distinguish missing availability from saved availability. Exclude Ensemble registrations from the initial Solo and Concerto release; the fast follow extends the same workflow. Keep birth dates and payment data out of the export.
 
 **Dry-run the assignment import.** Staff run a documented CSV import keyed by the exported IDs and supplying the section start and room. Validate against the current roster, festival dates, and room records. Flag unknown or duplicate IDs, entries that are ineligible for scheduling, and invalid dates or rooms. A dry run reports errors without changing what participants see.
 
@@ -26,11 +26,18 @@ At main commit eb64003, parents can view purchased classes and make permitted re
 
 **Read the published schedule.** My Registrations and its CSV use the effective published assignment. Entries without a published assignment still show “Not yet available.” A move between sections of the same catalog class changes the schedule assignment and preserves the registration, entitlement, and payment.
 
+## Ensemble scheduling fast follow
+
+Reuse the staff roster export, assignment CSV dry run, validation, and versioned publication. Export one row per eligible paid, non-withdrawn Ensemble, keyed by its stable registration ID. Import and publish one assignment for the group, not one per performer. Revalidate current eligibility on import and publication. No separate Ensemble readiness or hold state, or automatic scheduling, is required.
+
+Show the group’s effective local start time and room to each joined parent through their own child’s row, and to teachers and accompanists only through authorized relationships. Match the screen and CSV, without exposing other households’ details. When publishing or correcting Ensemble assignments, carry forward unchanged effective Solo and Concerto assignments.
+
 ## Phase 4 acceptance
 
 - Before publishing any assignments, verify that all report roles and CSV exports include time and room and show “Not yet available.” Test multi-role access, authorized rows, and CSV parity.
-- Rehearse roster export, dry run, and explicit publication with Solo and Concerto entries. Verify that Ensemble entries are excluded from export and rejected at import and publication. Include an invalid row, a withdrawal after export, and a repeated import.
+- Rehearse roster export, dry run, and explicit publication with Solo and Concerto entries. In that initial release, verify that Ensemble entries are excluded from export and rejected at import and publication. Include an invalid row, a withdrawal after export, and a repeated import.
 - Verify that the published section start and room appear in the same views and CSVs. Publish a same-class section move and check that schedule history is retained and authorization and registration state are preserved.
+- For the fast follow, rehearse a paid Ensemble across households through export, dry run, publication, and correction. Verify one assignment per group, consistent authorized screen and CSV views, and unchanged Solo and Concerto assignments. Reject duplicate group IDs and an Ensemble withdrawn after export.
 
 ## Implementation
 

@@ -794,3 +794,148 @@ describe("Issue #458: Pacific registration window save and reload across non-UTC
 		}
 	});
 });
+
+describe("Issue #333: Festival admin card layout and expanded window editor structure", () => {
+	it("separates festival details, actions, and expanded window editor while keeping Classes usable", async () => {
+		const festival = makeFestival({
+			isPrimary: false,
+			registrationOpensAt: "2027-01-12T20:00:00.000Z",
+			registrationClosesAt: "2027-02-17T07:59:00.000Z",
+		});
+		const navigatedPaths: string[] = [];
+
+		globalThis.fetch = ((input: string | URL | Request) => {
+			const url =
+				typeof input === "string"
+					? input
+					: input instanceof URL
+						? input.toString()
+						: input.url;
+			if (url.endsWith("/admin/festivals")) {
+				return Promise.resolve(
+					new Response(JSON.stringify({ festivals: [festival] }), {
+						status: 200,
+						headers: { "Content-Type": "application/json" },
+					}),
+				);
+			}
+			return Promise.resolve(
+				new Response(
+					JSON.stringify({
+						classSubtypes: [
+							{
+								id: "sub-1",
+								organizationId: "org-pafe",
+								displayName: "Solo",
+								isActive: true,
+								displayOrder: 1,
+								requiredSubtypeId: null,
+								createdAtIso: "2026-11-01T00:00:00.000Z",
+								updatedAtIso: "2026-11-01T00:00:00.000Z",
+							},
+						],
+					}),
+					{
+						status: 200,
+						headers: { "Content-Type": "application/json" },
+					},
+				),
+			);
+		}) as typeof fetch;
+
+		const app = createHarnessApp(makeOrg("America/Los_Angeles"));
+		(app as unknown as { navigate: (path: string) => void }).navigate = (
+			path: string,
+		) => {
+			navigatedPaths.push(path);
+		};
+
+		const root = mkNode("div");
+		const dispose = solidDom.render(
+			() =>
+				FestivalShellProvider({
+					value: app,
+					children: () =>
+						CatalogRepertoireProvider({
+							children: () => RenderedAdminFestivalsPage({ app }),
+						}),
+				}),
+			root,
+		);
+
+		try {
+			await flushUi();
+
+			const card = allEls(root).find((el) =>
+				String(el.props.class ?? "").includes("festival-row"),
+			);
+			expect(card).toBeDefined();
+			const directSections = card ? elKids(card) : [];
+			expect(directSections.map((el) => el.props.class)).toEqual([
+				"festival-row-details",
+				"festival-row-actions",
+			]);
+
+			const details = directSections[0];
+			const actions = directSections[1];
+			expect(textOf(details)).toContain("PAFE Spring Festival 2027");
+			expect(textOf(details)).toContain("Start:");
+			expect(textOf(details)).toContain("End:");
+
+			const classesButton = allEls(actions).find((el) =>
+				String(el.props.class ?? "").includes("festival-classes-button"),
+			);
+			expect(classesButton).toBeDefined();
+			expect(classesButton?.props.disabled).toBe(false);
+			(classesButton?.props.onClick as (() => void) | undefined)?.();
+			expect(navigatedPaths).toEqual([
+				"/org/pafe/festival/spring-27/admin/classes",
+			]);
+
+			// Expand registration window editor
+			clickButton(root, "Registration window");
+			await flushUi();
+
+			const expandedSections = card ? elKids(card) : [];
+			expect(expandedSections.map((el) => el.props.class)).toEqual([
+				"festival-row-details",
+				"festival-row-actions",
+				"festival-window-editor",
+			]);
+
+			const editor = expandedSections[2];
+			expect(textOf(editor)).toContain("Registration opens at");
+			expect(textOf(editor)).toContain("Registration closes at");
+			expect(textOf(editor)).toContain("Save registration window");
+			expect(textOf(editor)).toContain("Clear window");
+			expect(textOf(editor)).toContain("Cancel");
+
+			// Classes button remains intact and clickable while editor is open
+			const classesButtonWhileEditing = allEls(expandedSections[1]).find((el) =>
+				String(el.props.class ?? "").includes("festival-classes-button"),
+			);
+			expect(classesButtonWhileEditing?.props.disabled).toBe(false);
+			(
+				classesButtonWhileEditing?.props.onClick as (() => void) | undefined
+			)?.();
+			expect(navigatedPaths).toHaveLength(2);
+
+			// Cancel collapses editor while keeping details and actions intact
+			clickButton(editor, "Cancel");
+			await flushUi();
+
+			const collapsedSections = card ? elKids(card) : [];
+			expect(collapsedSections.map((el) => el.props.class)).toEqual([
+				"festival-row-details",
+				"festival-row-actions",
+			]);
+			expect(
+				allEls(collapsedSections[1]).find((el) =>
+					String(el.props.class ?? "").includes("festival-classes-button"),
+				)?.props.disabled,
+			).toBe(false);
+		} finally {
+			dispose();
+		}
+	});
+});

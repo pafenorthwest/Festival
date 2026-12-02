@@ -1843,23 +1843,23 @@ form.shopify-integration-card {
 	margin: 0 0 0.35rem;
 }
 
-.admin-list,
-.festival-list {
+.admin-list {
 	display: grid;
 	gap: 0.55rem;
 }
 
-.admin-user-row,
-.festival-row {
+.festival-list {
+	display: grid;
+	gap: 0.85rem;
+}
+
+.admin-user-row {
 	display: grid;
 	align-items: center;
 	gap: 0.65rem;
 	padding: 0.8rem 0.9rem;
 	border-radius: 12px;
 	border: 1px solid rgba(31, 36, 49, 0.08);
-}
-
-.admin-user-row {
 	grid-template-columns: auto minmax(0, 1fr) minmax(120px, auto) auto;
 }
 
@@ -1876,8 +1876,100 @@ form.shopify-integration-card {
 }
 
 .festival-row {
-	grid-template-columns: minmax(0, 1fr) auto auto auto auto;
+	display: flex;
+	flex-direction: column;
+	align-items: stretch;
+	gap: 0.85rem;
+	padding: 1rem;
+	border-radius: 12px;
+	border: 1px solid rgba(31, 36, 49, 0.08);
 	background: rgba(31, 122, 87, 0.08);
+	min-width: 0;
+}
+
+.festival-row-details {
+	display: grid;
+	gap: 0.45rem;
+	min-width: 0;
+}
+
+.festival-row-header {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 0.35rem 0.65rem;
+	min-width: 0;
+}
+
+.festival-row-name {
+	overflow-wrap: anywhere;
+}
+
+.festival-row-season {
+	color: var(--bullet-soft-ink);
+	font-size: 0.92rem;
+	overflow-wrap: anywhere;
+}
+
+.festival-row-meta {
+	display: grid;
+	gap: 0.35rem;
+	min-width: 0;
+}
+
+.festival-row-dates {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.35rem 1rem;
+	font-size: 0.95rem;
+}
+
+.festival-registration-window {
+	font-size: 0.92rem;
+	color: var(--bullet-soft-ink);
+	overflow-wrap: break-word;
+}
+
+.festival-row-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.6rem;
+	padding-top: 0.75rem;
+	border-top: 1px solid rgba(31, 36, 49, 0.1);
+}
+
+.festival-window-editor {
+	display: grid;
+	gap: 0.75rem;
+	padding: 0.9rem;
+	border-radius: 10px;
+	border: 1px solid rgba(31, 36, 49, 0.12);
+	background: rgba(255, 255, 255, 0.65);
+	min-width: 0;
+}
+
+.festival-window-editor-fields {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+	gap: 0.75rem;
+}
+
+.festival-window-editor .field {
+	min-width: 0;
+}
+
+.festival-window-editor .field input {
+	width: 100%;
+	max-width: 100%;
+	min-width: 0;
+}
+
+.festival-window-editor-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.55rem;
 }
 
 .festival-classes-button {
@@ -1918,6 +2010,7 @@ form.shopify-integration-card {
 
 .festival-subtype-edit-actions {
 	display: flex;
+	flex-wrap: wrap;
 	gap: 0.5rem;
 }
 
@@ -2765,8 +2858,7 @@ form.shopify-integration-card {
 	}
 
 	.admin-card-grid,
-	.admin-user-row,
-	.festival-row {
+	.admin-user-row {
 		grid-template-columns: 1fr;
 	}
 
