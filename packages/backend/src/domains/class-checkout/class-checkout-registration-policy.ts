@@ -91,6 +91,13 @@ export async function resolveLineRegistrationPolicy(
 				"registration_not_purchasable",
 			);
 		}
+		if (existing?.state === "available_for_registration") {
+			throw new AppError(
+				"Performer already has an offered registration for this class.",
+				409,
+				"already_registered",
+			);
+		}
 	}
 
 	return {

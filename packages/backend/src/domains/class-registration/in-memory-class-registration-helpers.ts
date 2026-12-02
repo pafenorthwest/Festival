@@ -187,3 +187,58 @@ export function appendInMemoryTransition(
 	store.transitions.set(record.id, list);
 	return { ...entry };
 }
+
+export interface InMemoryRegistrationStoreSnapshot {
+	records: Map<string, ClassRegistrationRecord>;
+	transitions: Map<string, ClassRegistrationTransitionRecord[]>;
+	details: Map<string, ClassRegistrationDetailsRecord>;
+}
+
+export function snapshotInMemoryRegistrationStore(
+	store: InMemoryRegistrationStore,
+): InMemoryRegistrationStoreSnapshot {
+	return {
+		records: new Map(
+			[...store.records.entries()].map(([id, record]) => [id, { ...record }]),
+		),
+		transitions: new Map(
+			[...store.transitions.entries()].map(([id, list]) => [
+				id,
+				list.map((entry) => ({ ...entry, metadata: { ...entry.metadata } })),
+			]),
+		),
+		details: new Map(
+			[...store.details.entries()].map(([id, detail]) => [
+				id,
+				{
+					...detail,
+					repertoireJson: detail.repertoireJson.map((piece) => ({ ...piece })),
+				},
+			]),
+		),
+	};
+}
+
+export function restoreInMemoryRegistrationStore(
+	store: InMemoryRegistrationStore,
+	snapshot: InMemoryRegistrationStoreSnapshot,
+): void {
+	store.records.clear();
+	for (const [id, record] of snapshot.records) {
+		store.records.set(id, { ...record });
+	}
+	store.transitions.clear();
+	for (const [id, list] of snapshot.transitions) {
+		store.transitions.set(
+			id,
+			list.map((entry) => ({ ...entry, metadata: { ...entry.metadata } })),
+		);
+	}
+	store.details.clear();
+	for (const [id, detail] of snapshot.details) {
+		store.details.set(id, {
+			...detail,
+			repertoireJson: detail.repertoireJson.map((piece) => ({ ...piece })),
+		});
+	}
+}

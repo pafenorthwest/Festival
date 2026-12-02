@@ -159,15 +159,17 @@ async function preValidateInMemoryClassRegistrations(
 		const existingLineEnt = existingLineEntId
 			? state.classEntitlements.get(existingLineEntId)
 			: undefined;
-		if (
-			existingLineEnt &&
-			existingLineEnt.festivalId === item.festivalId &&
-			existingLineEnt.festivalClassId === item.festivalClassId &&
-			existingLineEnt.childId === item.childId &&
-			existingLineEnt.parentCustomerId === item.parentCustomerId
-		) {
-			resolvedRegistrationIds.push(explicitRegId);
-			continue;
+		if (existingLineEnt) {
+			if (
+				existingLineEnt.festivalId === item.festivalId &&
+				existingLineEnt.festivalClassId === item.festivalClassId &&
+				existingLineEnt.childId === item.childId &&
+				existingLineEnt.parentCustomerId === item.parentCustomerId
+			) {
+				resolvedRegistrationIds.push(explicitRegId);
+				continue;
+			}
+			return { conflictReason: "policy_mismatch", resolvedRegistrationIds };
 		}
 		if (explicitRegId) {
 			const reg = await classRegistrations.findById(orgId, explicitRegId);

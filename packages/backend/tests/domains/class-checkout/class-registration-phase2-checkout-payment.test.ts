@@ -522,5 +522,64 @@ describe("Phase 2: Class registration checkout & payment integration", () => {
 			).toBe("withdrawn");
 			expect(await f2.registeredCount(withCls.id)).toBe(0);
 		});
+
+		it("routes paid 2-line order to needs_review (policy_mismatch) when an existing line entitlement mismatches child/class/parent/festival", async () => {
+			const f = await createPhase2Fixture();
+			const c1 = await f.addClass({
+				displayName: "Line Conflict 1",
+				capacity: 4,
+				price: "50.00",
+			});
+			const c2 = await f.addClass({
+				displayName: "Line Conflict 2",
+				capacity: 4,
+				price: "60.00",
+			});
+			const { intent } = await f.startAndGetIntent([
+				f.makeLine(c1),
+				f.makeLine(c2),
+			]);
+
+			const orderGid = "gid://shopify/Order/7004";
+			const conflictingLineGid = "gid://shopify/LineItem/7004-1";
+			const preExisting = await f.commerce.createClassEntitlement({
+				organizationId: f.organization.id,
+				festivalId: f.festival.id,
+				festivalClassId: c2.id,
+				parentCustomerId: f.customer.id,
+				childId: "different-child-id",
+				checkoutIntentId: "other-intent-id",
+				shopifyOrderGid: "gid://shopify/Order/other-7004",
+				shopifyOrderLineGid: conflictingLineGid,
+				paidAmountCents: 6000,
+				paidCurrencyCode: "USD",
+				status: "confirmed",
+			});
+
+			expect(
+				await f.deliverPaidOrder({
+					intent,
+					orderGid,
+					webhookId: "wh-line-ent-mismatch-1",
+				}),
+			).toBe("processed");
+
+			expect(await f.getDecision(orderGid)).toMatchObject({
+				status: "needs_review",
+				reasonCode: "policy_mismatch",
+			});
+			const projections = await f.commerce.listOrderProjectionsByGids(
+				f.organization.id,
+				[orderGid],
+			);
+			expect(projections).toHaveLength(1);
+			expect(projections[0]?.fullyPaidAtIso).toBeTruthy();
+			const entitlements = await f.commerce.listClassEntitlements({
+				organizationId: f.organization.id,
+			});
+			expect(entitlements.map((e) => e.id)).toEqual([preExisting.id]);
+			expect(await f.registeredCount(c1.id)).toBe(0);
+			expect(await f.registeredCount(c2.id)).toBe(0);
+		});
 	});
 });

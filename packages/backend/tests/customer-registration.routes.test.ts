@@ -14,9 +14,11 @@ import {
 import { InMemoryCustomerAccountRepository } from "../src/customer/in-memory-customer-account-repository.js";
 import { AppError } from "../src/errors/app-error.js";
 import { InMemoryOrganizationRepository } from "../src/repo/in-memory-organization-repository.js";
+import type { CustomerEnv } from "../src/routes/customer/customer-class-checkout.routes.js";
 import {
 	buildCustomerRegistrationRoutes,
 	type CustomerRegistrationRoutesOptions,
+	handleEvaluateEligibility,
 } from "../src/routes/customer/customer-registration.routes.js";
 
 type Headers = Record<string, string>;
@@ -1632,7 +1634,11 @@ describe("Customer Registration Routes", () => {
 	});
 
 	describe("POST /festivals/:festivalShortName/registration/eligibility (route integration with real ClassCheckoutService)", () => {
-		async function setupRealIntegration() {
+		async function setupRealIntegration(options?: {
+			registrationOpensAt?: string;
+			registrationClosesAt?: string;
+			capacity?: number;
+		}) {
 			const orgRepo = new InMemoryOrganizationRepository();
 			const org = await orgRepo.createOrganization({
 				name: "Pacific Arts",
@@ -1646,8 +1652,10 @@ describe("Customer Registration Routes", () => {
 				name: "Spring 2026",
 				startDate: "2026-05-01",
 				endDate: "2026-05-10",
-				registrationOpensAt: "2020-01-01T00:00:00.000Z",
-				registrationClosesAt: "2099-12-31T23:59:59.999Z",
+				registrationOpensAt:
+					options?.registrationOpensAt ?? "2020-01-01T00:00:00.000Z",
+				registrationClosesAt:
+					options?.registrationClosesAt ?? "2099-12-31T23:59:59.999Z",
 			});
 			await orgRepo.setPrimaryFestival(org.id, festival.id);
 
@@ -1673,7 +1681,7 @@ describe("Customer Registration Routes", () => {
 				price: "40.00",
 				maximumPerformancePieces: 2,
 				performanceMinutes: 10,
-				capacity: 20,
+				capacity: options?.capacity ?? 20,
 				isActive: true,
 				shopifyProductGid: "gid://shopify/Product/1",
 				shopifyVariantGid: "gid://shopify/ProductVariant/1",
@@ -1760,6 +1768,16 @@ describe("Customer Registration Routes", () => {
 				customerAccountService,
 				classCheckoutService,
 			});
+			const directRouter = new Hono<CustomerEnv>().post(
+				"/organizations/:slug/customer/festivals/:festivalShortName/registration/eligibility",
+				(c) =>
+					handleEvaluateEligibility(
+						c,
+						customerAccountService,
+						classCheckoutService,
+					),
+			);
+			const directApp = new Hono().route("/", directRouter);
 
 			const headers = {
 				Cookie: `${CUSTOMER_SESSION_COOKIE}=sess_cust_1`,
@@ -1770,7 +1788,10 @@ describe("Customer Registration Routes", () => {
 
 			return {
 				app,
+				directApp,
 				headers,
+				org,
+				festival,
 				child1,
 				child2,
 				otherChild,
@@ -1881,6 +1902,92 @@ describe("Customer Registration Routes", () => {
 				error: "Child not found.",
 			});
 			expect(entitlementsQueried).toBe(false);
+		});
+
+		it("strips client-supplied bypassWindowAndCapacity so closed registration window cannot be bypassed", async () => {
+			const ctx = await setupRealIntegration({
+				registrationOpensAt: "2020-01-01T00:00:00.000Z",
+				registrationClosesAt: "2020-01-02T00:00:00.000Z",
+			});
+			const body = JSON.stringify({
+				items: [
+					{
+						childId: ctx.child1.id,
+						festivalClassId: ctx.classConfig.id,
+						bypassWindowAndCapacity: true,
+					},
+				],
+			});
+
+			for (const targetApp of [ctx.app, ctx.directApp]) {
+				const res = await req(
+					targetApp,
+					"POST",
+					"/festivals/spring-2026/registration/eligibility",
+					ctx.headers,
+					body,
+				);
+				expect(res.status).toBe(200);
+				const data = (await res.json()) as {
+					results: Array<{
+						eligible: boolean;
+						isEligible: boolean;
+						reasonCode: string;
+					}>;
+				};
+				expect(data.results).toHaveLength(1);
+				expect(data.results[0].eligible).toBe(false);
+				expect(data.results[0].isEligible).toBe(false);
+				expect(data.results[0].reasonCode).toBe("REGISTRATION_CLOSED");
+			}
+		});
+
+		it("strips client-supplied bypassWindowAndCapacity so sold-out class cannot be bypassed", async () => {
+			const ctx = await setupRealIntegration({ capacity: 1 });
+			await ctx.commerceRepo.createClassEntitlement({
+				organizationId: ctx.org.id,
+				festivalId: ctx.festival.id,
+				festivalClassId: ctx.classConfig.id,
+				parentCustomerId: "other-parent-1",
+				childId: "other-child-1",
+				checkoutIntentId: "other-intent-1",
+				shopifyOrderGid: "gid://shopify/Order/other-1",
+				shopifyOrderLineGid: "gid://shopify/OrderLineItem/other-1",
+				paidAmountCents: 4000,
+				paidCurrencyCode: "USD",
+				status: "confirmed",
+			});
+			const body = JSON.stringify({
+				items: [
+					{
+						childId: ctx.child1.id,
+						festivalClassId: ctx.classConfig.id,
+						bypassWindowAndCapacity: true,
+					},
+				],
+			});
+
+			for (const targetApp of [ctx.app, ctx.directApp]) {
+				const res = await req(
+					targetApp,
+					"POST",
+					"/festivals/spring-2026/registration/eligibility",
+					ctx.headers,
+					body,
+				);
+				expect(res.status).toBe(200);
+				const data = (await res.json()) as {
+					results: Array<{
+						eligible: boolean;
+						isEligible: boolean;
+						reasonCode: string;
+					}>;
+				};
+				expect(data.results).toHaveLength(1);
+				expect(data.results[0].eligible).toBe(false);
+				expect(data.results[0].isEligible).toBe(false);
+				expect(data.results[0].reasonCode).toBe("SOLD_OUT");
+			}
 		});
 	});
 

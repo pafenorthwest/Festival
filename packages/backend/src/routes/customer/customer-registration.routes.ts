@@ -275,7 +275,12 @@ function parseEligibilityPayload(raw: unknown): {
 				!isNonEmptyStr((i as { festivalClassId?: unknown }).festivalClassId),
 		);
 	if (invalid) throw new AppError("Eligibility request is invalid.", 400);
-	return { items: items as ProposedPurchaseLineItem[] };
+	const sanitizedItems: ProposedPurchaseLineItem[] = (
+		items as ProposedPurchaseLineItem[]
+	).map(({ bypassWindowAndCapacity: _bypassWindowAndCapacity, ...item }) => {
+		return item;
+	});
+	return { items: sanitizedItems };
 }
 
 export async function handleEvaluateEligibility(

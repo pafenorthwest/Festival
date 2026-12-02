@@ -1,5 +1,6 @@
 import type { CreateClassEntitlementInput } from "@festival/common";
 import type { CheckoutRepository } from "../checkout/checkout-repository.js";
+import type { ClassRegistrationRepository } from "../domains/class-registration/index.js";
 import type { InMemoryCommerceState } from "./in-memory-commerce-deliveries.js";
 import type { MembershipCommerceRepository } from "./membership-commerce-repository.js";
 
@@ -17,6 +18,11 @@ interface RegistrationMetadataEntitlementLinkRollback {
 	): void;
 }
 
+interface ClassRegistrationStateRollback {
+	snapshotState(): unknown;
+	restoreState(snapshot: unknown): void;
+}
+
 function supportsLinkRollback(
 	checkout: CheckoutRepository | undefined,
 ): checkout is CheckoutRepository &
@@ -27,6 +33,16 @@ function supportsLinkRollback(
 	return (
 		typeof c?.snapshotRegistrationMetadataEntitlementLinks === "function" &&
 		typeof c.restoreRegistrationMetadataEntitlementLinks === "function"
+	);
+}
+
+function supportsClassRegistrationRollback(
+	repo: ClassRegistrationRepository | undefined,
+): repo is ClassRegistrationRepository & ClassRegistrationStateRollback {
+	const c = repo as Partial<ClassRegistrationStateRollback> | undefined;
+	return (
+		typeof c?.snapshotState === "function" &&
+		typeof c.restoreState === "function"
 	);
 }
 
@@ -72,6 +88,11 @@ export function captureInMemoryFinalizationSnapshot(
 	const linkRollback = supportsLinkRollback(state.checkout)
 		? state.checkout
 		: undefined;
+	const registrationRollback =
+		classInputs.length > 0 &&
+		supportsClassRegistrationRollback(state.classRegistrations)
+			? state.classRegistrations
+			: undefined;
 	const delivery = state.deliveries.get(input.deliveryId);
 	return {
 		...captureClassInputSnapshots(state, classInputs),
@@ -82,6 +103,8 @@ export function captureInMemoryFinalizationSnapshot(
 				ci.checkoutIntentLineId ? [ci.checkoutIntentLineId] : [],
 			),
 		}),
+		registrationRollback,
+		registrationSnap: registrationRollback?.snapshotState(),
 		proj: {
 			key: orderKey,
 			had: state.projections.has(orderKey),
@@ -137,6 +160,9 @@ export function restoreInMemoryFinalizationSnapshot(
 		snap.linkRollback?.restoreRegistrationMetadataEntitlementLinks(
 			snap.linkSnap,
 		);
+	if (snap.registrationSnap !== undefined) {
+		snap.registrationRollback?.restoreState(snap.registrationSnap);
+	}
 	restoreMapEntry(state.projections, snap.proj);
 	restoreMapEntry(state.decisions, snap.dec);
 	restoreMapEntry(state.decisionsByCheckoutIntent, snap.chkDec);

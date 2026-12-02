@@ -15,8 +15,11 @@ import {
 	type InMemoryClassConfig,
 	type InMemoryClassRegistrationRepositoryOptions,
 	type InMemoryLockRunner,
+	type InMemoryRegistrationStoreSnapshot,
 	requireInMemoryRecord,
+	restoreInMemoryRegistrationStore,
 	saveInMemoryDetails,
+	snapshotInMemoryRegistrationStore,
 } from "./in-memory-class-registration-helpers.js";
 import {
 	assertInMemoryNoDuplicate,
@@ -89,6 +92,14 @@ export class InMemoryClassRegistrationRepository
 	setBlockingCheckout(registrationId: string, blocked: boolean): void {
 		if (blocked) this.store.blockingCheckouts.add(registrationId);
 		else this.store.blockingCheckouts.delete(registrationId);
+	}
+
+	snapshotState(): InMemoryRegistrationStoreSnapshot {
+		return snapshotInMemoryRegistrationStore(this.store);
+	}
+
+	restoreState(snapshot: InMemoryRegistrationStoreSnapshot): void {
+		restoreInMemoryRegistrationStore(this.store, snapshot);
 	}
 
 	async ensureReady(): Promise<void> {}
