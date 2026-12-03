@@ -37,6 +37,8 @@ export interface SubtypeDependencyDescriptor {
 	maximumAge?: number;
 	classSubtypeId?: string;
 	festivalClassId?: string;
+	matchingClassIds?: string[];
+	matchingClassNames?: string[];
 	satisfiedBy?: "entitlement" | "proposed_item";
 	sourceFestivalClassId?: string;
 	sourceLineItemId?: string;
@@ -244,6 +246,18 @@ function buildDependencyDescriptor(
 	ctx: EvaluationContext,
 ): SubtypeDependencyDescriptor {
 	const requiredSubtype = ctx.subtypesMap.get(requiredSubtypeId);
+	const matchingClasses: FestivalClassConfiguration[] = [];
+	for (const candidate of ctx.classesMap.values()) {
+		if (
+			candidate.isActive &&
+			candidate.organizationId === ctx.organizationId &&
+			candidate.festivalId === ctx.festivalId &&
+			candidate.classSubtypeId === requiredSubtypeId &&
+			matchesDivisionAndAge(candidate, targetClass)
+		) {
+			matchingClasses.push(candidate);
+		}
+	}
 	return {
 		requiredSubtypeId,
 		requiredSubtypeName: requiredSubtype?.displayName,
@@ -252,6 +266,12 @@ function buildDependencyDescriptor(
 		maximumAge: targetClass.maximumAge,
 		classSubtypeId: targetClass.classSubtypeId,
 		festivalClassId: targetClass.id,
+		...(matchingClasses.length > 0
+			? {
+					matchingClassIds: matchingClasses.map((c) => c.id),
+					matchingClassNames: matchingClasses.map((c) => c.displayName),
+				}
+			: {}),
 	};
 }
 

@@ -11,8 +11,8 @@ import type { FestivalAppController } from "../app/useFestivalAppController.js";
 import { AccessDeniedPanel } from "../components/AccessDeniedPanel.js";
 import { Button } from "../components/Button.js";
 import { FestivalClassModal } from "../components/FestivalClassModal.js";
+import { FestivalClassRegistrationsModal } from "../components/FestivalClassRegistrationsModal.js";
 import { FestivalClassTable } from "../components/FestivalClassTable.js";
-import { FestivalClassWaitlistModal } from "../components/FestivalClassWaitlistModal.js";
 import {
 	createFestivalClass,
 	getAdminFestival,
@@ -263,7 +263,7 @@ export function FestivalAdminClassesPage(props: {
 						onClose={s.closeModal}
 					/>
 
-					<FestivalClassWaitlistModal
+					<FestivalClassRegistrationsModal
 						isOpen={Boolean(waitlistClass())}
 						slug={props.slug}
 						festivalSlug={props.festivalSlug}

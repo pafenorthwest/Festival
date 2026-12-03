@@ -64,6 +64,7 @@ export interface AddToCartActionContext {
 	setAllowLeave: (val: boolean) => void;
 	clearForm: () => void;
 	isRegistrationBlocked?: () => boolean;
+	completingOfferRegistrationId?: () => string | undefined;
 }
 
 export function createAddToCartHandler(ctx: AddToCartActionContext) {
@@ -72,6 +73,7 @@ export function createAddToCartHandler(ctx: AddToCartActionContext) {
 		ctx.setCapacityChanged(false);
 		const cls = ctx.selectedClass();
 		const child = ctx.selectedChild();
+		const offerRegistrationId = ctx.completingOfferRegistrationId?.();
 		if (
 			!cls ||
 			!child ||
@@ -80,7 +82,7 @@ export function createAddToCartHandler(ctx: AddToCartActionContext) {
 			ctx.isAdding() ||
 			ctx.isRegistrationBlocked?.() ||
 			Boolean(ctx.cart.checkoutSubmission()) ||
-			ctx.isPurchased(cls.id) ||
+			(!offerRegistrationId && ctx.isPurchased(cls.id)) ||
 			ctx.cart.hasItem(child.id, cls.id)
 		) {
 			return;
@@ -98,6 +100,7 @@ export function createAddToCartHandler(ctx: AddToCartActionContext) {
 				ctx.selectedAccompanist(),
 				ctx.pieces(),
 				ctx.selectedInstrument(),
+				offerRegistrationId,
 			);
 			const candidate = {
 				...cartItemsToLineItemInputs([{ ...input, lineId: "candidate" }])[0],

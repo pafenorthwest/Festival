@@ -3,6 +3,7 @@ export const ORGANIZATION_ROLES = [
 	"Division Chair",
 	"Music Reviewer",
 	"Concert Chair",
+	"Registrar",
 	"Read Only",
 ] as const;
 

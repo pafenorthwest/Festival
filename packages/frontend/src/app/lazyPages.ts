@@ -197,6 +197,11 @@ export const PublicDirectoryPage = lazyPage(() =>
 		default: module.PublicDirectoryPage,
 	})),
 );
+export const RegistrarLookupPage = lazyPage(() =>
+	import("../pages/RegistrarLookupPage.js").then((module) => ({
+		default: module.RegistrarLookupPage,
+	})),
+);
 export const VolunteerRolesPage = lazyPage(() =>
 	import("../pages/VolunteerRolesPage.js").then((module) => ({
 		default: module.VolunteerRolesPage,
@@ -222,6 +227,7 @@ export const routePages = {
 	"festival-volunteers": FestivalVolunteersPage,
 	"festival-admin": FestivalAdminDashboardPage,
 	"festival-admin-classes": FestivalAdminClassesPage,
+	"festival-registrar-lookup": RegistrarLookupPage,
 	"org-membership": MembershipPage,
 	"org-accompanist-membership": AccompanistMembershipPage,
 	"org-customer-account-legacy": LegacyCustomerAccountRedirect,

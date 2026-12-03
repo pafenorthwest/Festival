@@ -48,6 +48,7 @@ mock.module("@solidjs/router", () => ({
 	useBeforeLeave: (handler: typeof beforeLeave) => {
 		beforeLeave = handler;
 	},
+	useSearchParams: () => [{}, () => {}],
 }));
 mock.module("../../src/domains/customer/CustomerIdentityContext.js", () => ({
 	useCustomerIdentity: () => ({

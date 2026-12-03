@@ -13,6 +13,10 @@ import {
 	buildAdminOrgCoreRoutes,
 } from "./admin-org/admin-org.routes.js";
 import {
+	ADMIN_CLASS_REGISTRATIONS_ROUTE_SECURITY,
+	buildAdminClassRegistrationsRoutes,
+} from "./admin-registration/admin-class-registrations.routes.js";
+import {
 	ADMIN_REGISTRATION_ACTIONS_ROUTE_SECURITY,
 	buildAdminRegistrationActionsRoutes,
 } from "./admin-registration/admin-registration.routes.js";
@@ -24,6 +28,10 @@ import {
 	ADMIN_WAITLIST_ROUTE_SECURITY,
 	buildAdminWaitlistRoutes,
 } from "./admin-registration/admin-waitlist.routes.js";
+import {
+	buildRegistrarLookupRoutes,
+	REGISTRAR_LOOKUP_ROUTE_SECURITY,
+} from "./admin-registration/registrar-lookup.routes.js";
 import {
 	buildCatalogRoutes,
 	CATALOG_ROUTE_SECURITY,
@@ -273,6 +281,8 @@ export function buildDirectoryGroupRoutes(options: ApiRouterOptions) {
 
 export const REGISTRATION_GROUP_ROUTE_SECURITY = [
 	...ADMIN_REGISTRATION_ACTIONS_ROUTE_SECURITY,
+	...ADMIN_CLASS_REGISTRATIONS_ROUTE_SECURITY,
+	...REGISTRAR_LOOKUP_ROUTE_SECURITY,
 	...ADMIN_WAITLIST_ROUTE_SECURITY,
 	...withRouteSecurity(
 		"/organizations/:slug/customer",
@@ -305,6 +315,20 @@ export function buildRegistrationGroupRoutes(options: ApiRouterOptions) {
 				authVerifier,
 				classRegistrationService,
 				registrationChangeRepository,
+			}),
+		)
+		.route(
+			"/",
+			buildAdminClassRegistrationsRoutes({
+				organizationService,
+				authVerifier,
+			}),
+		)
+		.route(
+			"/",
+			buildRegistrarLookupRoutes({
+				organizationService,
+				authVerifier,
 			}),
 		)
 		.route(

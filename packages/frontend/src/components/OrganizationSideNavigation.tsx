@@ -2,6 +2,7 @@ import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import type { FestivalAppController } from "../app/useFestivalAppController.js";
 import {
 	type AppRoute,
+	buildFestivalRegistrarLookupPath,
 	buildFestivalRegistrationPath,
 	buildFestivalVolunteersPath,
 	buildOrgCustomerAccountAvailabilityPath,
@@ -89,6 +90,14 @@ export function OrganizationSideNavigation(props: {
 				href: buildFestivalVolunteersPath(props.slug, selectedFestival),
 				active: props.currentRoute?.kind === "festival-volunteers",
 			});
+			if (props.app.canAccessRegistrarLookup?.()) {
+				links.push({
+					label: "Registrar Lookup",
+					icon: "search",
+					href: buildFestivalRegistrarLookupPath(props.slug, selectedFestival),
+					active: props.currentRoute?.kind === "festival-registrar-lookup",
+				});
+			}
 		}
 		return links;
 	};

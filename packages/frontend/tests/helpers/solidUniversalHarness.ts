@@ -214,6 +214,7 @@ mock.module("safe-res-test-router", () => ({
 	}),
 	useParams: () => paramsProxy,
 	useBeforeLeave: () => undefined,
+	useSearchParams: () => [{}, () => undefined],
 }));
 mock.module("safe-res-test-auth", () => ({
 	...realAuth,

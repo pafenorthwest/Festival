@@ -195,3 +195,11 @@ export function buildRegistrationWindowPayload(
 		},
 	};
 }
+
+export function extractApiErrorStatus(reason: unknown): number | undefined {
+	if (typeof reason === "object" && reason !== null && "status" in reason) {
+		const status = (reason as { status?: unknown }).status;
+		return typeof status === "number" ? status : undefined;
+	}
+	return undefined;
+}

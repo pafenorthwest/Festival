@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
+	type AdminBlockingDraftDto,
 	AppError,
 	type FestivalClassCapacityAuditRecord,
 	type FestivalClassConfiguration,
@@ -323,4 +324,100 @@ export async function queryCapacityAuditsList(
 		[organizationId, festivalClassId],
 	)) as FestivalClassCapacityAuditRow[];
 	return rows.map(mapFestivalClassCapacityAudit);
+}
+
+interface BlockingDraftRow {
+	id: string;
+	festival_id: string;
+	festival_short_name: string;
+	festival_name: string;
+	festival_class_id: string;
+	class_name: string;
+	child_id: string;
+	child_name: string;
+	parent_customer_id: string;
+	parent_name: string | null;
+	parent_email: string | null;
+	has_blocking_checkout: boolean;
+	created_at: string | Date;
+	updated_at: string | Date;
+}
+
+function toIsoString(value: string | Date): string {
+	return value instanceof Date ? value.toISOString() : String(value);
+}
+
+export async function queryBlockingDraftsForSubtype(
+	runner: SqlRunner,
+	schema: string,
+	organizationId: string,
+	subtypeId: string,
+): Promise<AdminBlockingDraftDto[]> {
+	const rows = (await runner.unsafe(
+		`SELECT r.id,
+				r.festival_id,
+				f.short_name AS festival_short_name,
+				f.name AS festival_name,
+				r.festival_class_id,
+				c.display_name AS class_name,
+				r.child_id,
+				ch.display_name AS child_name,
+				r.parent_customer_id,
+				p.name AS parent_name,
+				p.email AS parent_email,
+				EXISTS (
+					SELECT 1
+					FROM ${schema}.checkout_intents ci
+					WHERE ci.organization_id = r.organization_id
+					  AND (
+						(r.checkout_intent_id IS NOT NULL AND ci.id = r.checkout_intent_id)
+						OR EXISTS (
+							SELECT 1
+							FROM ${schema}.checkout_intent_lines cil
+							WHERE cil.checkout_intent_id = ci.id
+							  AND cil.class_registration_id = r.id
+						)
+					  )
+					  AND (
+						ci.status = 'needs_review'
+						OR (ci.status IN ('creating', 'ready', 'checkout_started') AND ci.expires_at > NOW())
+					  )
+				) AS has_blocking_checkout,
+				r.created_at,
+				r.updated_at
+		 FROM ${schema}.class_registrations r
+		 INNER JOIN ${schema}.festival_class_configurations c
+		   ON c.id = r.festival_class_id
+		  AND c.organization_id = r.organization_id
+		 INNER JOIN ${schema}.festivals f
+		   ON f.id = r.festival_id
+		  AND f.organization_id = r.organization_id
+		 INNER JOIN ${schema}.festival_children ch
+		   ON ch.id = r.child_id
+		  AND ch.organization_id = r.organization_id
+		 INNER JOIN ${schema}.festival_customers p
+		   ON p.id = r.parent_customer_id
+		  AND p.organization_id = r.organization_id
+		 WHERE r.organization_id = $1
+		   AND c.class_subtype_id = $2
+		   AND r.state = 'draft'
+		 ORDER BY f.short_name ASC, c.display_name ASC, r.created_at ASC, r.id ASC`,
+		[organizationId, subtypeId],
+	)) as BlockingDraftRow[];
+	return rows.map((row) => ({
+		id: row.id,
+		festivalId: row.festival_id,
+		festivalShortName: row.festival_short_name,
+		festivalName: row.festival_name,
+		festivalClassId: row.festival_class_id,
+		className: row.class_name,
+		childId: row.child_id,
+		childName: row.child_name,
+		parentCustomerId: row.parent_customer_id,
+		parentName: row.parent_name?.trim() || row.parent_email || "Parent",
+		parentEmail: row.parent_email,
+		hasBlockingCheckout: Boolean(row.has_blocking_checkout),
+		createdAt: toIsoString(row.created_at),
+		updatedAt: toIsoString(row.updated_at),
+	}));
 }

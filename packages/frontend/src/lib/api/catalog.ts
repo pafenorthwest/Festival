@@ -1,5 +1,6 @@
 import type {
 	AddRepertoireCatalogWorkInput,
+	AdminBlockingDraftDto,
 	CanonicalWork,
 	CreateFestivalClassInput,
 	CreateRoomInput,
@@ -30,6 +31,7 @@ import {
 
 export type {
 	AddRepertoireCatalogWorkInput,
+	AdminBlockingDraftDto,
 	CanonicalContributor,
 	CanonicalWork,
 	CreateFestivalClassInput,
@@ -190,6 +192,7 @@ export function createFestivalClassSubtype(
 	festivalSlug: string,
 	displayName: string,
 	requiredSubtypeId?: string | null,
+	collaborative?: boolean,
 ): Promise<{ value: RegistrationCatalogValue }> {
 	const endpoint = catalogOrg({ idToken }).admin.festivals[
 		":festivalShortName"
@@ -200,6 +203,7 @@ export function createFestivalClassSubtype(
 		...(requiredSubtypeId !== undefined
 			? { requiredSubtypeId: requiredSubtypeId || null }
 			: {}),
+		...(collaborative !== undefined ? { collaborative } : {}),
 	};
 	return rpcCall(endpoint.$post({ param, json }), endpoint.$path({ param }));
 }
@@ -212,6 +216,7 @@ export function updateAdminClassSubtype(
 		displayName?: string;
 		isActive?: boolean;
 		requiredSubtypeId?: string | null;
+		collaborative?: boolean;
 	},
 ): Promise<{ value: RegistrationCatalogValue }> {
 	const endpoint = catalogOrg({ idToken }).admin["class-subtypes"][":id"];
@@ -219,6 +224,20 @@ export function updateAdminClassSubtype(
 	return rpcCall(
 		endpoint.$post({ param, json: input }),
 		endpoint.$path({ param }),
+	);
+}
+
+export async function listClassSubtypeBlockingDrafts(
+	slug: string,
+	subtypeId: string,
+	idToken?: string,
+): Promise<{ blockingDrafts: AdminBlockingDraftDto[] }> {
+	const token = await resolveAuthToken(idToken);
+	const fullPath = `${apiPrefix(true)}/organizations/${encodeURIComponent(slug)}/admin/class-subtypes/${encodeURIComponent(subtypeId)}/blocking-drafts`;
+	const fetchFn = createRpcFetch({ idToken: token });
+	return rpcCall<{ blockingDrafts: AdminBlockingDraftDto[] }>(
+		fetchFn(fullPath, { method: "GET" }),
+		fullPath,
 	);
 }
 

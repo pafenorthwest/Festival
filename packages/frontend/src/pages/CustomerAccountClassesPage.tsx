@@ -9,23 +9,40 @@ import {
 } from "solid-js";
 import type { FestivalAppController } from "../app/useFestivalAppController.js";
 import { Button } from "../components/Button.js";
+import { ConfirmActionDialog } from "../components/ConfirmActionDialog.js";
 import { CUSTOMER_HELP_TEXT, HelpTooltip } from "../components/HelpTooltip.js";
 import { useOptionalCustomerIdentity } from "../domains/customer/CustomerIdentityContext.js";
-import type { CustomerClassRegistrationItem } from "../lib/api.js";
 import {
+	discardCustomerClassRegistration,
 	getPublicDivisions,
 	getPublicOrganizationLanding,
 	listCustomerClassRegistrations,
+	withdrawCustomerClassRegistration,
 } from "../lib/api.js";
 import { CustomerAccountPageLayout } from "./CustomerAccountPageLayout.js";
 import { PurchasedRegistrationEditHelp } from "./PurchasedRegistrationEditHelp.js";
 import { PurchasedRegistrationEditor } from "./PurchasedRegistrationEditor.js";
 import {
+	buildCompleteOfferHref,
+	buildRegistrationActionCopy,
+	buildResumeDraftHref,
+	canDiscardRegistration,
 	canEditPurchasedRegistration,
+	canWithdrawRegistration,
 	formatPurchasedCutoff,
+	getRegistrationCanonicalState,
+	getRegistrationId,
 	groupPurchasedRegistrations,
+	hasBlockingCheckout,
+	isVisibleFamilyRegistration,
 	purchasedRegistrationReadOnlyReason,
+	type RegistrationLifecycleItem,
 } from "./PurchasedRegistrationHelpers.js";
+
+type PendingLifecycleAction = {
+	action: "withdraw" | "discard";
+	registration: RegistrationLifecycleItem;
+};
 
 function formatPaidAt(paidAtIso: string | null): string {
 	if (!paidAtIso) return "Payment date unavailable";
@@ -38,8 +55,199 @@ function formatPaidAt(paidAtIso: string | null): string {
 		timeZoneName: "short",
 	});
 }
+
 function pieceDuration(seconds: number): string {
 	return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
+function RegistrationStatusBadge(props: {
+	registration: RegistrationLifecycleItem;
+}) {
+	const state = () => getRegistrationCanonicalState(props.registration);
+	return (
+		<>
+			<Show when={state() === "registered"}>
+				<span class="badge badge-success" data-testid="placed-confirmed-badge">
+					Placed / Confirmed
+				</span>
+			</Show>
+			<Show when={state() === "waitlist"}>
+				<Show
+					when={props.registration.paidAtIso}
+					fallback={
+						<span class="badge badge-neutral" data-testid="waitlist-badge">
+							Waitlist
+						</span>
+					}
+				>
+					<span class="inline-help-row">
+						<span
+							class="badge badge-neutral"
+							data-testid="paid-waitlisted-badge"
+						>
+							Waitlisted (Paid)
+						</span>
+						<HelpTooltip
+							id={`paid-waitlisted-help-${props.registration.entitlement.id}`}
+							label="About Waitlisted (Paid) status"
+							text={CUSTOMER_HELP_TEXT.paidWaitlist}
+						/>
+					</span>
+				</Show>
+			</Show>
+			<Show when={state() === "available_for_registration"}>
+				<span
+					class="badge badge-warning"
+					data-testid="available-for-registration-badge"
+				>
+					Available for registration
+				</span>
+			</Show>
+			<Show when={state() === "withdrawn"}>
+				<span class="badge badge-inactive" data-testid="withdrawn-badge">
+					Withdrawn
+				</span>
+			</Show>
+			<Show when={state() === "draft"}>
+				<span class="badge badge-neutral" data-testid="draft-badge">
+					Draft
+				</span>
+			</Show>
+		</>
+	);
+}
+
+function RegistrationRowActions(props: {
+	slug: string;
+	registration: RegistrationLifecycleItem;
+	festivalShortName: string;
+	canEdit: boolean;
+	nowMs: number;
+	orgTimezone?: string;
+	onSelect: (id: string) => void;
+	onAction: (
+		action: "withdraw" | "discard",
+		reg: RegistrationLifecycleItem,
+	) => void;
+}) {
+	const state = () => getRegistrationCanonicalState(props.registration);
+	const regId = () => getRegistrationId(props.registration);
+	const blocked = () => hasBlockingCheckout(props.registration);
+	const lifecycleAction = (): "withdraw" | "discard" | null =>
+		canWithdrawRegistration(props.registration)
+			? "withdraw"
+			: canDiscardRegistration(props.registration)
+				? "discard"
+				: null;
+
+	return (
+		<div class="registration-row-actions">
+			<Show
+				when={
+					state() === "available_for_registration" && props.festivalShortName
+				}
+			>
+				<a
+					class="button"
+					data-testid="complete-registration-link"
+					href={buildCompleteOfferHref(
+						props.slug,
+						props.festivalShortName,
+						props.registration.entitlement.festivalClassId,
+						regId(),
+					)}
+				>
+					Complete registration
+				</a>
+			</Show>
+			<Show when={state() === "draft" && props.festivalShortName}>
+				<a
+					class="button secondary-button"
+					data-testid="resume-draft-link"
+					href={buildResumeDraftHref(
+						props.slug,
+						props.festivalShortName,
+						props.registration.entitlement.festivalClassId,
+					)}
+				>
+					Resume
+				</a>
+			</Show>
+			<Show when={state() !== "draft"}>
+				<Show
+					when={props.canEdit}
+					fallback={
+						<>
+							<Button
+								type="button"
+								variant="secondary"
+								onClick={() => props.onSelect(regId())}
+							>
+								View details
+							</Button>
+							<span class="muted small-copy">
+								{purchasedRegistrationReadOnlyReason(
+									props.registration,
+									props.nowMs,
+								)}
+							</span>
+						</>
+					}
+				>
+					<div class="registration-edit-action">
+						<Button
+							type="button"
+							variant="secondary"
+							onClick={() => props.onSelect(regId())}
+						>
+							Edit
+						</Button>
+						<Show when={state() === "registered"}>
+							<PurchasedRegistrationEditHelp
+								id={`registration-${props.registration.entitlement.id}-edit-help`}
+							/>
+						</Show>
+					</div>
+					<Show when={state() === "registered"}>
+						<span class="muted small-copy">
+							Edits close{" "}
+							{formatPurchasedCutoff(
+								props.registration.metadataEditCutoffIso,
+								props.orgTimezone,
+							)}
+						</span>
+					</Show>
+				</Show>
+			</Show>
+			<Show when={lifecycleAction()}>
+				{(action) => (
+					<>
+						<Button
+							type="button"
+							variant="secondary"
+							disabled={blocked()}
+							data-testid={
+								action() === "discard"
+									? "discard-draft-button"
+									: "withdraw-registration-button"
+							}
+							onClick={() => props.onAction(action(), props.registration)}
+						>
+							{action() === "discard" ? "Discard draft" : "Withdraw"}
+						</Button>
+						<Show when={blocked()}>
+							<span class="muted small-copy">
+								{
+									buildRegistrationActionCopy(action(), props.registration)
+										.blockingMessage
+								}
+							</span>
+						</Show>
+					</>
+				)}
+			</Show>
+		</div>
+	);
 }
 
 export function CustomerAccountClassesPage(props: {
@@ -48,69 +256,72 @@ export function CustomerAccountClassesPage(props: {
 }) {
 	const customerIdentity = useOptionalCustomerIdentity();
 	const [registrations, setRegistrations] = createSignal<
-		CustomerClassRegistrationItem[]
+		RegistrationLifecycleItem[]
 	>([]);
 	const [festivals, setFestivals] = createSignal<FestivalSummary[]>([]);
 	const [divisions, setDivisions] = createSignal(new Map<string, string>());
 	const [festivalFilter, setFestivalFilter] = createSignal("");
 	const [selectedId, setSelectedId] = createSignal("");
+	const [pendingAction, setPendingAction] =
+		createSignal<PendingLifecycleAction | null>(null);
+	const [actionBusy, setActionBusy] = createSignal(false);
+	const [actionError, setActionError] = createSignal("");
 	const [loading, setLoading] = createSignal(true);
 	const [error, setError] = createSignal("");
 	const [contextError, setContextError] = createSignal("");
 	const [notice, setNotice] = createSignal("");
 	const [now, setNow] = createSignal(Date.now());
+
 	const festivalById = createMemo(
-		() => new Map(festivals().map((festival) => [festival.id, festival])),
+		() => new Map(festivals().map((f) => [f.id, f])),
 	);
 	const festivalChoices = createMemo(() => [
-		...new Set(
-			registrations().map(
-				(registration) => registration.entitlement.festivalId,
-			),
-		),
+		...new Set(registrations().map((reg) => reg.entitlement.festivalId)),
 	]);
 	const groups = createMemo(() =>
 		groupPurchasedRegistrations(registrations(), festivalFilter()),
 	);
 	const activeRegistration = () =>
-		registrations().find(
-			(registration) => registration.entitlement.id === selectedId(),
-		);
-	const divisionName = (registration: CustomerClassRegistrationItem) =>
-		divisions().get(registration.festivalClass?.divisionId ?? "") ??
+		registrations().find((reg) => getRegistrationId(reg) === selectedId());
+	const divisionName = (reg: RegistrationLifecycleItem) =>
+		divisions().get(reg.festivalClass?.divisionId ?? "") ??
 		"Division details unavailable";
-	const canEdit = (registration: CustomerClassRegistrationItem) =>
-		festivalById().has(registration.entitlement.festivalId) &&
-		canEditPurchasedRegistration(registration, now());
+	const festivalShortNameFor = (reg: RegistrationLifecycleItem) =>
+		festivalById().get(reg.entitlement.festivalId)?.shortName ??
+		reg.entitlement.festivalShortName ??
+		"";
+	const canEdit = (reg: RegistrationLifecycleItem) =>
+		festivalById().has(reg.entitlement.festivalId) &&
+		canEditPurchasedRegistration(reg, now());
+
 	onMount(() => {
 		const timer = window.setInterval(() => setNow(Date.now()), 1000);
 		onCleanup(() => window.clearInterval(timer));
 	});
+
 	async function reloadRegistrations() {
 		const response = await listCustomerClassRegistrations(props.slug);
-		setRegistrations(response.registrations);
+		setRegistrations(
+			(response.registrations as RegistrationLifecycleItem[]).filter(
+				isVisibleFamilyRegistration,
+			),
+		);
 		if (customerIdentity?.pendingCheckout.ownerSlug() === props.slug) {
 			void customerIdentity.pendingCheckout.refresh();
 		}
 	}
+
 	async function loadClasses() {
 		setLoading(true);
 		setError("");
 		setContextError("");
 		const results = await Promise.allSettled([
 			reloadRegistrations(),
-			getPublicOrganizationLanding(props.slug).then((response) =>
-				setFestivals(response.festivals),
+			getPublicOrganizationLanding(props.slug).then((r) =>
+				setFestivals(r.festivals),
 			),
-			getPublicDivisions(props.slug).then((response) =>
-				setDivisions(
-					new Map(
-						response.divisions.map((division) => [
-							division.id,
-							division.displayName,
-						]),
-					),
-				),
+			getPublicDivisions(props.slug).then((r) =>
+				setDivisions(new Map(r.divisions.map((d) => [d.id, d.displayName]))),
 			),
 		]);
 		if (results[0].status === "rejected")
@@ -120,6 +331,56 @@ export function CustomerAccountClassesPage(props: {
 				"Some festival details could not be loaded. Refresh to retry; your purchased classes are still shown.",
 			);
 		setLoading(false);
+	}
+
+	function openConfirmAction(
+		action: "withdraw" | "discard",
+		registration: RegistrationLifecycleItem,
+	) {
+		setActionError("");
+		setPendingAction({ action, registration });
+	}
+
+	async function confirmPendingAction(csrfToken: string) {
+		const current = pendingAction();
+		if (!current || actionBusy()) return;
+		setActionBusy(true);
+		setActionError("");
+		const regId = getRegistrationId(current.registration);
+		try {
+			if (current.action === "discard") {
+				await discardCustomerClassRegistration(
+					props.slug,
+					regId,
+					{},
+					csrfToken,
+				);
+				setNotice("Draft registration discarded.");
+			} else {
+				await withdrawCustomerClassRegistration(
+					props.slug,
+					regId,
+					{},
+					csrfToken,
+				);
+				setNotice("Registration withdrawn.");
+			}
+			setPendingAction(null);
+			await reloadRegistrations();
+		} catch (cause) {
+			setActionError(
+				cause instanceof Error
+					? cause.message
+					: "Action could not be completed. Please try again.",
+			);
+			try {
+				await reloadRegistrations();
+			} catch {
+				/* Keep the action error visible if refresh also fails. */
+			}
+		} finally {
+			setActionBusy(false);
+		}
 	}
 
 	return (
@@ -134,11 +395,11 @@ export function CustomerAccountClassesPage(props: {
 						fallback={
 							<>
 								<header class="parent-page-heading">
-									<p class="eyebrow">Your family’s purchased classes</p>
+									<p class="eyebrow">Your family’s class registrations</p>
 									<h1>My Registrations</h1>
 									<p class="muted">
-										Review purchased classes and keep repertoire and
-										accompanists up to date.
+										Manage waitlists, available offers, drafts, and confirmed
+										classes.
 									</p>
 								</header>
 								<Show when={notice()}>
@@ -180,8 +441,8 @@ export function CustomerAccountClassesPage(props: {
 											<select
 												id="purchased-festival-filter"
 												value={festivalFilter()}
-												onChange={(event) =>
-													setFestivalFilter(event.currentTarget.value)
+												onChange={(e) =>
+													setFestivalFilter(e.currentTarget.value)
 												}
 											>
 												<option value="">All festivals</option>
@@ -223,51 +484,9 @@ export function CustomerAccountClassesPage(props: {
 																			{registration.festivalClass
 																				?.displayName ?? "Festival Class"}
 																		</h2>
-																		<Show
-																			when={
-																				registration.entitlement.status ===
-																				"confirmed"
-																			}
-																		>
-																			<span
-																				class="badge badge-success"
-																				data-testid="placed-confirmed-badge"
-																			>
-																				Placed / Confirmed
-																			</span>
-																		</Show>
-																		<Show
-																			when={
-																				registration.entitlement.status ===
-																				"waitlisted"
-																			}
-																		>
-																			<span class="inline-help-row">
-																				<span
-																					class="badge badge-neutral"
-																					data-testid="paid-waitlisted-badge"
-																				>
-																					Waitlisted (Paid)
-																				</span>
-																				<HelpTooltip
-																					id={`paid-waitlisted-help-${registration.entitlement.id}`}
-																					label="About Waitlisted (Paid) status"
-																					text={CUSTOMER_HELP_TEXT.paidWaitlist}
-																				/>
-																			</span>
-																		</Show>
-																		<Show
-																			when={
-																				registration.entitlement.status !==
-																					"confirmed" &&
-																				registration.entitlement.status !==
-																					"waitlisted"
-																			}
-																		>
-																			<span class="badge badge-neutral">
-																				{registration.entitlement.status}
-																			</span>
-																		</Show>
+																		<RegistrationStatusBadge
+																			registration={registration}
+																		/>
 																	</div>
 																	<p>
 																		Teacher:{" "}
@@ -320,56 +539,20 @@ export function CustomerAccountClassesPage(props: {
 																		{formatPaidAt(registration.paidAtIso)}
 																	</p>
 																</div>
-																<div class="registration-row-actions">
-																	<Show
-																		when={canEdit(registration)}
-																		fallback={
-																			<>
-																				<Button
-																					type="button"
-																					variant="secondary"
-																					onClick={() =>
-																						setSelectedId(
-																							registration.entitlement.id,
-																						)
-																					}
-																				>
-																					View details
-																				</Button>
-																				<span class="muted small-copy">
-																					{purchasedRegistrationReadOnlyReason(
-																						registration,
-																						now(),
-																					)}
-																				</span>
-																			</>
-																		}
-																	>
-																		<div class="registration-edit-action">
-																			<Button
-																				type="button"
-																				variant="secondary"
-																				onClick={() =>
-																					setSelectedId(
-																						registration.entitlement.id,
-																					)
-																				}
-																			>
-																				Edit
-																			</Button>
-																			<PurchasedRegistrationEditHelp
-																				id={`registration-${registration.entitlement.id}-edit-help`}
-																			/>
-																		</div>
-																		<span class="muted small-copy">
-																			Edits close{" "}
-																			{formatPurchasedCutoff(
-																				registration.metadataEditCutoffIso,
-																				props.app?.organization()?.timezone,
-																			)}
-																		</span>
-																	</Show>
-																</div>
+																<RegistrationRowActions
+																	slug={props.slug}
+																	registration={registration}
+																	festivalShortName={festivalShortNameFor(
+																		registration,
+																	)}
+																	canEdit={canEdit(registration)}
+																	nowMs={now()}
+																	orgTimezone={
+																		props.app?.organization()?.timezone
+																	}
+																	onSelect={setSelectedId}
+																	onAction={openConfirmAction}
+																/>
 															</article>
 														)}
 													</For>
@@ -391,13 +574,7 @@ export function CustomerAccountClassesPage(props: {
 								divisionName={divisionName(registration())}
 								csrfToken={session.csrfToken}
 								onClose={() => setSelectedId("")}
-								onRefresh={async () => {
-									try {
-										await reloadRegistrations();
-									} catch {
-										/* Keep the edit draft when a refresh fails. */
-									}
-								}}
+								onRefresh={() => reloadRegistrations().catch(() => {})}
 								onSaved={async () => {
 									try {
 										await reloadRegistrations();
@@ -411,6 +588,45 @@ export function CustomerAccountClassesPage(props: {
 								}}
 							/>
 						)}
+					</Show>
+					<Show when={pendingAction()}>
+						{(current) => {
+							const copy = buildRegistrationActionCopy(
+								current().action,
+								current().registration,
+							);
+							return (
+								<ConfirmActionDialog
+									open={true}
+									title={copy.title}
+									description={copy.description}
+									note={copy.note}
+									confirmLabel={copy.confirmLabel}
+									busy={actionBusy()}
+									error={actionError()}
+									details={[
+										{
+											label: "Class",
+											value:
+												current().registration.festivalClass?.displayName ??
+												"Festival Class",
+										},
+										{
+											label: "Performer",
+											value:
+												current().registration.child?.name ??
+												"Performer name unavailable",
+										},
+									]}
+									onCancel={() => {
+										if (actionBusy()) return;
+										setPendingAction(null);
+										setActionError("");
+									}}
+									onConfirm={() => void confirmPendingAction(session.csrfToken)}
+								/>
+							);
+						}}
 					</Show>
 				</div>
 			)}

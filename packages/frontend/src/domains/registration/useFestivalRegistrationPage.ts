@@ -22,6 +22,10 @@ import { useCartEligibility } from "../../pages/useCartEligibility.js";
 import { useClassOptionEligibility } from "../../pages/useClassOptionEligibility.js";
 import { useCustomerIdentity } from "../customer/CustomerIdentityContext.js";
 import {
+	isRegistrationPurchased,
+	offerToEligibleClass,
+} from "./registrationOfferHelpers.js";
+import {
 	canJoinCartWaitlistItem,
 	createAddToCartHandler,
 	createCheckoutRecoveryHandlers,
@@ -32,9 +36,12 @@ import {
 import {
 	createCheckoutRestartRef,
 	createRegistrationResources,
+	createResumePendingCheckoutHandler,
 	setupLeaveAndRedirectGuards,
 	setupRestartDiscoveryEffect,
 } from "./registrationPageEffects.js";
+import { useSharedFormWaitlist } from "./registrationWaitlistAction.js";
+import { useOfferCompletion } from "./useOfferCompletion.js";
 
 export interface FestivalClassRegistrationPageProps {
 	app: FestivalAppController;
@@ -94,13 +101,10 @@ export function useFestivalRegistrationPage(
 	const [snapshotError, setSnapshotError] = createSignal<string | null>(null);
 	const waitlistTarget = () => {
 		const target = selectedWaitlistTarget();
-		if (
-			target?.lineId &&
-			!cart.items().some((item) => item.lineId === target.lineId)
-		) {
-			return null;
-		}
-		return target;
+		return target?.lineId &&
+			!cart.items().some((i) => i.lineId === target.lineId)
+			? null
+			: target;
 	};
 	const selectedClassId = () => props.classId ?? "";
 	const currentClassDraft = createMemo(() => {
@@ -175,10 +179,21 @@ export function useFestivalRegistrationPage(
 		teacherId: selectedTeacherId,
 		onAutoSelectChild: setSelectedChildId,
 	});
+	const offerCompletion = useOfferCompletion({
+		slug: props.slug,
+		festivalSlug: props.festivalSlug,
+		view,
+		selectedClassId,
+		purchased,
+		workspace,
+		navigate: props.app.navigate,
+	});
 	const { children, teachers, eligibleClasses, accompanists, loadChildren } =
 		options;
 	const selectedChild = () => findById(children(), selectedChildId());
-	const selectedClass = () => findById(eligibleClasses(), selectedClassId());
+	const selectedClass = () =>
+		findById(eligibleClasses(), selectedClassId()) ??
+		offerToEligibleClass(offerCompletion.completingOffer());
 	const selectedTeacher = () => findById(teachers(), selectedTeacherId());
 	const selectedAccompanist = () =>
 		findById(accompanists(), selectedAccompanistId());
@@ -265,8 +280,7 @@ export function useFestivalRegistrationPage(
 			(item) =>
 				item.entitlement.childId === selectedChildId() &&
 				item.entitlement.festivalClassId === classId &&
-				item.entitlement.status !== "cancelled" &&
-				item.entitlement.status !== "revoked",
+				isRegistrationPurchased(item),
 		);
 	const status = (classId: string) =>
 		formatClassStatus(
@@ -350,6 +364,24 @@ export function useFestivalRegistrationPage(
 			allowLeave = val;
 		},
 		clearForm,
+		completingOfferRegistrationId:
+			offerCompletion.completingOfferRegistrationId,
+	});
+	const sharedFormWaitlist = useSharedFormWaitlist({
+		slug: props.slug,
+		festivalSlug: props.festivalSlug,
+		getCsrf,
+		selectedChild,
+		selectedClass,
+		selectedTeacher,
+		selectedAccompanist,
+		selectedInstrument,
+		pieces,
+		pieceDirty,
+		isRegistrationBlocked,
+		onEntryChanged: handleWaitlistEntryChanged,
+		clearWaitlistDraft: (cid, clid) =>
+			workspace.setWaitlistDraft(cid, clid, null),
 	});
 	const checkoutHandlers = createCheckoutRecoveryHandlers({
 		slug: props.slug,
@@ -381,48 +413,28 @@ export function useFestivalRegistrationPage(
 			),
 	});
 
+	const handleResumePendingCheckout = createResumePendingCheckoutHandler({
+		slug: props.slug,
+		festivalSlug: props.festivalSlug,
+		getCsrf,
+		cart,
+		pendingCheckout,
+		isDisposed: () => disposed,
+	});
+
 	return {
 		view,
 		pendingCheckout,
 		isRegistrationBlocked,
-		handleResumePendingCheckout: async () => {
-			if (pendingCheckout.ownerSlug() !== props.slug) return;
-			const submission = cart.checkoutSubmission();
-			const reference = pendingCheckout.checkout()?.recoveryReference;
-			const csrfToken = getCsrf();
-			const result = await pendingCheckout.resumeWithProof(
-				submission?.idempotencyKey,
-			);
-			if (
-				disposed ||
-				!result ||
-				getCsrf() !== csrfToken ||
-				pendingCheckout.ownerSlug() !== props.slug
-			)
-				return;
-			const submissionMatched =
-				Boolean(submission) &&
-				cart.checkoutSubmission() === submission &&
-				result.submissionMatched === true;
-			if (result.resolved) {
-				if (submission && submissionMatched) cart.completeCheckout(submission);
-				return;
-			}
-			if (pendingCheckout.checkout()?.recoveryReference !== reference) return;
-			if (submission && submissionMatched) {
-				pendingCheckout.markHandoff(
-					`${props.festivalSlug}:${submission.idempotencyKey}`,
-					() => cart.completeCheckout(submission),
-				);
-			}
-			if (result.checkoutUrl) window.location.assign(result.checkoutUrl);
-		},
+		handleResumePendingCheckout,
 		registerPath,
 		authenticated,
 		festival,
 		divisions,
 		retryDivisions,
 		purchased,
+		...offerCompletion,
+		sharedFormWaitlist,
 		waitlistTarget,
 		closeWaitlist,
 		selectedChildId,

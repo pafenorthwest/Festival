@@ -1,5 +1,4 @@
 import {
-	type CustomerClassRegistrationItem,
 	doesClassRequireConcerto,
 	type FestivalSummary,
 	type RepertoirePiece,
@@ -18,21 +17,26 @@ import { FestivalPieceEditor } from "../components/FestivalPieceEditor.js";
 import { CUSTOMER_HELP_TEXT, HelpTooltip } from "../components/HelpTooltip.js";
 import {
 	listRegistrationAccompanists,
+	listRegistrationTeachers,
 	updateRegistrationMetadata,
 } from "../lib/api.js";
 import {
 	canEditPurchasedRegistration,
+	canEditRegistrationTeacher,
 	formatPurchasedCutoff,
 	getEditableRegistrationPieces,
+	getRegistrationId,
 	KEEP_CURRENT_ACCOMPANIST,
+	KEEP_CURRENT_TEACHER,
 	purchasedRegistrationReadOnlyReason,
 	purchasedRegistrationUpdate,
+	type RegistrationLifecycleItem,
 	validatePurchasedRegistrationPieces,
 } from "./PurchasedRegistrationHelpers.js";
 
 export function PurchasedRegistrationEditor(props: {
 	slug: string;
-	registration: CustomerClassRegistrationItem;
+	registration: RegistrationLifecycleItem;
 	festival?: FestivalSummary;
 	divisionName: string;
 	csrfToken: string;
@@ -49,6 +53,8 @@ export function PurchasedRegistrationEditor(props: {
 		? KEEP_CURRENT_ACCOMPANIST
 		: "";
 	const [accompanist, setAccompanist] = createSignal(initialAccompanist);
+	const initialTeacher = props.registration.metadata?.teacherMembershipId ?? "";
+	const [teacher, setTeacher] = createSignal(initialTeacher);
 	const [unsavedPiece, setUnsavedPiece] = createSignal(false);
 	const [saving, setSaving] = createSignal(false);
 	const [error, setError] = createSignal("");
@@ -56,6 +62,7 @@ export function PurchasedRegistrationEditor(props: {
 	const [saved, setSaved] = createSignal(false);
 	const [catalogRequested, setCatalogRequested] = createSignal(false);
 	let allowSignOut = false;
+	const allowTeacherEdit = () => canEditRegistrationTeacher(props.registration);
 	const canEdit = () =>
 		Boolean(props.festival) &&
 		canEditPurchasedRegistration(props.registration, now());
@@ -63,7 +70,8 @@ export function PurchasedRegistrationEditor(props: {
 		!saved() &&
 		(unsavedPiece() ||
 			JSON.stringify(pieces()) !== JSON.stringify(initialPieces) ||
-			accompanist() !== initialAccompanist);
+			accompanist() !== initialAccompanist ||
+			(allowTeacherEdit() && teacher() !== initialTeacher));
 	const requiresConcerto = () =>
 		doesClassRequireConcerto(props.registration.festivalClass);
 	const showCatalog = () =>
@@ -84,6 +92,29 @@ export function PurchasedRegistrationEditor(props: {
 					options: [],
 					error:
 						"Accompanist choices could not be loaded. Keep the current selection or try again later.",
+				};
+			}
+		},
+	);
+	const [teacherOptions] = createResource(
+		() =>
+			canEdit() && allowTeacherEdit() ? props.festival?.shortName : undefined,
+		async (festivalSlug) => {
+			try {
+				const response = await listRegistrationTeachers(
+					props.slug,
+					festivalSlug,
+					{
+						childId: props.registration.entitlement.childId,
+						divisionId: props.registration.festivalClass?.divisionId,
+					},
+				);
+				return { options: response.teachers, error: "" };
+			} catch {
+				return {
+					options: [],
+					error:
+						"Teacher choices could not be loaded. Keep the current selection or try again later.",
 				};
 			}
 		},
@@ -158,12 +189,17 @@ export function PurchasedRegistrationEditor(props: {
 		}
 		setSaving(true);
 		try {
+			const teacherSelection = allowTeacherEdit()
+				? teacher() === initialTeacher
+					? KEEP_CURRENT_TEACHER
+					: teacher()
+				: undefined;
 			await updateRegistrationMetadata(
 				props.slug,
 				props.festival.shortName,
-				props.registration.entitlement.id,
+				getRegistrationId(props.registration),
 				props.csrfToken,
-				purchasedRegistrationUpdate(pieces(), accompanist()),
+				purchasedRegistrationUpdate(pieces(), accompanist(), teacherSelection),
 			);
 			setSaved(true);
 			await props.onSaved();
@@ -183,6 +219,12 @@ export function PurchasedRegistrationEditor(props: {
 		}
 	}
 
+	const hasLoadedInitialTeacher = () =>
+		Boolean(
+			initialTeacher &&
+				(teacherOptions()?.options ?? []).some((o) => o.id === initialTeacher),
+		);
+
 	return (
 		<div class="purchased-registration-editor">
 			<Button
@@ -196,8 +238,14 @@ export function PurchasedRegistrationEditor(props: {
 				← My Registrations
 			</Button>
 			<header class="parent-page-heading">
-				<p class="eyebrow">Purchased registration</p>
-				<h1>Repertoire &amp; accompanist</h1>
+				<p class="eyebrow">
+					{allowTeacherEdit() ? "Class registration" : "Purchased registration"}
+				</p>
+				<h1>
+					{allowTeacherEdit()
+						? "Teacher, repertoire & accompanist"
+						: "Repertoire & accompanist"}
+				</h1>
 				<p class="muted">Update the performance details for this class.</p>
 			</header>
 			<Show
@@ -208,14 +256,56 @@ export function PurchasedRegistrationEditor(props: {
 					</p>
 				}
 			>
-				<p class="parent-note">
-					Editing closes{" "}
-					{formatPurchasedCutoff(props.registration.metadataEditCutoffIso)}.
-					Your performer, class, division, and teacher stay fixed.
-				</p>
+				<Show
+					when={allowTeacherEdit()}
+					fallback={
+						<p class="parent-note">
+							Editing closes{" "}
+							{formatPurchasedCutoff(props.registration.metadataEditCutoffIso)}.
+							Your performer, class, division, and teacher stay fixed.
+						</p>
+					}
+				>
+					<p class="parent-note">
+						You can update the teacher, accompanist, and repertoire. Your
+						registration ID, performer, class, and queue position stay fixed.
+					</p>
+				</Show>
 			</Show>
 			<div class="parent-content-grid">
 				<div class="flow-panel">
+					<Show when={allowTeacherEdit()}>
+						<section class="panel flow-panel">
+							<h2>Teacher</h2>
+							<label class="field" for="purchased-teacher">
+								<span>Registered teacher</span>
+								<select
+									id="purchased-teacher"
+									value={teacher()}
+									onChange={(event) => setTeacher(event.currentTarget.value)}
+									disabled={!canEdit() || saving() || teacherOptions.loading}
+								>
+									<Show when={initialTeacher && !hasLoadedInitialTeacher()}>
+										<option value={initialTeacher}>
+											{props.registration.metadata?.teacherName ??
+												"Keep current teacher"}
+										</option>
+									</Show>
+									<option value="">No teacher selected</option>
+									<For each={teacherOptions()?.options ?? []}>
+										{(option) => (
+											<option value={option.id}>{option.name}</option>
+										)}
+									</For>
+								</select>
+							</label>
+							<Show when={teacherOptions()?.error}>
+								<p class="muted" role="status">
+									{teacherOptions()?.error}
+								</p>
+							</Show>
+						</section>
+					</Show>
 					<Show when={canEdit() && !showCatalog()}>
 						<div class="inline-help-row">
 							<Button
@@ -325,6 +415,8 @@ export function PurchasedRegistrationEditor(props: {
 						{props.registration.child?.name ?? "Performer name unavailable"}
 					</h2>
 					<dl class="summary-grid">
+						<dt>Registration ID</dt>
+						<dd>{getRegistrationId(props.registration)}</dd>
 						<dt>Festival</dt>
 						<dd>{props.festival?.name ?? "Festival details unavailable"}</dd>
 						<dt>Class</dt>
@@ -340,11 +432,19 @@ export function PurchasedRegistrationEditor(props: {
 								? `${props.registration.festivalClass.minimumAge}–${props.registration.festivalClass.maximumAge}`
 								: "Unavailable"}
 						</dd>
-						<dt>Teacher</dt>
-						<dd>
-							{props.registration.metadata?.teacherName ??
-								"Historical name unavailable"}
-						</dd>
+						<Show when={props.registration.queuedAt}>
+							<dt>Queued at</dt>
+							<dd>
+								{formatPurchasedCutoff(props.registration.queuedAt ?? null)}
+							</dd>
+						</Show>
+						<Show when={!allowTeacherEdit()}>
+							<dt>Teacher</dt>
+							<dd>
+								{props.registration.metadata?.teacherName ??
+									"Historical name unavailable"}
+							</dd>
+						</Show>
 					</dl>
 					<p class="muted">
 						These registration details cannot be changed here.

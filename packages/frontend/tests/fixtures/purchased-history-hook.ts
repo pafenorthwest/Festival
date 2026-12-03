@@ -5,7 +5,10 @@ import type { RegistrationEligibleClass } from "@festival/common";
 const solid = await import("solid-js/dist/solid.js");
 mock.module("solid-js", () => solid);
 const [pendingBlocked, setPendingBlocked] = solid.createSignal(false);
-mock.module("@solidjs/router", () => ({ useBeforeLeave: () => {} }));
+mock.module("@solidjs/router", () => ({
+	useBeforeLeave: () => {},
+	useSearchParams: () => [{}, () => {}],
+}));
 mock.module("../../src/domains/customer/CustomerIdentityContext.js", () => ({
 	useCustomerIdentity: () => ({
 		customerSession: () => ({ authenticated: true, csrfToken: "csrf" }),

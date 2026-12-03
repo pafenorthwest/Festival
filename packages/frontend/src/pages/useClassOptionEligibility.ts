@@ -2,6 +2,7 @@ import type {
 	EligibilityReasonCode,
 	ProposedPurchaseLineItem,
 	RegistrationEligibleClass,
+	SubtypeDependencyDescriptor,
 } from "@festival/common";
 import { type Accessor, createEffect } from "solid-js";
 import { createEligibilityEvaluation } from "./createEligibilityEvaluation.js";
@@ -25,6 +26,9 @@ export interface ClassOptionEligibilityInfo {
 	reasonText: string;
 	badgeText: string;
 	formattedOption: string;
+	missingPrerequisite?: SubtypeDependencyDescriptor;
+	dependencyDescriptor?: SubtypeDependencyDescriptor;
+	serverMessage?: string;
 }
 
 export interface UseClassOptionEligibilityOptions {
@@ -188,6 +192,9 @@ export function useClassOptionEligibility(
 			reasonText,
 			badgeText: reasonText,
 			formattedOption,
+			missingPrerequisite: serverResult.missingPrerequisite,
+			dependencyDescriptor: serverResult.dependencyDescriptor,
+			serverMessage: serverResult.message,
 		};
 	}
 

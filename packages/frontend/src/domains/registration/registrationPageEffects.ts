@@ -166,3 +166,58 @@ export function createCheckoutRestartRef(
 			: reference;
 	};
 }
+
+export function createResumePendingCheckoutHandler(params: {
+	slug: string;
+	festivalSlug: string;
+	getCsrf: () => string;
+	cart: RegistrationCart;
+	pendingCheckout: {
+		ownerSlug: () => string | null;
+		checkout: () => { recoveryReference?: string } | null;
+		resumeWithProof: (idempotencyKey?: string) => Promise<{
+			resolved?: boolean;
+			submissionMatched?: boolean;
+			checkoutUrl?: string | null;
+		} | null>;
+		markHandoff: (key: string, onComplete: () => void) => void;
+	};
+	isDisposed: () => boolean;
+}) {
+	return async () => {
+		if (params.pendingCheckout.ownerSlug() !== params.slug) return;
+		const submission = params.cart.checkoutSubmission();
+		const reference = params.pendingCheckout.checkout()?.recoveryReference;
+		const csrfToken = params.getCsrf();
+		const result = await params.pendingCheckout.resumeWithProof(
+			submission?.idempotencyKey,
+		);
+		if (
+			params.isDisposed() ||
+			!result ||
+			params.getCsrf() !== csrfToken ||
+			params.pendingCheckout.ownerSlug() !== params.slug
+		)
+			return;
+		const submissionMatched =
+			Boolean(submission) &&
+			params.cart.checkoutSubmission() === submission &&
+			result.submissionMatched === true;
+		if (result.resolved) {
+			if (submission && submissionMatched) {
+				params.cart.completeCheckout(submission);
+			}
+			return;
+		}
+		if (params.pendingCheckout.checkout()?.recoveryReference !== reference) {
+			return;
+		}
+		if (submission && submissionMatched) {
+			params.pendingCheckout.markHandoff(
+				`${params.festivalSlug}:${submission.idempotencyKey}`,
+				() => params.cart.completeCheckout(submission),
+			);
+		}
+		if (result.checkoutUrl) window.location.assign(result.checkoutUrl);
+	};
+}

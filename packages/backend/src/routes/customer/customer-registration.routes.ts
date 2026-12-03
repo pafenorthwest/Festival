@@ -5,11 +5,12 @@ import {
 	RegistrationEligibleClassesQuerySchema,
 	RegistrationSearchQuerySchema,
 	RegistrationTeachersQuerySchema,
-	UpdateRegistrationMetadataInputSchema,
+	RepertoirePieceSchema,
 	WithdrawClassRegistrationBodySchema,
 } from "@festival/common";
 import { type Context, Hono } from "hono";
 import { getCookie } from "hono/cookie";
+import * as v from "valibot";
 import { toJsonError } from "../../auth/tenant-context.js";
 import type { ClassCheckoutService } from "../../checkout/class-checkout-service.js";
 import {
@@ -131,21 +132,35 @@ function preCheckMetadataPieces(raw: unknown): void {
 	assertValidRepertoirePieces((raw as { pieces?: unknown }).pieces);
 }
 
+const CustomerUpdateRegistrationMetadataBodySchema = v.objectWithRest(
+	{
+		pieces: v.optional(v.array(RepertoirePieceSchema)),
+		accompanistId: v.optional(v.nullable(v.string())),
+		accompanistMembershipId: v.optional(v.nullable(v.string())),
+		teacherMembershipId: v.optional(v.nullable(v.string())),
+	},
+	v.unknown(),
+);
+
 function handleUpdateRegistrationMetadata(
 	c: Context<CustomerEnv>,
-	cas: CustomerAccountService | undefined,
+	options: CustomerRegistrationRoutesOptions,
 	body: unknown,
 ) {
-	return withRegAccount(c, cas, (s, { slug, fest, cookie }) =>
-		s.updateRegistrationMetadata(
-			slug,
-			fest,
-			c.req.param("registrationId") ?? "",
-			cookie,
-			c.req.header("X-CSRF-Token"),
-			resolveRequestOrigin(c),
-			body,
-		),
+	return withRegAccount(
+		c,
+		options.customerAccountService,
+		(s, { slug, fest, cookie }) =>
+			s.updateRegistrationMetadata(
+				slug,
+				fest,
+				c.req.param("registrationId") ?? "",
+				cookie,
+				c.req.header("X-CSRF-Token"),
+				resolveRequestOrigin(c),
+				body,
+				options.classRegistrationService,
+			),
 	);
 }
 
@@ -357,10 +372,14 @@ function buildRegistrationSearchRoutes(
 		);
 }
 
-function buildRegistrationListRoutes(cas: CustomerAccountService | undefined) {
+function buildRegistrationListRoutes(
+	options: CustomerRegistrationRoutesOptions,
+) {
+	const { customerAccountService: cas, classRegistrationService: crs } =
+		options;
 	const listRegs = (c: Context<CustomerEnv>) =>
 		withRegAccount(c, cas, (s, { slug, fest, cookie }) =>
-			s.listClassRegistrations(slug, cookie ?? "", fest),
+			s.listClassRegistrations(slug, cookie ?? "", fest, crs),
 		);
 	return new Hono<CustomerEnv>()
 		.get(
@@ -386,7 +405,8 @@ function buildRegistrationListRoutes(cas: CustomerAccountService | undefined) {
 		.get(`${REG_BASE}/class-registrations`, listRegs);
 }
 
-function buildMetadataRoutes(cas: CustomerAccountService | undefined) {
+function buildMetadataRoutes(options: CustomerRegistrationRoutesOptions) {
+	const { customerAccountService: cas } = options;
 	const guardMetadata = preValidationGuard(async (c) => {
 		assertNoBearerPrincipal(c.req.header("Authorization"));
 		await requireCustomerAccountService(cas).checkoutAccess(
@@ -397,7 +417,7 @@ function buildMetadataRoutes(cas: CustomerAccountService | undefined) {
 		);
 	});
 	const metadataValidator = jsonValidator(
-		UpdateRegistrationMetadataInputSchema,
+		CustomerUpdateRegistrationMetadataBodySchema,
 		{
 			invalidJsonMessage: "Invalid request body.",
 			preCheck: preCheckMetadataPieces,
@@ -405,13 +425,13 @@ function buildMetadataRoutes(cas: CustomerAccountService | undefined) {
 	);
 	return new Hono<CustomerEnv>()
 		.patch(`${REG_ITEM}/metadata`, guardMetadata, metadataValidator, (c) =>
-			handleUpdateRegistrationMetadata(c, cas, c.req.valid("json")),
+			handleUpdateRegistrationMetadata(c, options, c.req.valid("json")),
 		)
 		.patch(
 			`${REG_BASE}${REG_ITEM}/metadata`,
 			guardMetadata,
 			metadataValidator,
-			(c) => handleUpdateRegistrationMetadata(c, cas, c.req.valid("json")),
+			(c) => handleUpdateRegistrationMetadata(c, options, c.req.valid("json")),
 		);
 }
 
@@ -447,7 +467,7 @@ export function buildCustomerRegistrationRoutes(
 	return new Hono<CustomerEnv>()
 		.route("/", buildCustomerPendingCheckoutRoutes(options))
 		.route("/", buildRegistrationSearchRoutes(cas))
-		.route("/", buildRegistrationListRoutes(cas))
+		.route("/", buildRegistrationListRoutes(options))
 		.route("/", buildCustomerClassCheckoutRoutes(options))
 		.post(
 			`${REG_BASE}/eligibility`,
@@ -460,6 +480,6 @@ export function buildCustomerRegistrationRoutes(
 			}),
 			(c) => handleEvaluateEligibility(c, cas, ccs),
 		)
-		.route("/", buildMetadataRoutes(cas))
+		.route("/", buildMetadataRoutes(options))
 		.route("/", buildLifecycleRoutes(options));
 }

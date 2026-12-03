@@ -1,6 +1,8 @@
 import {
 	JoinWaitlistBodySchema,
 	type JoinWaitlistInput,
+	type RepertoirePiece,
+	RepertoirePieceSchema,
 	validateJoinWaitlistInput,
 	validateWithdrawWaitlistInput,
 	WaitlistClassQuerySchema,
@@ -9,6 +11,7 @@ import {
 } from "@festival/common";
 import { type Context, Hono } from "hono";
 import { getCookie } from "hono/cookie";
+import * as v from "valibot";
 import { type ApiVariables, toJsonError } from "../../auth/tenant-context.js";
 import {
 	CUSTOMER_SESSION_COOKIE,
@@ -180,6 +183,51 @@ async function resolveWaitlistGetSession(
 	return context;
 }
 
+const ExtendedJoinWaitlistBodySchema = v.object({
+	...JoinWaitlistBodySchema.entries,
+	teacherMembershipId: v.optional(v.nullable(v.string())),
+	accompanistMembershipId: v.optional(v.nullable(v.string())),
+	instrumentId: v.optional(v.nullable(v.string())),
+	pieces: v.optional(v.array(RepertoirePieceSchema)),
+	registrationId: v.optional(v.nullable(v.string())),
+});
+
+interface WaitlistExtendedDetails {
+	teacherMembershipId?: string | null;
+	accompanistMembershipId?: string | null;
+	instrumentId?: string | null;
+	pieces?: RepertoirePiece[];
+	registrationId?: string | null;
+}
+
+function extractWaitlistExtendedDetails(
+	body: unknown,
+): WaitlistExtendedDetails {
+	if (!body || typeof body !== "object" || Array.isArray(body)) return {};
+	const raw = body as Record<string, unknown>;
+	return {
+		...(raw.teacherMembershipId !== undefined
+			? {
+					teacherMembershipId: raw.teacherMembershipId as string | null,
+				}
+			: {}),
+		...(raw.accompanistMembershipId !== undefined
+			? {
+					accompanistMembershipId: raw.accompanistMembershipId as string | null,
+				}
+			: {}),
+		...(raw.instrumentId !== undefined
+			? { instrumentId: raw.instrumentId as string | null }
+			: {}),
+		...(raw.pieces !== undefined
+			? { pieces: raw.pieces as RepertoirePiece[] }
+			: {}),
+		...(raw.registrationId !== undefined
+			? { registrationId: raw.registrationId as string | null }
+			: {}),
+	};
+}
+
 async function handleJoinWaitlist(
 	c: Context<CustomerEnv>,
 	deps: CustomerWaitlistRoutesDeps,
@@ -198,6 +246,7 @@ async function handleJoinWaitlist(
 				400,
 			);
 		}
+		const extendedDetails = extractWaitlistExtendedDetails(body);
 
 		const result = await service.joinWaitlist({
 			organizationId: session.organizationId,
@@ -209,9 +258,14 @@ async function handleJoinWaitlist(
 			parentEmail: input.parentEmail,
 			parentPhone: input.parentPhone,
 			staffAccessConsent: input.staffAccessConsent,
+			...extendedDetails,
 		});
 
-		return c.json(result);
+		return c.json({
+			...result,
+			registrationId: result.registrationId ?? result.entry.id,
+			state: result.state ?? ("waitlist" as const),
+		});
 	} catch (error) {
 		return toJsonError(c, error);
 	}
@@ -325,7 +379,7 @@ export function buildCustomerWaitlistRoutes(deps: CustomerWaitlistRoutesDeps) {
 		.post(
 			"/festivals/:festivalShortName/classes/:classId/waitlist",
 			guardPostSession,
-			jsonValidator(JoinWaitlistBodySchema, {
+			jsonValidator(ExtendedJoinWaitlistBodySchema, {
 				invalidJsonMessage: "Join waitlist input is invalid.",
 			}),
 			(c) => handleJoinWaitlist(c, deps, c.req.valid("json")),

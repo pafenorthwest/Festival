@@ -1,16 +1,15 @@
 import type * as C from "@festival/common";
 import { hc } from "hono/client";
 import type { RegistrationRoutesType } from "../../../../backend/dist/routes/api-router.js";
+import type { ClassRegistrationLifecycleResult } from "./admin-registration.js";
 import {
 	apiPrefix,
 	createRpcFetch,
 	type RpcRequestOptions,
-	resolveAuthToken,
 	rpcCall,
 } from "./client.js";
 
 export type {
-	AdminWaitlistRosterEntryDto,
 	CanonicalWork,
 	ClassCheckoutRecoveryStatusDto,
 	ClassCheckoutRestartDto,
@@ -46,6 +45,7 @@ export type {
 	WaitlistWithdrawResponse,
 	WithdrawWaitlistInput,
 } from "@festival/common";
+export * from "./admin-registration.js";
 
 const enc = encodeURIComponent;
 const fp = (s: string, f: string) => ({
@@ -82,8 +82,6 @@ function rpc(
 const cust = (o?: Parameters<typeof rpc>[1]) => rpc(false, o).customer;
 const reg = (o?: Parameters<typeof rpc>[1]) =>
 	cust(o).festivals[":festivalShortName"].registration;
-const adm = (idToken: string | null) =>
-	rpc(true, { idToken }).festivals[":festivalShortName"];
 
 function filterArgs(
 	param: Record<string, string>,
@@ -174,35 +172,6 @@ function legacyPost<T>(
 			body: JSON.stringify(body),
 		}),
 		fullPath,
-	);
-}
-
-async function runAdminAction<TInput, TResult>(
-	action: "drop" | "transfer" | "promote",
-	args: [string, string, string, (TInput | string)?, (string | TInput)?],
-): Promise<TResult> {
-	const [a1, a2, a3, a4, a5] = args;
-	const legacy = typeof a4 === "string";
-	const raw = legacy ? a5 : a4;
-	const token = await resolveAuthToken(
-		legacy ? a1 : typeof a5 === "string" ? a5 : undefined,
-	);
-	const param = {
-		...fp(legacy ? a2 : a1, legacy ? a3 : a2),
-		id: enc(legacy ? a4 : a3),
-	};
-	const json = typeof raw === "object" && raw !== null ? raw : {};
-	if (action === "promote") {
-		return rPost<TResult>(adm(token).registrations[":id"].promote, {
-			param,
-			json,
-		});
-	}
-	return legacyPost<TResult>(
-		true,
-		`/organizations/${param.slug}/festivals/${param.festivalShortName}/registrations/${param.id}/${action}`,
-		json,
-		{ idToken: token },
 	);
 }
 
@@ -385,18 +354,32 @@ export function listCustomerClassRegistrations(
 	);
 }
 
+export type UpdateRegistrationMetadataPayload =
+	C.UpdateRegistrationMetadataInput & {
+		teacherMembershipId?: string | null;
+		accompanistMembershipId?: string | null;
+	};
+
+export type JoinClassWaitlistPayload = C.JoinWaitlistInput & {
+	teacherMembershipId?: string | null;
+	accompanistMembershipId?: string | null;
+	instrumentId?: string | null;
+	pieces?: C.RepertoirePiece[];
+	registrationId?: string;
+};
+
 export function updateRegistrationMetadata(
 	slug: string,
 	festivalSlug: string,
 	registrationId: string,
-	csrfTokenOrInput: string | C.UpdateRegistrationMetadataInput,
-	inputOrCsrfToken?: C.UpdateRegistrationMetadataInput | string,
+	csrfTokenOrInput: string | UpdateRegistrationMetadataPayload,
+	inputOrCsrfToken?: UpdateRegistrationMetadataPayload | string,
 ) {
 	const [csrf, json] =
 		typeof csrfTokenOrInput === "string"
 			? [
 					csrfTokenOrInput,
-					(inputOrCsrfToken ?? {}) as C.UpdateRegistrationMetadataInput,
+					(inputOrCsrfToken ?? {}) as UpdateRegistrationMetadataPayload,
 				]
 			: [
 					typeof inputOrCsrfToken === "string" ? inputOrCsrfToken : undefined,
@@ -405,6 +388,34 @@ export function updateRegistrationMetadata(
 	return rPatch<{ metadata: C.ClassRegistrationMetadata }>(
 		reg({ csrf })["class-registrations"][":registrationId"].metadata,
 		{ param: { ...fp(slug, festivalSlug), ...rp(slug, registrationId) }, json },
+	);
+}
+
+export function withdrawCustomerClassRegistration(
+	slug: string,
+	registrationId: string,
+	payload?: { reason?: string | null },
+	csrfToken?: string,
+): Promise<ClassRegistrationLifecycleResult> {
+	return legacyPost<ClassRegistrationLifecycleResult>(
+		false,
+		`/organizations/${enc(slug)}/customer/class-registrations/${enc(registrationId)}/withdraw`,
+		payload ?? {},
+		csrfToken ? { csrf: csrfToken } : undefined,
+	);
+}
+
+export function discardCustomerClassRegistration(
+	slug: string,
+	registrationId: string,
+	payload?: { reason?: string | null },
+	csrfToken?: string,
+): Promise<ClassRegistrationLifecycleResult> {
+	return legacyPost<ClassRegistrationLifecycleResult>(
+		false,
+		`/organizations/${enc(slug)}/customer/class-registrations/${enc(registrationId)}/discard`,
+		payload ?? {},
+		csrfToken ? { csrf: csrfToken } : undefined,
 	);
 }
 
@@ -438,79 +449,12 @@ export function transferCustomerRegistration(
 	);
 }
 
-export function dropAdminRegistration(
-	slugOrToken: string,
-	festivalOrSlug: string,
-	regIdOrFestival: string,
-	inputOrRegId?: Partial<C.DropRegistrationInput> | string,
-	tokenOrInput?: string | Partial<C.DropRegistrationInput>,
-): Promise<C.DropRegistrationResult> {
-	return runAdminAction("drop", [
-		slugOrToken,
-		festivalOrSlug,
-		regIdOrFestival,
-		inputOrRegId,
-		tokenOrInput,
-	]);
-}
-
-export function transferAdminRegistration(
-	slugOrToken: string,
-	festivalOrSlug: string,
-	regIdOrFestival: string,
-	inputOrRegId?: Partial<C.TransferRegistrationInput> | string,
-	tokenOrInput?: string | Partial<C.TransferRegistrationInput>,
-): Promise<C.TransferRegistrationResult> {
-	return runAdminAction("transfer", [
-		slugOrToken,
-		festivalOrSlug,
-		regIdOrFestival,
-		inputOrRegId,
-		tokenOrInput,
-	]);
-}
-
-export function promoteAdminRegistration(
-	slugOrToken: string,
-	festivalOrSlug: string,
-	regIdOrFestival: string,
-	inputOrRegId?: { reason?: string } | string,
-	tokenOrInput?: string | { reason?: string },
-): Promise<C.WaitlistPromotionResult> {
-	return runAdminAction("promote", [
-		slugOrToken,
-		festivalOrSlug,
-		regIdOrFestival,
-		inputOrRegId,
-		tokenOrInput,
-	]);
-}
-
-export async function getRegistrationChangeLog(
-	slugOrToken: string,
-	festivalOrSlug: string,
-	regIdOrFestival: string,
-	idToken?: string,
-): Promise<{ changeLogs: C.RegistrationChangeLog[] }> {
-	const isLegacy =
-		slugOrToken.includes(".") ||
-		(Boolean(idToken) && regIdOrFestival.length > 0 && slugOrToken.length > 40);
-	const [slug, fest, regId] = isLegacy
-		? [festivalOrSlug, regIdOrFestival, idToken ?? ""]
-		: [slugOrToken, festivalOrSlug, regIdOrFestival];
-	const token = await resolveAuthToken(isLegacy ? slugOrToken : idToken);
-	return rGet<{ changeLogs: C.RegistrationChangeLog[] }>(
-		adm(token).registrations[":id"]["change-log"],
-		{ param: { ...fp(slug, fest), id: enc(regId) } },
-	);
-}
-
 export function joinClassWaitlist(
 	slug: string,
 	festivalSlug: string,
 	classId: string,
 	csrfToken: string,
-	input: C.JoinWaitlistInput,
+	input: JoinClassWaitlistPayload,
 ) {
 	return rPost<C.WaitlistJoinResponse>(wl(csrfToken), {
 		param: cp(slug, festivalSlug, classId),
@@ -550,17 +494,5 @@ export function listFestivalWaitlistEntries(
 	return rGet<{ entries: C.CustomerWaitlistEntryDto[] }>(
 		cust().festivals[":festivalShortName"].waitlist,
 		{ param: fp(slug, festivalSlug) },
-	);
-}
-
-export function getClassWaitlistRoster(
-	idToken: string,
-	slug: string,
-	festivalSlug: string,
-	classId: string,
-) {
-	return rGet<{ roster: C.AdminWaitlistRosterEntryDto[] }>(
-		adm(idToken).classes[":classId"].waitlist,
-		{ param: cp(slug, festivalSlug, classId) },
 	);
 }

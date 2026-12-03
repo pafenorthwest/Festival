@@ -1,4 +1,4 @@
-import { For, Show } from "solid-js";
+import { createMemo, For, Show } from "solid-js";
 import { Button } from "../../components/Button.js";
 import { FestivalPieceEditor } from "../../components/FestivalPieceEditor.js";
 import { FestivalRegistrationCartView } from "../../components/FestivalRegistrationCartView.js";
@@ -12,9 +12,15 @@ import {
 } from "../../lib/routes.js";
 import {
 	doesClassRequireConcerto,
-	formatTotalDuration,
 	normalizeMaxPieces,
 } from "../../pages/festivalRegistrationHelpers.js";
+import { AvailableOffersSection } from "./AvailableOffersSection.js";
+import { ClassRegistrationSummarySidebar } from "./ClassRegistrationSummarySidebar.js";
+import { RegistrationBlockersPanel } from "./RegistrationBlockersPanel.js";
+import {
+	collectRegistrationBlockers,
+	formatPrerequisiteBlockerMessage,
+} from "./registrationBlockers.js";
 import type {
 	FestivalClassRegistrationPageProps,
 	FestivalRegistrationPageState,
@@ -110,7 +116,19 @@ function ClassRowActionButton(props: {
 							<Button
 								type="button"
 								variant="secondary"
-								onClick={() => state.openWaitlist(props.classId)}
+								disabled={
+									state.isRegistrationBlocked() ||
+									state.options.classesLoading()
+								}
+								onClick={() =>
+									page.app.navigate(
+										buildFestivalRegistrationClassPath(
+											page.slug,
+											page.festivalSlug,
+											props.classId,
+										),
+									)
+								}
 							>
 								Join Waitlist
 							</Button>
@@ -177,7 +195,15 @@ function WorkspaceClassRow(props: {
 					}
 				>
 					<p class="muted">
-						{state.classOptionEligibility.selectedReason(cls.id)}
+						{(() => {
+							const info = state.classOptionEligibility.getOption(cls.id);
+							if (info?.reasonCode === "MISSING_PREREQUISITE") {
+								return formatPrerequisiteBlockerMessage(
+									info.missingPrerequisite ?? info.dependencyDescriptor,
+								);
+							}
+							return state.classOptionEligibility.selectedReason(cls.id);
+						})()}
 					</p>
 				</Show>
 			</div>
@@ -197,9 +223,46 @@ export function FestivalRegistrationWorkspaceView(
 	props: RegistrationViewProps,
 ) {
 	const { page, state } = props;
+	const workspaceBlockers = createMemo(() =>
+		collectRegistrationBlockers({
+			view: "workspace",
+			hasPendingCheckout: state.isRegistrationBlocked(),
+			hasActiveCartCheckoutSubmission: Boolean(state.cart.checkoutSubmission()),
+			childId: state.selectedChildId(),
+			hasValidAgeSnapshot: state.selectedChild()?.hasCurrentValidAgeSnapshot,
+			divisionId: state.selectedDivisionId(),
+			teacherId: state.selectedTeacherId(),
+			eligibilityLoading: state.classOptionEligibility.isEvaluating(),
+			eligibilityError: state.classOptionEligibility.error(),
+			workspaceClasses: state.selectedTeacherId()
+				? state.eligibleClasses().map((cls) => ({
+						classId: cls.id,
+						className: cls.displayName,
+						info: state.classOptionEligibility.getOption(cls.id),
+						isWaitlist: state.classOptionEligibility.isWaitlist(cls.id),
+						isRegistrationOpen: cls.isRegistrationOpen,
+						isPurchased: state.isPurchased(cls.id),
+						inCart: state.cart.hasItem(state.selectedChildId(), cls.id),
+					}))
+				: undefined,
+		}),
+	);
 	return (
 		<>
+			<AvailableOffersSection
+				offers={state.availableOffers()}
+				isInCart={(childId, classId) => state.cart.hasItem(childId, classId)}
+				isBlocked={state.isRegistrationBlocked()}
+				onCompleteOffer={state.startOfferCompletion}
+				onViewCart={() =>
+					page.app.navigate(buildFestivalCartPath(page.slug, page.festivalSlug))
+				}
+			/>
 			<FestivalRegistrationContext page={page} state={state} />
+			<RegistrationBlockersPanel
+				blockers={workspaceBlockers()}
+				onRetryEligibility={() => void state.classOptionEligibility.recheck()}
+			/>
 			<Show when={state.selectedTeacherId()}>
 				<div class="parent-section-heading">
 					<h2>
@@ -212,18 +275,6 @@ export function FestivalRegistrationWorkspaceView(
 				</div>
 				<Show when={state.options.classesLoading()}>
 					<p role="status">Loading classes…</p>
-				</Show>
-				<Show when={state.classOptionEligibility.error()}>
-					<p class="field-error" role="alert">
-						{state.classOptionEligibility.error()}
-					</p>
-					<Button
-						type="button"
-						variant="secondary"
-						onClick={() => void state.classOptionEligibility.recheck()}
-					>
-						Retry eligibility
-					</Button>
 				</Show>
 				<section class="parent-panel">
 					<For each={state.eligibleClasses()}>
@@ -245,73 +296,6 @@ export function FestivalRegistrationWorkspaceView(
 				reserve a place.
 			</p>
 		</>
-	);
-}
-
-function ClassRegistrationSummarySidebar(props: {
-	state: FestivalRegistrationPageState;
-	cls: NonNullable<ReturnType<FestivalRegistrationPageState["selectedClass"]>>;
-}) {
-	const { state, cls } = props;
-	return (
-		<aside class="parent-side-summary parent-panel">
-			<p class="parent-eyebrow">Registration summary</p>
-			<h2>{state.selectedChild()?.displayName}</h2>
-			<dl class="parent-summary">
-				<dt>Class</dt>
-				<dd>{cls.displayName}</dd>
-				<dt>Division</dt>
-				<dd>{state.selectedDivisionName()}</dd>
-				<dt>Teacher</dt>
-				<dd>{state.selectedTeacher()?.name}</dd>
-				<dt>Pieces saved</dt>
-				<dd>
-					{state.pieces().length} of {cls.maximumPerformancePieces}
-				</dd>
-				<dt>Total duration</dt>
-				<dd>{formatTotalDuration(state.pieces())}</dd>
-				<dt>Class fee</dt>
-				<dd>${cls.price}</dd>
-			</dl>
-			<Show when={state.pieceDirty()}>
-				<p class="parent-note">
-					Save or discard the piece changes before adding this registration.
-				</p>
-			</Show>
-			<Show when={state.checkoutError()}>
-				<p class="field-error" role="alert">
-					{state.checkoutError()}
-				</p>
-			</Show>
-			<Button
-				type="button"
-				disabled={
-					state.isRegistrationBlocked() ||
-					!state.localSelectionValid() ||
-					state.pieceDirty() ||
-					state.isAdding() ||
-					Boolean(state.cart.checkoutSubmission()) ||
-					state.cart.hasItem(state.selectedChildId(), cls.id) ||
-					state.isPurchased(cls.id)
-				}
-				onClick={() => void state.handleAddToCart()}
-			>
-				{state.isAdding() ? "Checking eligibility…" : "Add to Cart"}
-			</Button>
-			<Show when={state.capacityChanged()}>
-				<Button
-					type="button"
-					variant="secondary"
-					onClick={() => state.openWaitlist(cls.id)}
-				>
-					Join waitlist instead
-				</Button>
-			</Show>
-			<p class="muted">
-				At least one saved piece is required. An empty next-piece form can be
-				skipped.
-			</p>
-		</aside>
 	);
 }
 

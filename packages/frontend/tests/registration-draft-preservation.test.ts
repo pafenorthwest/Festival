@@ -580,17 +580,21 @@ describe("Issue #505: registration draft preservation", () => {
 		}
 	});
 
-	it("preserves FestivalWaitlistCard fields across closing, navigating away, and reopening for the same (childId, classId)", async () => {
+	it("preserves shared-form waitlist fields across navigating away and returning for the same (childId, classId)", async () => {
 		installBrowserStubs("/org/pafe/festival/spring-2026/register");
 		installRegistrationMocks({ classAvailability: "waitlist" });
 		const app = setupControllerWithWorkspace();
+		const navigated: string[] = [];
+		app.navigate = (path: string) => {
+			navigated.push(path);
+		};
 		const { mounted, setActiveView } = mountViewSignal(app, {
 			view: "workspace",
 		});
 
-		const findWaitlistCard = () =>
-			allEls(mounted.root).find((el) =>
-				String(el.props.class ?? "").includes("waitlist-card"),
+		const findWaitlistForm = () =>
+			allEls(mounted.root).find(
+				(el) => el.props["data-testid"] === "shared-waitlist-form",
 			);
 		const findWaitlistInput = (
 			card: DNode,
@@ -608,9 +612,14 @@ describe("Issue #505: registration draft preservation", () => {
 			);
 			expect(joinWaitlistButton).toBeDefined();
 			(joinWaitlistButton?.props.onClick as (() => void) | undefined)?.();
+			expect(navigated).toEqual([
+				"/org/pafe/festival/spring-2026/register/class/cls-1",
+			]);
+
+			setActiveView({ view: "class", classId: "cls-1" });
 			await flush();
 
-			const card = findWaitlistCard();
+			const card = findWaitlistForm();
 			expect(card).toBeDefined();
 			if (!card) return;
 
@@ -637,23 +646,14 @@ describe("Issue #505: registration draft preservation", () => {
 			});
 			await flush();
 
-			const closeButton = findButtonByText(mounted.root, "Close waitlist");
-			expect(closeButton).toBeDefined();
-			(closeButton?.props.onClick as (() => void) | undefined)?.();
-			await flush();
-			expect(findWaitlistCard()).toBeUndefined();
-
 			setActiveView({ view: "cart" });
 			await flush();
-			setActiveView({ view: "workspace" });
+			expect(findWaitlistForm()).toBeUndefined();
+
+			setActiveView({ view: "class", classId: "cls-1" });
 			await flush();
 
-			const reopenButton = findButtonByText(mounted.root, "Join Waitlist");
-			expect(reopenButton).toBeDefined();
-			(reopenButton?.props.onClick as (() => void) | undefined)?.();
-			await flush();
-
-			const reopenedCard = findWaitlistCard();
+			const reopenedCard = findWaitlistForm();
 			expect(reopenedCard).toBeDefined();
 			if (!reopenedCard) return;
 

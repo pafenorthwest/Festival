@@ -21,6 +21,7 @@ import type { RepertoireRepository } from "../repertoire/repertoire-repository.j
 import type { OrganizationRepository } from "../repo/organization-repository.js";
 import type { ShopifySecretKeyring } from "../shopify/encryption.js";
 import type { CustomerAccountRepository } from "./customer-account-repository.js";
+import type { ClassRegistrationReader } from "./customer-registration-canonical-mappers.js";
 import { CustomerRegistrationLegacyHelper } from "./customer-registration-legacy-helper.js";
 
 export type {
@@ -35,6 +36,7 @@ export { CUSTOMER_SESSION_COOKIE };
 export interface CustomerAccountServiceOptions
 	extends CustomerOAuthSessionServiceOptions {
 	repertoire?: RepertoireRepository;
+	classRegistrations?: ClassRegistrationReader;
 }
 
 /** Thin delegating facade preserving legacy CustomerAccountService API until S14. */
@@ -87,7 +89,12 @@ export class CustomerAccountService {
 				now: () => this.oauth.now(),
 			},
 			this.children,
-			{ commerce, checkout, repertoire: repertoire ?? options.repertoire },
+			{
+				commerce,
+				checkout,
+				repertoire: repertoire ?? options.repertoire,
+				classRegistrations: options.classRegistrations,
+			},
 		);
 	}
 
@@ -191,6 +198,7 @@ export class CustomerAccountService {
 		csrfToken: string | undefined,
 		origin: string | undefined,
 		input: unknown,
+		classRegistrations?: ClassRegistrationReader,
 	): Promise<{ metadata: ClassRegistrationMetadata }> {
 		return this.legacyRegistration.updateRegistrationMetadata({
 			slug,
@@ -200,6 +208,7 @@ export class CustomerAccountService {
 			csrfToken,
 			origin,
 			input,
+			classRegistrations,
 		});
 	}
 	listRegistrationTeachers = (

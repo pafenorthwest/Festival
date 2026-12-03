@@ -20,6 +20,7 @@ export {
 	PostgresDivisionFestivalRepository,
 } from "./division-festival-repository.js";
 export { DivisionFestivalService } from "./division-festival-service.js";
+export { queryBlockingDraftsForSubtype } from "./registration-catalog-queries.js";
 export {
 	PostgresRegistrationCatalogRepository,
 	type RegistrationCatalogRepository,

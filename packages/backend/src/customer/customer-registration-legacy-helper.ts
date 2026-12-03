@@ -4,19 +4,11 @@ import {
 	type ClassRegistrationMetadata,
 	type CustomerClassRegistrationsResponse,
 	calendarDateInTimezone,
-	deriveFestivalMetadataCutoff,
-	type FestivalClassConfiguration,
-	isAccompanistMembershipGrantActive,
 	type RegistrationAccompanistSummary,
 	type RegistrationEligibleClass,
 	type RegistrationTeacherSummary,
 } from "@festival/common";
 import type { CheckoutRepository } from "../checkout/checkout-repository.js";
-import {
-	prevalidateRepertoirePieces,
-	resolvePieceCatalogWorks,
-	validateAndNormalizeRepertoirePieces,
-} from "../checkout/class-checkout-helpers.js";
 import { lifecycleForEntitlementRead } from "../commerce/entitlement-lifecycle.js";
 import type { MembershipCommerceRepository } from "../commerce/membership-commerce-repository.js";
 import type {
@@ -27,10 +19,14 @@ import type { RepertoireRepository } from "../repertoire/repertoire-repository.j
 import type { OrganizationRepository } from "../repo/organization-repository.js";
 import type { CustomerAccountRepository } from "./customer-account-repository.js";
 import {
+	type ClassRegistrationReader,
+	loadMergedRegistrationResponseItems,
+} from "./customer-registration-canonical-mappers.js";
+import {
 	loadEligibleClassesList,
 	loadRegistrationResponseItems,
-	lookupFestivalById,
 } from "./customer-registration-legacy-mappers.js";
+import { executeUpdateRegistrationMetadata } from "./customer-registration-metadata-update.js";
 
 type LegacyOAuthPort = Pick<
 	CustomerOAuthSessionService,
@@ -45,101 +41,7 @@ interface LegacyRegistrationDeps {
 	commerce?: MembershipCommerceRepository;
 	checkout?: CheckoutRepository;
 	repertoire?: RepertoireRepository;
-}
-
-async function validateLegacyAccompanist(
-	organizations: OrganizationRepository,
-	organizationId: string,
-	rawAcc: unknown,
-	currentId: string | null,
-): Promise<string | null> {
-	if (rawAcc === undefined) return currentId;
-	if (rawAcc === null) return null;
-	if (typeof rawAcc !== "string") {
-		throw new AppError(
-			"Selected accompanist does not have an active membership.",
-			400,
-		);
-	}
-	const trimmed = rawAcc.trim();
-	if (!trimmed) return null;
-	const grants = await organizations.listAccompanistMembershipGrants({
-		organizationId,
-		currentOnly: true,
-	});
-	const active = grants.find(
-		(g) =>
-			(g.id === trimmed || g.customerId === trimmed) &&
-			isAccompanistMembershipGrantActive(g),
-	);
-	if (!active) {
-		throw new AppError(
-			"Selected accompanist does not have an active membership.",
-			400,
-		);
-	}
-	return active.id;
-}
-
-async function applyLegacyMetadataUpdate(
-	organizations: OrganizationRepository,
-	deps: LegacyRegistrationDeps,
-	organizationId: string,
-	existing: ClassRegistrationMetadata,
-	classConfig: FestivalClassConfiguration,
-	input: unknown,
-): Promise<ClassRegistrationMetadata> {
-	if (!input || typeof input !== "object" || Array.isArray(input)) {
-		throw new AppError("Invalid request body.", 400);
-	}
-	const payload = input as {
-		pieces?: unknown;
-		accompanistMembershipId?: unknown;
-		accompanistId?: unknown;
-	};
-	const prevalidatedPieces = prevalidateRepertoirePieces(
-		payload.pieces,
-		classConfig,
-	);
-	const subtypes = await organizations.listRegistrationCatalogValues(
-		organizationId,
-		"class_subtype",
-		false,
-	);
-	const subtype =
-		subtypes.find((s) => s.id === classConfig.classSubtypeId) ?? null;
-	const catalogWorksById = deps.repertoire
-		? await resolvePieceCatalogWorks(
-				prevalidatedPieces,
-				organizationId,
-				deps.repertoire,
-			)
-		: undefined;
-	const pieces = validateAndNormalizeRepertoirePieces(
-		prevalidatedPieces,
-		classConfig,
-		{
-			subtype,
-			catalogWorksById,
-		},
-	);
-	const rawAcc =
-		payload.accompanistMembershipId !== undefined
-			? payload.accompanistMembershipId
-			: payload.accompanistId;
-	const accompanistMembershipId = await validateLegacyAccompanist(
-		organizations,
-		organizationId,
-		rawAcc,
-		existing.accompanistMembershipId,
-	);
-	if (!deps.checkout) {
-		throw new AppError("Checkout repository is not configured.", 500);
-	}
-	return deps.checkout.updateRegistrationMetadata(existing.id, organizationId, {
-		accompanistMembershipId,
-		pieces,
-	});
+	classRegistrations?: ClassRegistrationReader;
 }
 
 async function requireFestivalAndActiveDivision(
@@ -164,59 +66,6 @@ async function requireFestivalAndActiveDivision(
 	);
 	if (!division) throw new AppError("Division was not found.", 404);
 	return { festival, division };
-}
-
-async function prepareLegacyMetadataUpdate(
-	organizations: OrganizationRepository,
-	oauth: LegacyOAuthPort,
-	deps: LegacyRegistrationDeps,
-	params: {
-		slug: string;
-		festivalShortName?: string;
-		registrationId: string;
-		sessionId?: string;
-		csrfToken?: string;
-		origin?: string;
-	},
-) {
-	const access = await oauth.checkoutAccess(
-		params.slug,
-		params.sessionId,
-		params.csrfToken,
-		params.origin,
-	);
-	const organization = await oauth.loadOrganizationBySlug(params.slug);
-	if (!organization) throw new AppError("Organization not found.", 404);
-	if (!deps.commerce || !deps.checkout) {
-		throw new AppError(
-			"Commerce or checkout repository is not configured.",
-			500,
-		);
-	}
-	const entitlement = await deps.commerce.getClassEntitlement(
-		access.organizationId,
-		params.registrationId,
-	);
-	if (!entitlement || entitlement.parentCustomerId !== access.customerId) {
-		throw new AppError("Registration not found.", 404);
-	}
-	const festival = await lookupFestivalById(
-		organizations,
-		access.organizationId,
-		entitlement.festivalId,
-		params.festivalShortName,
-	);
-	const cutoff = deriveFestivalMetadataCutoff(
-		festival.startDate,
-		organization.timezone || "UTC",
-	);
-	if (oauth.now().getTime() >= cutoff.getTime()) {
-		throw new AppError(
-			"Registration metadata edits are closed for this festival.",
-			422,
-		);
-	}
-	return { access, entitlement, festival };
 }
 
 async function collectActiveAccompanists(
@@ -248,6 +97,8 @@ async function collectActiveAccompanists(
 
 /** Temporary registration/eligibility helper for CustomerAccountService until S14 wires S11. */
 export class CustomerRegistrationLegacyHelper {
+	private readonly teacherOverrides = new Map<string, string>();
+
 	constructor(
 		private readonly repository: CustomerAccountRepository,
 		private readonly organizations: OrganizationRepository,
@@ -260,6 +111,7 @@ export class CustomerRegistrationLegacyHelper {
 		slug: string,
 		sessionToken: string,
 		festivalShortName?: string,
+		classRegistrations?: ClassRegistrationReader,
 	): Promise<CustomerClassRegistrationsResponse> {
 		const session = await this.oauth.validateSession(slug, sessionToken);
 		if (!this.deps.commerce || !this.deps.checkout) {
@@ -277,37 +129,68 @@ export class CustomerRegistrationLegacyHelper {
 		if (festivalShortName && !festival) {
 			throw new AppError("Festival not found.", 404);
 		}
-		const [children, entitlements, organization, festivals] = await Promise.all(
-			[
-				this.repository.listChildren(
-					session.organizationId,
-					session.customerId,
-				),
-				this.deps.commerce.listClassEntitlements({
-					organizationId: session.organizationId,
-					parentCustomerId: session.customerId,
-					festivalId: festival?.id,
-				}),
-				this.oauth.loadOrganizationBySlug(slug),
-				festival
-					? Promise.resolve([festival])
-					: this.organizations.listFestivals(session.organizationId),
-			],
-		);
+		const regReader = classRegistrations ?? this.deps.classRegistrations;
+		const [
+			children,
+			entitlements,
+			canonicalRegistrations,
+			organization,
+			festivals,
+		] = await Promise.all([
+			this.repository.listChildren(session.organizationId, session.customerId),
+			this.deps.commerce.listClassEntitlements({
+				organizationId: session.organizationId,
+				parentCustomerId: session.customerId,
+				festivalId: festival?.id,
+			}),
+			regReader
+				? regReader.listByParent(
+						session.organizationId,
+						session.customerId,
+						festival?.id,
+					)
+				: Promise.resolve([]),
+			this.oauth.loadOrganizationBySlug(slug),
+			festival
+				? Promise.resolve([festival])
+				: this.organizations.listFestivals(session.organizationId),
+		]);
 		if (!organization) throw new AppError("Organization not found.", 404);
+		const activeEntitlements = entitlements.filter(
+			(entitlement) => entitlement.status !== "revoked",
+		);
+		if (!regReader) {
+			return {
+				registrations: await loadRegistrationResponseItems(
+					this.organizations,
+					this.deps.commerce,
+					this.deps.checkout,
+					{
+						organizationId: organization.id,
+						timezone: organization.timezone || "UTC",
+						children,
+						festivals,
+						entitlements: activeEntitlements,
+						nowMs: this.oauth.now().getTime(),
+					},
+				),
+			};
+		}
 		return {
-			registrations: await loadRegistrationResponseItems(
+			registrations: await loadMergedRegistrationResponseItems(
 				this.organizations,
 				this.deps.commerce,
 				this.deps.checkout,
 				{
 					organizationId: organization.id,
+					customerId: session.customerId,
 					timezone: organization.timezone || "UTC",
 					children,
 					festivals,
-					entitlements: entitlements.filter(
-						(entitlement) => entitlement.status !== "revoked",
-					),
+					entitlements: activeEntitlements,
+					canonicalRegistrations,
+					classRegistrations: regReader,
+					teacherOverrides: this.teacherOverrides,
 					nowMs: this.oauth.now().getTime(),
 				},
 			),
@@ -322,44 +205,21 @@ export class CustomerRegistrationLegacyHelper {
 		csrfToken?: string;
 		origin?: string;
 		input: unknown;
+		classRegistrations?: ClassRegistrationReader;
 	}): Promise<{ metadata: ClassRegistrationMetadata }> {
-		const { access, entitlement, festival } = await prepareLegacyMetadataUpdate(
-			this.organizations,
-			this.oauth,
-			this.deps,
+		return executeUpdateRegistrationMetadata(
+			{
+				repository: this.repository,
+				organizations: this.organizations,
+				oauth: this.oauth,
+				commerce: this.deps.commerce,
+				checkout: this.deps.checkout,
+				repertoire: this.deps.repertoire,
+				classRegistrations: this.deps.classRegistrations,
+				teacherOverrides: this.teacherOverrides,
+			},
 			params,
 		);
-		const checkout = this.deps.checkout;
-		if (!checkout) {
-			throw new AppError("Checkout repository is not configured.", 500);
-		}
-		const [existing, configs] = await Promise.all([
-			checkout.getRegistrationMetadataByEntitlementId(
-				access.organizationId,
-				entitlement.id,
-			),
-			this.organizations.listFestivalClassConfigurations(
-				access.organizationId,
-				festival.id,
-			),
-		]);
-		if (!existing) throw new AppError("Registration metadata not found.", 404);
-		const classConfig = configs.find(
-			(c) => c.id === entitlement.festivalClassId,
-		);
-		if (!classConfig) {
-			throw new AppError("Festival class configuration not found.", 404);
-		}
-		return {
-			metadata: await applyLegacyMetadataUpdate(
-				this.organizations,
-				this.deps,
-				access.organizationId,
-				existing,
-				classConfig,
-				params.input,
-			),
-		};
 	}
 
 	async listRegistrationTeachers(

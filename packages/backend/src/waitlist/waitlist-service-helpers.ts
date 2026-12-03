@@ -5,22 +5,38 @@ import {
 	CUSTOMER_STAFF_ACCESS_PRIVACY_NOTICE_VERSION,
 	type FestivalClassConfiguration,
 	type FestivalClassWaitlistEntry,
+	type RepertoirePiece,
 } from "@festival/common";
 import type { ClassEntitlementFilter } from "../commerce/class-entitlement-repository.js";
 import type {
 	CustomerAccountRepository,
 	FestivalCustomerRecord,
 } from "../customer/customer-account-repository.js";
+import type {
+	ClassRegistrationRepository,
+	ClassRegistrationService,
+} from "../domains/class-registration/index.js";
+import type { RepertoireRepository } from "../repertoire/repertoire-repository.js";
 import type { OrganizationRepository } from "../repo/organization-repository.js";
 import type { WaitlistRepository } from "./waitlist-repository.js";
 
-export { executeJoinWaitlist } from "./waitlist-join-helpers.js";
+export {
+	executeJoinWaitlist,
+	type JoinWaitlistResult,
+} from "./waitlist-join-helpers.js";
 
 export interface WaitlistEntitlementQueryCapability {
 	listClassEntitlements(
 		filter: ClassEntitlementFilter,
 	): Promise<ClassEntitlement[]>;
 }
+
+export type WaitlistClassRegistrationPort = Pick<
+	ClassRegistrationRepository | ClassRegistrationService,
+	| "findActiveByChildAndClass"
+	| "createWaitlistRegistration"
+	| "submitDraftToWaitlist"
+>;
 
 export interface WaitlistServiceDependencies {
 	waitlistRepo: WaitlistRepository;
@@ -33,6 +49,8 @@ export interface WaitlistServiceDependencies {
 		classId: string,
 		childId: string,
 	) => Promise<boolean>;
+	classRegistrations?: WaitlistClassRegistrationPort;
+	repertoire?: RepertoireRepository;
 }
 
 export interface JoinWaitlistInputParams {
@@ -45,6 +63,11 @@ export interface JoinWaitlistInputParams {
 	parentEmail: string;
 	parentPhone: string;
 	staffAccessConsent: boolean;
+	teacherMembershipId?: string | null;
+	accompanistMembershipId?: string | null;
+	instrumentId?: string | null;
+	pieces?: RepertoirePiece[];
+	registrationId?: string | null;
 }
 
 export interface WithdrawWaitlistInputParams {

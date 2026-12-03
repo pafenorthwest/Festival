@@ -11,6 +11,7 @@ import {
 	executeListWaitlistRosterForAdmin,
 	executeWithdrawWaitlist,
 	type JoinWaitlistInputParams,
+	type JoinWaitlistResult,
 	type ListClassWaitlistRosterParams,
 	type ListParentWaitlistEntriesParams,
 	type ParentWaitlistEntryDto,
@@ -24,6 +25,7 @@ import {
 
 export type {
 	JoinWaitlistInputParams,
+	JoinWaitlistResult,
 	ListClassWaitlistRosterParams,
 	ListParentWaitlistEntriesParams,
 	ParentWaitlistEntryDto,
@@ -61,7 +63,7 @@ export class WaitlistService {
 
 	async joinWaitlist(
 		input: JoinWaitlistInputParams,
-	): Promise<{ entry: FestivalClassWaitlistEntry; alreadyJoined: boolean }> {
+	): Promise<JoinWaitlistResult> {
 		return executeJoinWaitlist(this.deps, input);
 	}
 

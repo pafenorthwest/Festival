@@ -201,6 +201,16 @@ export function adminRoutes() {
 					<Pages.CommunicationTemplatesPage app={app} slug={slug} />
 				))}
 			/>
+			<Route
+				path="/festival/:festivalSlug/registrar/lookup"
+				component={withFestival((slug, festivalSlug, app) => (
+					<Pages.RegistrarLookupPage
+						app={app}
+						slug={slug}
+						festivalSlug={festivalSlug}
+					/>
+				))}
+			/>
 		</>
 	);
 }

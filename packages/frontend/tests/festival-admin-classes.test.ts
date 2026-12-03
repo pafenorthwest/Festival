@@ -49,6 +49,9 @@ const catalogApi = await Bun.file(
 const registrationApi = await Bun.file(
 	new URL("../src/lib/api/registration.ts", import.meta.url),
 ).text();
+const adminRegistrationApi = await Bun.file(
+	new URL("../src/lib/api/admin-registration.ts", import.meta.url),
+).text();
 const styles = await Bun.file(
 	new URL("../src/styles.css", import.meta.url),
 ).text();
@@ -195,6 +198,9 @@ describe("Festival Admin Classes filter bar and status toggling", () => {
 describe("Festival Admin Classes waitlist roster integration", () => {
 	it("exposes getClassWaitlistRoster api function that requests admin waitlist endpoint", async () => {
 		expect(registrationApi).toContain(
+			'export * from "./admin-registration.js";',
+		);
+		expect(adminRegistrationApi).toContain(
 			"export function getClassWaitlistRoster(",
 		);
 		const originalFetch = globalThis.fetch;
@@ -264,13 +270,13 @@ describe("Festival Admin Classes waitlist roster integration", () => {
 		expect(closeButtonMatches).toHaveLength(1);
 	});
 
-	it("wires waitlistClass signal and mounts FestivalClassWaitlistModal within 300 lines", () => {
+	it("wires waitlistClass signal and mounts FestivalClassRegistrationsModal within 300 lines", () => {
 		expect(classesPage).toContain("waitlistClass");
 		expect(classesPage).toContain("setWaitlistClass");
 		expect(classesPage).toContain(
 			"onViewWaitlist={(item) => setWaitlistClass(item)}",
 		);
-		expect(classesPage).toContain("<FestivalClassWaitlistModal");
+		expect(classesPage).toContain("<FestivalClassRegistrationsModal");
 
 		const lineCount = classesPage.trim().split("\n").length;
 		expect(lineCount).toBeLessThanOrEqual(300);

@@ -17,6 +17,7 @@ export {
 
 export interface RegistrationCartItem {
 	lineId: string;
+	classRegistrationId?: string;
 	childId: string;
 	childName: string;
 	divisionId: string;
@@ -84,8 +85,10 @@ export function buildCartItemInput(
 	accompanist: { id: string; name: string } | null,
 	pieces: RepertoirePiece[],
 	instrument?: { id: string; displayName: string } | null,
+	classRegistrationId?: string,
 ): AddRegistrationCartItemInput {
 	return {
+		...(classRegistrationId ? { classRegistrationId } : {}),
 		childId: child.id,
 		childName: child.displayName,
 		divisionId,
@@ -111,6 +114,9 @@ export function cartItemsToLineItemInputs(
 	items: RegistrationCartItem[],
 ): (ClassCheckoutLineItemInput & { classId: string })[] {
 	return items.map((item) => ({
+		...(item.classRegistrationId
+			? { classRegistrationId: item.classRegistrationId }
+			: {}),
 		childId: item.childId,
 		classId: item.classId,
 		festivalClassId: item.classId,

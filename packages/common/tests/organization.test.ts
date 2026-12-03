@@ -56,6 +56,7 @@ describe("organization helpers", () => {
 			"Division Chair",
 			"Music Reviewer",
 			"Concert Chair",
+			"Registrar",
 			"Read Only",
 		]);
 	});

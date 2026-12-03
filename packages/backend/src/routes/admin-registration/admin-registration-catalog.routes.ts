@@ -7,6 +7,7 @@ import {
 	UpdateInstrumentInputSchema,
 	UpdateRegistrationAgeDateInputSchema,
 } from "@festival/common";
+import { sql } from "bun";
 import { type Context, Hono } from "hono";
 import {
 	type ApiVariables,
@@ -17,7 +18,9 @@ import {
 	toJsonError,
 } from "../../auth/tenant-context.js";
 import type { AuthVerifier } from "../../auth/types.js";
+import { queryBlockingDraftsForSubtype } from "../../domains/catalog-repertoire/index.js";
 import { AppError } from "../../errors/app-error.js";
+import { postgresSchemaName } from "../../infra/s09-infra.js";
 import type { OrganizationService } from "../../services/organization-service.js";
 import {
 	type CoLocatedRouteSecurity,
@@ -54,6 +57,10 @@ export const ADMIN_REGISTRATION_CATALOG_ROUTE_SECURITY = [
 	adminRoute("POST", "/organizations/:slug/admin/class-subtypes/reorder"),
 	adminRoute("POST", "/organizations/:slug/admin/instruments/reorder"),
 	adminRoute("POST", "/organizations/:slug/admin/class-subtypes/:id"),
+	adminRoute(
+		"GET",
+		"/organizations/:slug/admin/class-subtypes/:id/blocking-drafts",
+	),
 	adminRoute("POST", "/organizations/:slug/admin/instruments/:id"),
 ] as const satisfies readonly CoLocatedRouteSecurity[];
 
@@ -382,6 +389,42 @@ function buildCatalogReorderRoutes(
 		);
 }
 
+async function handleGetSubtypeBlockingDrafts(
+	c: Context<AdminEnv>,
+	organizationService: OrganizationService,
+) {
+	try {
+		const id = c.req.param("id");
+		if (!id) {
+			throw new AppError("Class subtype ID is required.", 400);
+		}
+		const tenant = getRequiredTenant(c);
+		const repo = organizationService.repository;
+		const subtypes = await repo.listRegistrationCatalogValues(
+			tenant.organization.id,
+			"class_subtype",
+			false,
+		);
+		if (!subtypes.some((item) => item.id === id)) {
+			throw new AppError("Class subtype not found.", 404);
+		}
+		const rawSchema = (repo as { schema?: unknown }).schema;
+		if (typeof rawSchema !== "string") {
+			return c.json({ blockingDrafts: [] });
+		}
+		await repo.ensureReady();
+		const blockingDrafts = await queryBlockingDraftsForSubtype(
+			sql,
+			postgresSchemaName(rawSchema),
+			tenant.organization.id,
+			id,
+		);
+		return c.json({ blockingDrafts });
+	} catch (error) {
+		return toJsonError(c, error);
+	}
+}
+
 function buildCatalogValuesRoutes(
 	organizationService: OrganizationService,
 	authVerifier: AuthVerifier,
@@ -391,6 +434,13 @@ function buildCatalogValuesRoutes(
 	const admin = requireTenantRole(["Admin"]);
 
 	return buildCatalogReorderRoutes(organizationService, authVerifier)
+		.get(
+			"/organizations/:slug/admin/class-subtypes/:id/blocking-drafts",
+			auth,
+			tenant,
+			admin,
+			(c) => handleGetSubtypeBlockingDrafts(c, organizationService),
+		)
 		.post(
 			"/organizations/:slug/admin/class-subtypes/:id",
 			auth,

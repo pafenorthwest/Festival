@@ -118,6 +118,14 @@ export function ConcertoTitleField(props: ConcertoTitleFieldProps) {
 		>
 			<div class="field-help-header concerto-title-label">
 				<label for={props.id}>Title</label>
+				<span
+					class={`parent-badge ${props.catalogWorkId ? "parent-status-available" : "parent-status-neutral"}`}
+					role="status"
+					aria-live="polite"
+					data-testid="repertoire-catalog-status"
+				>
+					{props.catalogWorkId ? "Catalog linked" : "Manual entry"}
+				</span>
 				<HelpTooltip
 					id={`${props.id}-concerto-catalog-help`}
 					label="About concerto catalog works"
@@ -137,7 +145,6 @@ export function ConcertoTitleField(props: ConcertoTitleFieldProps) {
 					data-testid={props.testId}
 					type="text"
 					value={props.title}
-					readOnly={Boolean(props.catalogWorkId)}
 					required
 					autocomplete="off"
 					role={canSearch() ? "combobox" : undefined}
@@ -154,7 +161,7 @@ export function ConcertoTitleField(props: ConcertoTitleFieldProps) {
 					onInput={(event) => {
 						props.onTitleInput(event.currentTarget.value);
 						setActiveIndex(-1);
-						if (canSearch()) setSearchOpen(true);
+						if (!manualEntry()) setSearchOpen(true);
 					}}
 					onKeyDown={handleKeyDown}
 				/>

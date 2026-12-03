@@ -2,6 +2,8 @@ import {
 	AppError,
 	type ClassRegistrationSnapshot,
 	type FestivalClassConfiguration,
+	type FestivalRecord,
+	isFestivalRegistrationOpen,
 	type RepertoirePiece,
 } from "@festival/common";
 
@@ -125,4 +127,30 @@ export function captureLineRegistrationSnapshot(
 				: null,
 		repertoire: params.pieces,
 	};
+}
+
+export function calculateTotalAmount(amounts: readonly string[]): string {
+	let cents = 0;
+	for (const amount of amounts) {
+		const parsed = Number.parseFloat(amount);
+		if (!Number.isFinite(parsed) || parsed < 0) {
+			throw new AppError("Class price is invalid.", 500);
+		}
+		cents += Math.round(parsed * 100);
+	}
+	return (cents / 100).toFixed(2);
+}
+
+export function assertFestivalOpenForCheckout(
+	festival: FestivalRecord,
+	now: Date,
+	timezone: string,
+): void {
+	if (!isFestivalRegistrationOpen(festival, now, timezone || "UTC")) {
+		throw new AppError(
+			"Registration is not currently open for this festival.",
+			409,
+			"registration_closed",
+		);
+	}
 }

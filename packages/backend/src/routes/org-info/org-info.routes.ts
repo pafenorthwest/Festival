@@ -91,6 +91,7 @@ export function buildOrgInfoTenantRoutes(options: OrgInfoRoutesOptions) {
 				"Division Chair",
 				"Music Reviewer",
 				"Concert Chair",
+				"Registrar",
 				"Read Only",
 			]),
 			(c) =>

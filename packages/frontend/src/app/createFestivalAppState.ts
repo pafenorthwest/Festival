@@ -128,6 +128,13 @@ function createShellDerived(
 		return user ? toAuthenticatedUser(user) : null;
 	});
 	const isAdminMember = createMemo(() => sessionMembership()?.role === "Admin");
+	const isRegistrarMember = createMemo(
+		() => sessionMembership()?.role === "Registrar",
+	);
+	const canAccessRegistrarLookup = createMemo(() => {
+		const role = sessionMembership()?.role;
+		return role === "Admin" || role === "Registrar";
+	});
 	const isSessionHydrating = createMemo(
 		() =>
 			!signals.isAuthResolved() ||
@@ -155,10 +162,12 @@ function createShellDerived(
 		adminBreadcrumb,
 		adminUserLabel,
 		authenticatedUser,
+		canAccessRegistrarLookup,
 		isAdminMember,
 		isAdminRoute,
 		isAdminSubRoute,
 		isDropTransferEnabled,
+		isRegistrarMember,
 		isSessionHydrating,
 		route,
 		sessionMembership,

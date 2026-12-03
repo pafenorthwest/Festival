@@ -50,6 +50,7 @@ export async function resolveLinePiecesAndInstrument(params: {
 				params.festivalClass,
 				params.subtype,
 			),
+			organizationId: params.organizationId,
 			preResolvedWorksById: worksMap,
 		},
 	);

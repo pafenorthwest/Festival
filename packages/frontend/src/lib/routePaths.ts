@@ -10,6 +10,7 @@ export type AppRoute =
 	| { kind: "festival-public"; slug: string; festivalSlug: string }
 	| { kind: "festival-admin"; slug: string; festivalSlug: string }
 	| { kind: "festival-admin-classes"; slug: string; festivalSlug: string }
+	| { kind: "festival-registrar-lookup"; slug: string; festivalSlug: string }
 	| { kind: "festival-volunteers"; slug: string; festivalSlug: string }
 	| { kind: "festival-register"; slug: string; festivalSlug: string }
 	| {
@@ -87,6 +88,13 @@ export function buildFestivalAdminClassesPath(
 	festivalSlug: string,
 ): string {
 	return `${buildFestivalAdminPath(slug, festivalSlug)}/classes`;
+}
+
+export function buildFestivalRegistrarLookupPath(
+	slug: string,
+	festivalSlug: string,
+): string {
+	return `/org/${slug}/festival/${festivalSlug}/registrar/lookup`;
 }
 
 export function buildFestivalVolunteersPath(
@@ -229,6 +237,7 @@ export function isOrganizationPageRoute(route: AppRoute): boolean {
 		route.kind === "festival-register" ||
 		route.kind === "festival-register-class" ||
 		route.kind === "festival-cart" ||
+		route.kind === "festival-registrar-lookup" ||
 		route.kind === "festival-volunteers" ||
 		route.kind === "org-root" ||
 		route.kind === "org-public-directory" ||

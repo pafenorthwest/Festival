@@ -49,6 +49,7 @@ export class ClassCheckoutExecutionService {
 			deps.customers,
 			deps.commerce,
 			this.now,
+			deps.classRegistrations,
 		);
 	}
 

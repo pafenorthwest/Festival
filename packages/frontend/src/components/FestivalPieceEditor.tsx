@@ -82,7 +82,16 @@ export function FestivalPieceEditor(props: FestivalPieceEditorProps) {
 		field: K,
 		value: RepertoirePieceDraft[K],
 	) {
-		const next = { ...draft(), [field]: value };
+		const current = draft();
+		const shouldUnlink =
+			Boolean(current.catalogWorkId) &&
+			(field === "title" || field === "composer") &&
+			value !== current[field];
+		const next: RepertoirePieceDraft = {
+			...current,
+			[field]: value,
+			...(shouldUnlink ? { catalogWorkId: undefined } : {}),
+		};
 		setDraft(next);
 		setError("");
 		props.onDraftChange?.(next, activeIndex());
@@ -144,7 +153,19 @@ export function FestivalPieceEditor(props: FestivalPieceEditorProps) {
 									<p class="parent-eyebrow">Piece {index() + 1}</p>
 									<h3>{piece.title}</h3>
 								</div>
-								<span class="parent-badge parent-status-available">Saved</span>
+								<div>
+									<span class="parent-badge parent-status-available">
+										Saved
+									</span>
+									<Show when={props.catalogScope || piece.catalogWorkId}>
+										{" "}
+										<span
+											class={`parent-badge ${piece.catalogWorkId ? "parent-status-available" : "parent-status-neutral"}`}
+										>
+											{piece.catalogWorkId ? "Catalog linked" : "Manual entry"}
+										</span>
+									</Show>
+								</div>
 							</div>
 							<p>
 								{piece.composer}

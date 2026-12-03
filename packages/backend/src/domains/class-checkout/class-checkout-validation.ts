@@ -1,14 +1,18 @@
 import {
 	type AccompanistMembershipGrant,
 	AppError,
+	type CanonicalWork,
 	type FestivalClassConfiguration,
 	type FestivalRecord,
 	getRepertoireTitleLimit,
 	isCatalogWorkClassifiedAsConcerto,
-	isFestivalRegistrationOpen,
 	type RepertoirePiece,
 } from "@festival/common";
-import { buildEligibilityRejectionError } from "./class-checkout-validation-helpers.js";
+import {
+	assertFestivalOpenForCheckout,
+	buildEligibilityRejectionError,
+	calculateTotalAmount,
+} from "./class-checkout-validation-helpers.js";
 import type {
 	CheckoutCatalogReadPort,
 	CheckoutChildAgeSnapshotRecord,
@@ -154,6 +158,40 @@ export function prevalidateRepertoirePieces(
 	return pieces as RepertoirePiece[];
 }
 
+function resolveValidatedCatalogWork(
+	catalogWorkId: string,
+	options?: RepertoireValidationOptions,
+): CanonicalWork {
+	const work = options?.preResolvedWorksById?.get(catalogWorkId) ?? null;
+	const orgMatches =
+		!options?.organizationId ||
+		!work?.organizationId ||
+		work.organizationId === options.organizationId;
+	if (options?.catalogWorkMustBeConcerto) {
+		if (
+			!work ||
+			!orgMatches ||
+			!work.isActive ||
+			!isCatalogWorkClassifiedAsConcerto(work)
+		) {
+			throw new AppError(
+				"The selected catalog work must be an active concerto.",
+				400,
+				"concerto_catalog_work_required",
+			);
+		}
+		return work;
+	}
+	if (!work || !orgMatches || !work.isActive) {
+		throw new AppError(
+			"Selected catalog work was not found or is inactive.",
+			400,
+			"catalog_work_invalid",
+		);
+	}
+	return work;
+}
+
 function normalizeValidatedPiece(
 	piece: RepertoirePiece,
 	options?: RepertoireValidationOptions,
@@ -162,33 +200,23 @@ function normalizeValidatedPiece(
 		typeof piece.catalogWorkId === "string" && piece.catalogWorkId.trim()
 			? piece.catalogWorkId.trim()
 			: undefined;
-	if (catalogWorkId && options?.catalogWorkMustBeConcerto) {
-		const work = options.preResolvedWorksById?.get(catalogWorkId);
-		if (!work?.isActive || !isCatalogWorkClassifiedAsConcerto(work)) {
-			throw new AppError(
-				"The selected catalog work must be an active concerto.",
-				400,
-				"concerto_catalog_work_required",
-			);
-		}
-	} else if (catalogWorkId) {
-		const work = options?.preResolvedWorksById?.get(catalogWorkId);
-		if (!work?.isActive) {
-			throw new AppError(
-				"Selected catalog work was not found or is inactive.",
-				400,
-				"catalog_work_invalid",
-			);
-		}
-	}
+	const work = catalogWorkId
+		? resolveValidatedCatalogWork(catalogWorkId, options)
+		: null;
 	const movement =
 		typeof piece.movement === "string" && piece.movement.trim()
 			? piece.movement.trim()
 			: undefined;
+	const canonicalTitle = work
+		? (work.displayTitle ?? work.title).trim() || piece.title.trim()
+		: piece.title.trim();
+	const canonicalComposer = work?.composerName?.trim()
+		? work.composerName.trim()
+		: piece.composer.trim();
 	return {
 		...(catalogWorkId ? { catalogWorkId } : {}),
-		title: piece.title.trim(),
-		composer: piece.composer.trim(),
+		title: canonicalTitle,
+		composer: canonicalComposer,
 		...(movement ? { movement } : {}),
 		durationSeconds: piece.durationSeconds,
 	};
@@ -408,18 +436,6 @@ export async function resolveFestivalAndClassConfig(
 	return { festival, festivalClass };
 }
 
-export function calculateTotalAmount(amounts: readonly string[]): string {
-	let cents = 0;
-	for (const amount of amounts) {
-		const parsed = Number.parseFloat(amount);
-		if (!Number.isFinite(parsed) || parsed < 0) {
-			throw new AppError("Class price is invalid.", 500);
-		}
-		cents += Math.round(parsed * 100);
-	}
-	return (cents / 100).toFixed(2);
-}
-
 export async function verifyPostCartCreateCapacityCutoff(params: {
 	commerce: CheckoutCommerceReadPort;
 	organizations?: Pick<
@@ -460,18 +476,8 @@ export async function verifyPostCartCreateCapacityCutoff(params: {
 	return null;
 }
 
-export function assertFestivalOpenForCheckout(
-	festival: FestivalRecord,
-	now: Date,
-	timezone: string,
-): void {
-	if (!isFestivalRegistrationOpen(festival, now, timezone || "UTC")) {
-		throw new AppError(
-			"Registration is not currently open for this festival.",
-			409,
-			"registration_closed",
-		);
-	}
-}
-
-export { buildEligibilityRejectionError };
+export {
+	assertFestivalOpenForCheckout,
+	buildEligibilityRejectionError,
+	calculateTotalAmount,
+};

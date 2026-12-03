@@ -152,3 +152,115 @@ export const AdminDiscardDraftClassRegistrationBodySchema = v.strictObject({
 export type AdminDiscardDraftClassRegistrationBody = v.InferOutput<
 	typeof AdminDiscardDraftClassRegistrationBodySchema
 >;
+
+export interface AdminClassRegistrationCounts {
+	waitlist: number;
+	availableForRegistration: number;
+	registered: number;
+	withdrawn: number;
+}
+
+export interface AdminClassRegistrationEntryDto {
+	id: string;
+	state: ClassRegistrationState;
+	festivalClassId: string;
+	childId: string;
+	childName: string;
+	parentCustomerId: string;
+	parentName: string;
+	parentEmail: string | null;
+	parentPhone: string | null;
+	queuedAt: string | null;
+	offeredAt: string | null;
+	registeredAt: string | null;
+	withdrawnAt: string | null;
+	hasBlockingCheckout: boolean;
+	teacherName: string | null;
+	accompanistName: string | null;
+	repertoireSummary: string | null;
+}
+
+export interface AdminOpenOfferContactDto {
+	parentCustomerId: string;
+	parentName: string;
+	parentEmail: string | null;
+	parentPhone: string | null;
+	offerCount: number;
+	lastOfferedAt: string | null;
+}
+
+export interface AdminClassRegistrationsResponse {
+	festivalClassId: string;
+	className: string;
+	counts: AdminClassRegistrationCounts;
+	activeEntries: AdminClassRegistrationEntryDto[];
+	withdrawnEntries: AdminClassRegistrationEntryDto[];
+	openOfferContacts: AdminOpenOfferContactDto[];
+}
+
+export interface AdminBlockingDraftDto {
+	id: string;
+	festivalId: string;
+	festivalShortName: string;
+	festivalName: string;
+	festivalClassId: string;
+	className: string;
+	childId: string;
+	childName: string;
+	parentCustomerId: string;
+	parentName: string;
+	parentEmail: string | null;
+	hasBlockingCheckout: boolean;
+	createdAt: string;
+	updatedAt: string;
+}
+
+export type RegistrarEvidenceCategory =
+	| "no_linked_order"
+	| "unresolved_checkout"
+	| "verified_payment_awaiting_registration"
+	| "completed_registration"
+	| "withdrawn_history";
+
+export interface RegistrarLookupRegistrationSection {
+	id: string;
+	state: ClassRegistrationState;
+	festivalId: string;
+	festivalShortName: string;
+	festivalName: string;
+	festivalClassId: string;
+	className: string;
+	childId: string;
+	childName: string;
+	parentCustomerId: string;
+	parentName: string;
+	parentEmail: string | null;
+	queuedAt: string | null;
+	offeredAt: string | null;
+	registeredAt: string | null;
+	withdrawnAt: string | null;
+	discardedAt: string | null;
+}
+
+export interface RegistrarLookupPaymentEvidenceSection {
+	evidenceCategory: RegistrarEvidenceCategory;
+	verificationTime: string | null;
+	safeOrderReference: string | null;
+	safeCheckoutReference: string | null;
+	paidAmountCents: number | null;
+	paidCurrencyCode: string | null;
+	isStaleOrUnverifiable: boolean;
+	staleReason: string | null;
+	statusLabel: string;
+}
+
+export interface RegistrarLookupEntryDto {
+	registration: RegistrarLookupRegistrationSection | null;
+	paymentEvidence: RegistrarLookupPaymentEvidenceSection;
+}
+
+export interface RegistrarLookupResponse {
+	query: string;
+	festivalShortName: string;
+	entries: RegistrarLookupEntryDto[];
+}

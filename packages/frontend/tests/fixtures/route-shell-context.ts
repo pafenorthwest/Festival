@@ -117,6 +117,7 @@ const pageNames = [
 	"OrganizationRootPage",
 	"PrivacyPolicyPage",
 	"PublicDirectoryPage",
+	"RegistrarLookupPage",
 	"VolunteerRolesPage",
 ] as const;
 

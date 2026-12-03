@@ -546,9 +546,9 @@ describe("Class Registration Lifecycle Routes", () => {
 		const routeBody = (await routeListRes.json()) as {
 			registrations: Array<{ entitlement: { id: string } }>;
 		};
-		expect(routeBody.registrations.map((r) => r.entitlement.id)).toEqual([
-			"ent-confirmed",
-		]);
+		const routeIds = routeBody.registrations.map((r) => r.entitlement.id);
+		expect(routeIds).toEqual([waitlist.registration.id, "ent-confirmed"]);
+		expect(routeIds).not.toContain(draft.registration.id);
 
 		// Port-backed CustomerRegistrationQueryService also excludes discarded/revoked
 		const queryService = new CustomerRegistrationQueryService({

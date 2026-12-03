@@ -39,6 +39,10 @@ export class PostgresCustomerAccountRepository
 		this.children = new PostgresChildProfileRepository(schema);
 	}
 
+	getSchemaName(): string {
+		return this.schema;
+	}
+
 	async ensureReady() {
 		await initializePostgresSchema(this.schema);
 	}
