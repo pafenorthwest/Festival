@@ -432,7 +432,7 @@ export function shouldExecutionBlock(
 	const expires = store.intentExpiry(value.organizationId, value.intentId);
 	return (
 		value.checkpoint === "attached" &&
-		["ready", "retryable", "completed"].includes(value.state) &&
+		["ready", "retryable", "completed", "running"].includes(value.state) &&
 		Boolean(expires && expires <= store.now().toISOString())
 	);
 }

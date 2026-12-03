@@ -362,6 +362,38 @@ describe("deterministic class checkout recovery routes", () => {
 			idempotencyKey: VALID_UUID,
 		});
 	});
+	it("projects submissionMatched on resolved recovery status responses", async () => {
+		for (const submissionMatched of [false, true]) {
+			const { customerAccountService, classCheckoutService } =
+				createFakeServices();
+			Object.assign(classCheckoutService, {
+				recoveryStatus: async () => ({
+					status: "resolved",
+					recoveryReference: reference,
+					festivalShortName: "spring-2026",
+					reasonCode: "checkout_already_completed",
+					retryAllowed: false,
+					submissionMatched,
+				}),
+			});
+			const result = await req(
+				createTestApp({ customerAccountService, classCheckoutService }),
+				"POST",
+				path,
+				headers,
+				JSON.stringify({ recoveryReference: reference }),
+			);
+			expect(result.status).toBe(200);
+			expect(await result.json()).toEqual({
+				status: "resolved",
+				recoveryReference: reference,
+				festivalShortName: "spring-2026",
+				reasonCode: "checkout_already_completed",
+				retryAllowed: false,
+				submissionMatched,
+			});
+		}
+	});
 	it("rejects missing authentication, bearer principals, keys, and extra payload fields", async () => {
 		const { customerAccountService, classCheckoutService } =
 			createFakeServices();

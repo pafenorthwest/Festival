@@ -95,7 +95,14 @@ export async function recoveryStatusOp(
 	}
 	if (intent) {
 		const resolved = resolvedCheckoutStatus(intent.status, record);
-		if (resolved) return resolved;
+		if (resolved) {
+			return resolved.status === "resolved"
+				? {
+						...resolved,
+						submissionMatched: intent.idempotencyKey === input.idempotencyKey,
+					}
+				: resolved;
+		}
 	}
 
 	if (record.state === "completed" || record.state === "ready") {

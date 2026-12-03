@@ -9,6 +9,8 @@ export interface ClassCheckoutRecoveryStatusDto {
 	reasonCode: string;
 	retryAllowed: boolean;
 	restartAllowed?: boolean;
+	/** Whether the recovery status matches the caller's submitted idempotency key. */
+	submissionMatched?: boolean;
 	checkoutUrl?: string;
 	correlationId?: string;
 	recordedAtIso?: string;

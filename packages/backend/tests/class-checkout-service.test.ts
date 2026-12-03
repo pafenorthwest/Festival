@@ -2567,6 +2567,213 @@ describe("ClassCheckoutService", () => {
 		});
 		expect(lookup).toHaveBeenCalledTimes(1);
 	});
+
+	it("distinguishes submissionMatched for matching vs separate idempotency keys when a blocking checkout is resolved", async () => {
+		for (const resolution of ["approved", "abandoned"] as const) {
+			const f = await createFixture();
+			const festivalShortName = required(f.festival).shortName;
+			const first = await f.service.start({
+				...f.defaultInput,
+				idempotencyKey: "k1-original-submission",
+				festivalShortName,
+			});
+			const record = required(
+				await f.checkout.classExecutions.get(f.organization.id, first.intentId),
+			);
+
+			if (resolution === "approved") {
+				await f.checkout.resolveIntent(first.intentId, "approved");
+			} else {
+				f.now.setTime(f.now.getTime() + 31 * 60_000);
+				const cleared = await f.checkout.classExecutions.clearAbandonedCart({
+					organizationId: f.organization.id,
+					recoveryReference: record.recoveryReference,
+					expectedGeneration: record.generation,
+					actorId: "admin-1",
+				});
+				expect(cleared).not.toBeNull();
+			}
+
+			const separateKeyStatus = await f.service.recoveryStatus({
+				organizationId: f.organization.id,
+				customerId: f.customer.id,
+				sessionId: f.session.sessionId,
+				recoveryReference: record.recoveryReference,
+				idempotencyKey: "k2-separate-submission",
+				festivalShortName,
+			});
+			expect(separateKeyStatus).toMatchObject({
+				status: "resolved",
+				submissionMatched: false,
+			});
+
+			const matchingKeyStatus = await f.service.recoveryStatus({
+				organizationId: f.organization.id,
+				customerId: f.customer.id,
+				sessionId: f.session.sessionId,
+				recoveryReference: record.recoveryReference,
+				idempotencyKey: "k1-original-submission",
+				festivalShortName,
+			});
+			expect(matchingKeyStatus).toMatchObject({
+				status: "resolved",
+				submissionMatched: true,
+			});
+		}
+	});
+
+	it("blocks a new checkout without creating a second cart when an expired attached checkout is running before sweep", async () => {
+		const f = await createFixture();
+		const createCartSpy = spyOn(f.storefront, "createCart");
+		const first = await f.service.start({
+			...f.defaultInput,
+			idempotencyKey: "k1-attached-running",
+		});
+		expect(createCartSpy).toHaveBeenCalledTimes(1);
+
+		const claimed = required(
+			await f.checkout.classExecutions.claim({
+				organizationId: f.organization.id,
+				intentId: first.intentId,
+				owner: "replay-worker",
+				leaseMs: 60 * 60_000,
+				allowCompleted: true,
+			}),
+		);
+		expect(claimed).toMatchObject({
+			checkpoint: "attached",
+			state: "running",
+		});
+
+		// Active worker lease (> now) while intent is expired (<= now), BEFORE reapExpired.
+		f.now.setTime(f.now.getTime() + 31 * 60_000);
+		await expect(
+			f.service.start({
+				...f.defaultInput,
+				idempotencyKey: "k2-active-lease",
+			}),
+		).rejects.toMatchObject({
+			status: 409,
+			code: "checkout_in_progress",
+		});
+		expect(createCartSpy).toHaveBeenCalledTimes(1);
+
+		// Expired worker lease (<= now) AND expired intent (<= now), STILL BEFORE reapExpired.
+		f.now.setTime(f.now.getTime() + 31 * 60_000);
+		let expiredLeaseError: unknown;
+		try {
+			await f.service.start({
+				...f.defaultInput,
+				idempotencyKey: "k3-expired-lease",
+			});
+		} catch (error) {
+			expiredLeaseError = error;
+		}
+		expect(expiredLeaseError).toBeInstanceOf(
+			ClassCheckoutRecoveryRequiredError,
+		);
+		expect(expiredLeaseError).toMatchObject({ status: 409 });
+		expect(createCartSpy).toHaveBeenCalledTimes(1);
+	});
+
+	it("preserves uncertain create_dispatched executions across lease expiry and reapExpired without creating a second cart", async () => {
+		const f = await createFixture();
+		const createCartSpy = spyOn(f.storefront, "createCart");
+		const created = await f.checkout.createIntent({
+			organizationId: f.organization.id,
+			customerId: f.customer.id,
+			sessionId: f.session.sessionId,
+			idempotencyKey: "k1-uncertain-dispatch",
+			intentType: "class_entry",
+			shopifyProductGid: "gid://shopify/Product/100",
+			shopifyVariantGid: "gid://shopify/ProductVariant/200",
+			amount: "45.00",
+			currencyCode: "USD",
+			expiresAtIso: new Date(f.now.getTime() + 30 * 60_000).toISOString(),
+			classExecution: {
+				fingerprint: "fp-uncertain",
+				requestSnapshot: { festivalShortName: required(f.festival).shortName },
+			},
+		});
+		if (created.kind !== "created") throw new Error("Expected initial intent");
+		const worker = required(
+			await f.checkout.classExecutions.claim({
+				organizationId: f.organization.id,
+				intentId: created.intent.id,
+				owner: "worker-1",
+				leaseMs: 30_000,
+			}),
+		);
+		await f.checkout.classExecutions.transition({
+			claim: {
+				organizationId: f.organization.id,
+				intentId: created.intent.id,
+				owner: "worker-1",
+				generation: worker.generation,
+			},
+			checkpoint: "create_dispatched",
+		});
+
+		// Expire worker lease, BEFORE reapExpired.
+		f.now.setTime(f.now.getTime() + 35_000);
+		expect(
+			await f.checkout.classExecutions.findBlocking(
+				f.organization.id,
+				f.customer.id,
+			),
+		).toMatchObject({
+			intentId: created.intent.id,
+			checkpoint: "create_dispatched",
+			state: "running",
+		});
+		await expect(
+			f.service.start({
+				...f.defaultInput,
+				idempotencyKey: "k2-before-reap",
+			}),
+		).rejects.toBeInstanceOf(ClassCheckoutRecoveryRequiredError);
+		expect(createCartSpy).not.toHaveBeenCalled();
+
+		// AFTER reapExpired (idempotent if preflight already reaped it).
+		await f.checkout.classExecutions.reapExpired(f.organization.id);
+		const reaped = required(
+			await f.checkout.classExecutions.get(
+				f.organization.id,
+				created.intent.id,
+			),
+		);
+		expect(reaped).toMatchObject({
+			state: "recovery_required",
+			resultCode: "checkout_creation_unknown",
+		});
+		await expect(
+			f.service.start({
+				...f.defaultInput,
+				idempotencyKey: "k3-after-reap",
+			}),
+		).rejects.toMatchObject({
+			status: 409,
+			recovery: {
+				status: "recovery_required",
+				reasonCode: "checkout_creation_unknown",
+			},
+		});
+		expect(createCartSpy).not.toHaveBeenCalled();
+
+		await expect(
+			f.service.resolveRecovery({
+				organizationId: f.organization.id,
+				recoveryReference: reaped.recoveryReference,
+				expectedGeneration: reaped.generation,
+				actorId: "admin-1",
+				reason: "Attempt retry without provider evidence",
+				action: "retry_pre_dispatch",
+			}),
+		).rejects.toMatchObject({
+			status: 409,
+			code: "checkout_recovery_evidence_required",
+		});
+	});
 	it("captures an explicit unknown instrument when an existing client omits selection", async () => {
 		const f = await createFixture();
 		const insert = spyOn(f.checkout, "insertRegistrationMetadata");

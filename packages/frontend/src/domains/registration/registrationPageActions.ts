@@ -231,7 +231,7 @@ export function createCheckoutRecoveryHandlers(
 			error instanceof ApiError &&
 			[400, 404, 422].includes(error.status)
 		) {
-			ctx.cart.releaseCheckout();
+			ctx.cart.releaseCheckout({ retireKey: true });
 		}
 		ctx.setCheckoutError(
 			error instanceof Error
@@ -267,6 +267,16 @@ export function createCheckoutRecoveryHandlers(
 				submission.idempotencyKey,
 			);
 			if (ctx.isDisposed() || ctx.cart.checkoutSubmission() !== submission) {
+				return;
+			}
+			const recoveryFestival =
+				result.festivalShortName ?? recovery.festivalShortName;
+			const isSeparateBlocker =
+				(Boolean(recoveryFestival) && recoveryFestival !== ctx.festivalSlug) ||
+				result.submissionMatched === false;
+			if (result.status === "resolved" && isSeparateBlocker) {
+				ctx.cart.releaseCheckout({ retireKey: true });
+				await ctx.refreshPendingCheckout?.();
 				return;
 			}
 			ctx.cart.setCheckoutRecovery(result);

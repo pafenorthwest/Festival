@@ -37,6 +37,7 @@ export interface ClassCheckoutRecoveryStatus {
 	reasonCode: string;
 	retryAllowed: boolean;
 	restartAllowed?: boolean;
+	submissionMatched?: boolean;
 	recordedAtIso?: string;
 	checkoutUrl?: string;
 	correlationId?: string;

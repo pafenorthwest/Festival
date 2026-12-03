@@ -455,4 +455,186 @@ describe("class checkout execution evidence and ownership", () => {
 			false,
 		);
 	});
+
+	it("blocks expired attached running checkouts before sweep for both expired and active worker leases", async () => {
+		let now = Date.parse("2026-11-08T12:00:00Z");
+		const checkout = new InMemoryCheckoutRepository(() => new Date(now));
+		const input = {
+			organizationId: "org",
+			customerId: "customer",
+			sessionId: "session",
+			idempotencyKey: "key-1",
+			intentType: "class_entry" as const,
+			shopifyProductGid: "product",
+			shopifyVariantGid: "variant",
+			amount: "50.00",
+			currencyCode: "USD",
+			expiresAtIso: new Date(now + 30_000).toISOString(),
+			classExecution: {
+				fingerprint: "fingerprint",
+				requestSnapshot: { lines: [] },
+			},
+		};
+		const created = await checkout.createIntent(input);
+		if (created.kind !== "created") throw new Error("Expected initial intent");
+		const repository = checkout.classExecutions;
+		const worker = required(
+			await repository.claim({
+				organizationId: "org",
+				intentId: created.intent.id,
+				owner: "worker",
+				leaseMs: 60_000,
+			}),
+		);
+		await repository.transition({
+			claim: {
+				organizationId: "org",
+				intentId: created.intent.id,
+				owner: "worker",
+				generation: worker.generation,
+			},
+			checkpoint: "attached",
+			shopifyCartId: "remote",
+			state: "running",
+		});
+
+		// Active worker lease (> now) while intent is expired (<= now), before reapExpired.
+		now += 35_000;
+		expect(await repository.findBlocking("org", "customer")).toMatchObject({
+			intentId: created.intent.id,
+			checkpoint: "attached",
+			state: "running",
+		});
+		expect(
+			(
+				await checkout.createIntent({
+					...input,
+					sessionId: "session-2",
+					idempotencyKey: "key-2",
+					expiresAtIso: new Date(now + 60_000).toISOString(),
+				})
+			).kind,
+		).toBe("in_progress");
+
+		// Expired worker lease (<= now) AND expired intent (<= now), still before reapExpired.
+		now += 35_000;
+		expect(await repository.findBlocking("org", "customer")).toMatchObject({
+			intentId: created.intent.id,
+			checkpoint: "attached",
+			state: "running",
+		});
+		expect(
+			(
+				await checkout.createIntent({
+					...input,
+					sessionId: "session-3",
+					idempotencyKey: "key-3",
+					expiresAtIso: new Date(now + 60_000).toISOString(),
+				})
+			).kind,
+		).toBe("in_progress");
+	});
+
+	it("preserves uncertain create_dispatched executions across lease expiry and reapExpired", async () => {
+		let now = Date.parse("2026-11-08T12:00:00Z");
+		const checkout = new InMemoryCheckoutRepository(() => new Date(now));
+		const input = {
+			organizationId: "org",
+			customerId: "customer",
+			sessionId: "session",
+			idempotencyKey: "key-1",
+			intentType: "class_entry" as const,
+			shopifyProductGid: "product",
+			shopifyVariantGid: "variant",
+			amount: "50.00",
+			currencyCode: "USD",
+			expiresAtIso: new Date(now + 300_000).toISOString(),
+			classExecution: {
+				fingerprint: "fingerprint",
+				requestSnapshot: { lines: [] },
+			},
+		};
+		const created = await checkout.createIntent(input);
+		if (created.kind !== "created") throw new Error("Expected initial intent");
+		const repository = checkout.classExecutions;
+		const worker = required(
+			await repository.claim({
+				organizationId: "org",
+				intentId: created.intent.id,
+				owner: "worker",
+				leaseMs: 30_000,
+			}),
+		);
+		await repository.transition({
+			claim: {
+				organizationId: "org",
+				intentId: created.intent.id,
+				owner: "worker",
+				generation: worker.generation,
+			},
+			checkpoint: "create_dispatched",
+		});
+
+		// Expire worker lease, BEFORE reapExpired.
+		now += 35_000;
+		expect(await repository.findBlocking("org", "customer")).toMatchObject({
+			intentId: created.intent.id,
+			checkpoint: "create_dispatched",
+			state: "running",
+		});
+		expect(
+			await repository.claim({
+				organizationId: "org",
+				intentId: created.intent.id,
+				owner: "retry",
+			}),
+		).toBeNull();
+		expect(
+			(
+				await checkout.createIntent({
+					...input,
+					sessionId: "session-2",
+					idempotencyKey: "key-2",
+					expiresAtIso: new Date(now + 300_000).toISOString(),
+				})
+			).kind,
+		).toBe("in_progress");
+
+		// AFTER reapExpired.
+		expect(await repository.reapExpired("org")).toBe(1);
+		const reaped = required(await repository.get("org", created.intent.id));
+		expect(reaped).toMatchObject({
+			checkpoint: "create_dispatched",
+			state: "recovery_required",
+			resultCode: "checkout_creation_unknown",
+		});
+		expect(await repository.findBlocking("org", "customer")).toMatchObject({
+			intentId: created.intent.id,
+			state: "recovery_required",
+			resultCode: "checkout_creation_unknown",
+		});
+		expect(
+			(
+				await checkout.createIntent({
+					...input,
+					sessionId: "session-3",
+					idempotencyKey: "key-3",
+					expiresAtIso: new Date(now + 300_000).toISOString(),
+				})
+			).kind,
+		).toBe("in_progress");
+		await expect(
+			repository.resolve({
+				organizationId: "org",
+				intentId: created.intent.id,
+				expectedGeneration: reaped.generation,
+				actorId: "admin",
+				reason: "Attempt unsafe retry without provider evidence",
+				action: "retry_pre_dispatch",
+			}),
+		).rejects.toMatchObject({
+			status: 409,
+			code: "checkout_recovery_evidence_required",
+		});
+	});
 });

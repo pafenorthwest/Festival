@@ -264,7 +264,7 @@ export async function findBlockingRowTx(
 				)
 				OR (
 					e.checkpoint = 'attached'
-					AND e.state IN ('ready', 'retryable', 'completed')
+					AND e.state IN ('ready', 'retryable', 'completed', 'running')
 					AND i.expires_at <= clock_timestamp()
 				)
 			)))

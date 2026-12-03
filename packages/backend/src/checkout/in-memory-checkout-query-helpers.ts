@@ -215,7 +215,9 @@ export function createInMemoryClassExecutionsRepo(
 				intent.organizationId === execution.organizationId &&
 				intent.status !== "approved" &&
 				!isAbandonedCartCleared(intent.status, execution) &&
-				(Boolean(intent.cartReference) || intent.status === "needs_review")
+				(Boolean(intent.cartReference) ||
+					intent.status === "needs_review" ||
+					execution.checkpoint === "attached")
 			);
 		},
 		(execution) => findAbandonedCart(lazyStore, execution),

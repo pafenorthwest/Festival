@@ -1,7 +1,16 @@
-import { expect, test } from "bun:test";
+import { expect, mock, test } from "bun:test";
 import { sql } from "bun";
 import { PostgresCheckoutRepository } from "../src/checkout/postgres-checkout-repository.js";
 import { PostgresMembershipCommerceRepository } from "../src/commerce/postgres-membership-commerce-repository.js";
+import {
+	ClassCheckoutRecoveryRequiredError,
+	silentClassCheckoutFailureLogger,
+} from "../src/domains/class-checkout/class-checkout-errors.js";
+import {
+	preflightRecoveryOp,
+	type RecoveryOpsDeps,
+	recoveryStatusOp,
+} from "../src/domains/class-checkout/class-checkout-recovery-ops.js";
 import {
 	currentPostgresFixture,
 	resetPostgresFixture,
@@ -1368,5 +1377,196 @@ postgresTest(
 		expect(await f.repository.get("org", "intent")).toMatchObject({
 			state: "completed",
 		});
+	},
+);
+
+function makeRecoveryDeps(
+	checkout: PostgresCheckoutRepository,
+	createCart = mock(async () => ({ shopifyCartId: "gid://shopify/Cart/2" })),
+): { deps: RecoveryOpsDeps; createCart: typeof createCart } {
+	const deps: RecoveryOpsDeps = {
+		organizations: {} as RecoveryOpsDeps["organizations"],
+		catalog: {} as RecoveryOpsDeps["catalog"],
+		customers: {} as RecoveryOpsDeps["customers"],
+		checkout,
+		storefront: {
+			createCart,
+			checkout: async () => ({
+				checkoutUrl: "https://festival.myshopify.com/checkouts/c2",
+			}),
+		},
+		failureLogger: silentClassCheckoutFailureLogger,
+		now: () => new Date(),
+	};
+	return { deps, createCart };
+}
+
+postgresTest(
+	"expired attached running checkout with expired worker lease blocks before sweep without admitting a second cart",
+	async () => {
+		const f = await expiredAttachedFixture();
+		await sql.unsafe(
+			`UPDATE ${f.schema}.class_checkout_executions SET state='running', lease_owner='worker', lease_expires_at=NOW()-INTERVAL '5 minutes' WHERE intent_id='intent'`,
+		);
+		// Do NOT call reapExpired.
+		expect(await f.repository.findBlocking("org", "customer")).toMatchObject({
+			intentId: "intent",
+			checkpoint: "attached",
+			state: "running",
+		});
+		expect(
+			(
+				await f.checkout.createIntent({
+					organizationId: "org",
+					customerId: "customer",
+					sessionId: "fresh-session",
+					idempotencyKey: "fresh-key",
+					intentType: "class_entry",
+					shopifyProductGid: "product",
+					shopifyVariantGid: "variant",
+					amount: "50.00",
+					currencyCode: "USD",
+					expiresAtIso: new Date(Date.now() + 3_600_000).toISOString(),
+				})
+			).kind,
+		).toBe("in_progress");
+
+		const { deps, createCart } = makeRecoveryDeps(f.checkout);
+		await expect(
+			preflightRecoveryOp(deps, {
+				organizationId: "org",
+				customerId: "customer",
+				sessionId: "fresh-session",
+				idempotencyKey: "fresh-key",
+				festivalShortName: "fest",
+				buyerAccessToken: "buyer-token",
+			}),
+		).rejects.toBeInstanceOf(ClassCheckoutRecoveryRequiredError);
+		expect(createCart).not.toHaveBeenCalled();
+	},
+);
+
+postgresTest(
+	"uncertain create_dispatched checkout with expired worker lease stays blocked before and after reapExpired",
+	async () => {
+		const f = await fixture();
+		const worker = required(
+			await f.repository.claim({ ...f.input, owner: "worker" }),
+		);
+		await f.repository.transition({
+			claim: { ...f.input, owner: "worker", generation: worker.generation },
+			checkpoint: "create_dispatched",
+		});
+		await sql.unsafe(
+			`UPDATE ${f.schema}.class_checkout_executions SET lease_expires_at=NOW()-INTERVAL '5 minutes' WHERE intent_id='intent'`,
+		);
+
+		const freshIntent = {
+			organizationId: "org",
+			customerId: "customer",
+			sessionId: "fresh-session",
+			idempotencyKey: "fresh-key",
+			intentType: "class_entry" as const,
+			shopifyProductGid: "product",
+			shopifyVariantGid: "variant",
+			amount: "50.00",
+			currencyCode: "USD",
+			expiresAtIso: new Date(Date.now() + 3_600_000).toISOString(),
+		};
+
+		// Before reapExpired
+		expect(await f.repository.findBlocking("org", "customer")).toMatchObject({
+			intentId: "intent",
+			checkpoint: "create_dispatched",
+			state: "running",
+		});
+		expect(await f.repository.claim({ ...f.input, owner: "retry" })).toBeNull();
+		expect((await f.checkout.createIntent(freshIntent)).kind).toBe(
+			"in_progress",
+		);
+
+		// After reapExpired
+		expect(await f.repository.reapExpired("org")).toBe(1);
+		const reaped = required(await f.repository.get("org", "intent"));
+		expect(reaped).toMatchObject({
+			checkpoint: "create_dispatched",
+			state: "recovery_required",
+			resultCode: "checkout_creation_unknown",
+		});
+		expect(await f.repository.findBlocking("org", "customer")).toMatchObject({
+			intentId: "intent",
+			state: "recovery_required",
+			resultCode: "checkout_creation_unknown",
+		});
+		expect((await f.checkout.createIntent(freshIntent)).kind).toBe(
+			"in_progress",
+		);
+		await expect(
+			f.repository.resolve({
+				...f.input,
+				expectedGeneration: reaped.generation,
+				actorId: "admin",
+				reason: "Attempt retry without provider evidence",
+				action: "retry_pre_dispatch",
+			}),
+		).rejects.toMatchObject({
+			status: 409,
+			code: "checkout_recovery_evidence_required",
+		});
+	},
+);
+
+postgresTest(
+	"resolved separate-key blocker reports submissionMatched false for another key and allows a fresh checkout",
+	async () => {
+		const f = await expiredAttachedFixture();
+		const record = required(await f.repository.get("org", "intent"));
+		await sql.unsafe(
+			`UPDATE ${f.schema}.checkout_intents SET status='approved' WHERE id='intent'`,
+		);
+
+		const { deps } = makeRecoveryDeps(f.checkout);
+		const separateKeyStatus = await recoveryStatusOp(deps, {
+			organizationId: "org",
+			customerId: "customer",
+			sessionId: "session",
+			recoveryReference: record.recoveryReference,
+			idempotencyKey: "other-key",
+			festivalShortName: "fest",
+		});
+		expect(separateKeyStatus).toMatchObject({
+			status: "resolved",
+			submissionMatched: false,
+		});
+
+		const matchingKeyStatus = await recoveryStatusOp(deps, {
+			organizationId: "org",
+			customerId: "customer",
+			sessionId: "session",
+			recoveryReference: record.recoveryReference,
+			idempotencyKey: "key",
+			festivalShortName: "fest",
+		});
+		expect(matchingKeyStatus).toMatchObject({
+			status: "resolved",
+			submissionMatched: true,
+		});
+
+		expect(
+			(
+				await f.checkout.createIntent({
+					organizationId: "org",
+					customerId: "customer",
+					sessionId: "fresh-session",
+					idempotencyKey: "other-key",
+					intentType: "class_entry",
+					shopifyProductGid: "product",
+					shopifyVariantGid: "variant",
+					amount: "50.00",
+					currencyCode: "USD",
+					expiresAtIso: new Date(Date.now() + 3_600_000).toISOString(),
+				})
+			).kind,
+		).toBe("created");
 	},
 );

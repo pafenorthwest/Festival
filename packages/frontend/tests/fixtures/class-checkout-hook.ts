@@ -83,8 +83,12 @@ const requests: { key: string | null; payload: unknown }[] = [];
 let unavailable = false;
 let mode = process.argv[2];
 const expiredRestart = mode.startsWith("expired-");
-const checkoutFestival =
-	mode === "cross-festival-recovery" ? "festival-b" : "festival";
+const checkoutFestival = [
+	"cross-festival-recovery",
+	"cross-festival-recovery-resolved",
+].includes(mode)
+	? "festival-b"
+	: "festival";
 const crossFestivalRecovery = {
 	status: "recovery_required",
 	recoveryReference,
@@ -167,10 +171,12 @@ globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
 	}
 	if (path.endsWith("/checkout/status")) {
 		statusCalls++;
-		const statusFestival =
-			mode === "cross-festival-recovery"
-				? crossFestivalRecovery.festivalShortName
-				: checkoutFestival;
+		const statusFestival = [
+			"cross-festival-recovery",
+			"cross-festival-recovery-resolved",
+		].includes(mode)
+			? crossFestivalRecovery.festivalShortName
+			: checkoutFestival;
 		assert.equal(
 			path,
 			`/api/organizations/org/customer/festivals/${statusFestival}/registration/checkout/status`,
@@ -185,6 +191,26 @@ globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
 				retryAllowed: false,
 			});
 		if (mode === "recovery-expiry") return json(recoveryAfterExpiry);
+		if (mode === "cross-festival-recovery-resolved")
+			return json({
+				status: "resolved",
+				recoveryReference,
+				reasonCode: "checkout_already_completed",
+				retryAllowed: false,
+				festivalShortName: "festival-a",
+			});
+		if (
+			mode === "separate-key-recovery-resolved" ||
+			mode === "same-key-completed-stays-frozen"
+		)
+			return json({
+				status: "resolved",
+				recoveryReference,
+				festivalShortName: "festival",
+				reasonCode: "checkout_already_completed",
+				retryAllowed: false,
+				submissionMatched: mode === "same-key-completed-stays-frozen",
+			});
 		if (mode === "cross-festival-recovery") {
 			assert.equal(init?.method, "POST");
 			assert.equal(init?.credentials, "include");
@@ -220,7 +246,16 @@ globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
 				409,
 			);
 		}
-		if (mode === "cross-festival-recovery") {
+		if (mode === "validation-rejection-retires-key" && requests.length === 1) {
+			return json(
+				{ error: "Eligibility changed.", code: "validation_error" },
+				422,
+			);
+		}
+		if (
+			mode === "cross-festival-recovery" ||
+			(mode === "cross-festival-recovery-resolved" && requests.length === 1)
+		) {
 			assert.equal(
 				path,
 				"/api/organizations/org/customer/festivals/festival-b/registration/checkout",
@@ -232,6 +267,25 @@ globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
 					error: "Another festival checkout needs recovery.",
 					code: "checkout_recovery_required",
 					recovery: crossFestivalRecovery,
+				},
+				409,
+			);
+		}
+		if (
+			(mode === "separate-key-recovery-resolved" && requests.length === 1) ||
+			mode === "same-key-completed-stays-frozen"
+		) {
+			return json(
+				{
+					error: "Checkout needs recovery.",
+					code: "checkout_recovery_required",
+					recovery: {
+						status: "recovery_required",
+						recoveryReference,
+						festivalShortName: "festival",
+						reasonCode: "checkout_attachment_incomplete",
+						retryAllowed: false,
+					},
 				},
 				409,
 			);
@@ -984,6 +1038,7 @@ if (mode === "restore-checkout") {
 }
 if (mode === "network")
 	assert.equal(state.checkoutRestartReference(), recoveryReference);
+const initialItems = structuredClone(cart.items());
 await state.handleCartCheckout();
 // Legacy retry scenarios continue only after the new discovery guard has verified
 // its fixture's empty server result. The pending-error scenarios above retain it.
@@ -1120,6 +1175,43 @@ if (mode === "restore-checkout") {
 	assert.equal(requests.length, 3);
 	assert.notEqual(requests[2].key, requests[0].key);
 	assert.deepEqual(requests[2].payload, requests[0].payload);
+} else if (mode === "validation-rejection-retires-key") {
+	assert.equal(cart.checkoutSubmission(), null);
+	assert.deepEqual(cart.items(), initialItems);
+	assert.equal(storedCheckoutKeys.size, 0);
+	await state.handleCartCheckout();
+	assert.equal(requests.length, 2);
+	assert.notEqual(requests[1].key, requests[0].key);
+	assert.deepEqual(requests[1].payload, requests[0].payload);
+} else if (
+	mode === "cross-festival-recovery-resolved" ||
+	mode === "separate-key-recovery-resolved"
+) {
+	assert.notEqual(cart.checkoutSubmission(), null);
+	assert.throws(() => cart.removeItem(cart.items()[0].lineId));
+	await state.handleRefreshCheckout();
+	assert.equal(cart.checkoutSubmission(), null);
+	assert.equal(cart.checkoutRecovery(), null);
+	assert.equal(storedCheckoutKeys.size, 0);
+	assert.deepEqual(cart.items(), initialItems);
+	const added = cart.addItem({ ...line, classId: "added-after-unfreeze" });
+	assert.equal(cart.itemCount(), 2);
+	cart.removeItem(added.lineId);
+	assert.deepEqual(cart.items(), initialItems);
+	await state.handleCartCheckout();
+	assert.equal(requests.length, 2);
+	assert.notEqual(requests[1].key, requests[0].key);
+	assert.deepEqual(assigned, ["https://shop.example/checkout"]);
+} else if (mode === "same-key-completed-stays-frozen") {
+	const frozenSubmission = cart.checkoutSubmission();
+	assert.ok(frozenSubmission);
+	await state.handleRefreshCheckout();
+	assert.equal(cart.checkoutSubmission(), frozenSubmission);
+	assert.equal(cart.checkoutRecovery()?.status, "resolved");
+	assert.deepEqual(assigned, []);
+	dispose?.();
+	console.log("CHECKOUT_HOOK_OK");
+	process.exit(0);
 }
 
 assert.deepEqual(assigned, ["https://shop.example/checkout"]);

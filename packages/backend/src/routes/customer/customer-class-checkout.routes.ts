@@ -84,6 +84,9 @@ function recoveryDto(
 		reasonCode: r.reasonCode,
 		retryAllowed: r.retryAllowed,
 		...(r.restartAllowed === true ? { restartAllowed: true } : {}),
+		...(typeof r.submissionMatched === "boolean"
+			? { submissionMatched: r.submissionMatched }
+			: {}),
 		...(r.checkoutUrl ? { checkoutUrl: r.checkoutUrl } : {}),
 		...(r.correlationId ? { correlationId: r.correlationId } : {}),
 		...(r.recordedAtIso ? { recordedAtIso: r.recordedAtIso } : {}),
