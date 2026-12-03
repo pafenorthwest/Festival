@@ -414,7 +414,7 @@ describe("Phase 2 Postgres integration: class registration checkout & payment", 
 	);
 
 	integrationTest(
-		"5b. Delayed payment for discarded Draft routes whole order to needs_review (policy_mismatch) without reviving Draft",
+		"5b. Delayed payment for discarded Draft routes whole order to needs_review (upstream_invalid) without reviving Draft",
 		async () => {
 			const f = await createPhase2PostgresFixture({
 				schema: await currentSchema(),
@@ -431,7 +431,8 @@ describe("Phase 2 Postgres integration: class registration checkout & payment", 
 
 			const [timing] = (await sql.unsafe(
 				`UPDATE ${f.schema}.checkout_intents
-				 SET expires_at = NOW() - INTERVAL '2 minutes'
+				 SET expires_at = NOW() - INTERVAL '2 minutes',
+				     status = 'superseded'
 				 WHERE id = $1
 				 RETURNING to_char(
 					(NOW() - INTERVAL '3 minutes') AT TIME ZONE 'UTC',
@@ -440,6 +441,15 @@ describe("Phase 2 Postgres integration: class registration checkout & payment", 
 				[intent.id],
 			)) as Array<{ paid_iso: string }>;
 			if (!timing?.paid_iso) throw new Error("Expected paid_iso timestamp.");
+
+			await sql.unsafe(
+				`UPDATE ${f.schema}.class_checkout_executions
+				 SET state = 'rejected',
+				     result_code = 'abandoned_cart_cleared',
+				     updated_at = clock_timestamp()
+				 WHERE organization_id = $1 AND intent_id = $2`,
+				[f.organization.id, intent.id],
+			);
 
 			await f.registrationService.discardDraft({
 				organizationId: f.organization.id,
@@ -462,8 +472,10 @@ describe("Phase 2 Postgres integration: class registration checkout & payment", 
 				 WHERE organization_id = $1 AND shopify_order_gid = $2`,
 				[f.organization.id, orderGid],
 			)) as Array<{ status: string; reason_code: string | null }>;
+			// Abandoned cart was cleared/superseded (execution rejected) before discardDraft,
+			// so applyClassExecutionGuardTx routes the delayed webhook to needs_review / upstream_invalid.
 			expect(decisions).toEqual([
-				{ status: "needs_review", reason_code: "policy_mismatch" },
+				{ status: "needs_review", reason_code: "upstream_invalid" },
 			]);
 
 			const intents = (await sql.unsafe(

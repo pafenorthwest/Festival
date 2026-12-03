@@ -456,8 +456,24 @@ describe("Phase 2: Class registration checkout & payment integration", () => {
 			const draftPaidBeforeExpiryIso = new Date(
 				Date.parse(draftIntent.expiresAtIso) - 60_000,
 			).toISOString();
-			// Expire checkout intent so draft is unblocked, then discard before delayed webhook arrives
+			// Expire and explicitly clear abandoned cart so draft is unblocked, then discard before delayed webhook arrives
 			f.setNow(new Date(Date.parse(draftIntent.expiresAtIso) + 60_000));
+			const draftExecution = await f.checkout.classExecutions.get(
+				f.organization.id,
+				draftIntent.id,
+			);
+			expect(draftExecution).toBeTruthy();
+			if (!draftExecution) {
+				throw new Error("Expected draft execution.");
+			}
+			expect(
+				await f.checkout.classExecutions.clearAbandonedCart({
+					organizationId: f.organization.id,
+					recoveryReference: draftExecution.recoveryReference,
+					expectedGeneration: draftExecution.generation,
+					actorId: f.adminActor.actorId,
+				}),
+			).toBeTruthy();
 			await f.registrationService.discardDraft({
 				organizationId: f.organization.id,
 				registrationId: draft.registration.id,
@@ -496,8 +512,24 @@ describe("Phase 2: Class registration checkout & payment integration", () => {
 			const withPaidBeforeExpiryIso = new Date(
 				Date.parse(withIntent.expiresAtIso) - 60_000,
 			).toISOString();
-			// Expire checkout intent so promoted registration is unblocked, then withdraw before delayed webhook arrives
+			// Expire and explicitly clear abandoned cart so promoted registration is unblocked, then withdraw before delayed webhook arrives
 			f2.setNow(new Date(Date.parse(withIntent.expiresAtIso) + 60_000));
+			const withExecution = await f2.checkout.classExecutions.get(
+				f2.organization.id,
+				withIntent.id,
+			);
+			expect(withExecution).toBeTruthy();
+			if (!withExecution) {
+				throw new Error("Expected withdrawn execution.");
+			}
+			expect(
+				await f2.checkout.classExecutions.clearAbandonedCart({
+					organizationId: f2.organization.id,
+					recoveryReference: withExecution.recoveryReference,
+					expectedGeneration: withExecution.generation,
+					actorId: f2.adminActor.actorId,
+				}),
+			).toBeTruthy();
 			await f2.registrationService.withdraw({
 				organizationId: f2.organization.id,
 				registrationId: promoted.registration.id,

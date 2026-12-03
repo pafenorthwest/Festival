@@ -119,7 +119,11 @@ export class InMemoryCheckoutRepository implements CheckoutRepository {
 	): boolean {
 		const nowMs = this.now().getTime();
 		for (const intent of this.intents.values()) {
-			if (intent.organizationId !== organizationId) continue;
+			if (
+				intent.organizationId !== organizationId ||
+				intent.status === "approved"
+			)
+				continue;
 			const matchesRegistration =
 				(checkoutIntentId !== null && intent.id === checkoutIntentId) ||
 				Boolean(
@@ -128,10 +132,30 @@ export class InMemoryCheckoutRepository implements CheckoutRepository {
 					),
 				);
 			if (!matchesRegistration) continue;
-			if (intent.status === "needs_review") return true;
+			const execution = this.classExecutions.getSnapshot(
+				organizationId,
+				intent.id,
+			);
+			if (isAbandonedCartCleared(intent.status, execution)) continue;
 			if (
-				["creating", "ready", "checkout_started"].includes(intent.status) &&
-				Date.parse(intent.expiresAtIso) > nowMs
+				intent.status === "superseded" &&
+				!intent.cartReference &&
+				execution &&
+				execution.checkpoint !== "attached" &&
+				[
+					"checkout_restarted_unissued",
+					"abandoned_unknown",
+					"checkout_abandoned",
+				].includes(execution.resultCode ?? "")
+			)
+				continue;
+			if (
+				intent.status === "needs_review" ||
+				Boolean(intent.cartReference) ||
+				Boolean(execution && execution.checkpoint !== "prepared") ||
+				(["creating", "ready", "checkout_started"].includes(intent.status) &&
+					Date.parse(intent.expiresAtIso) > nowMs &&
+					execution?.state !== "rejected")
 			) {
 				return true;
 			}

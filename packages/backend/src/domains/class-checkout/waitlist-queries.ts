@@ -5,6 +5,7 @@ import {
 	type FestivalClassWaitlistEntry,
 	type FestivalClassWaitlistEvent,
 } from "@festival/common";
+import { ABANDONED_CART_CLEARED } from "./checkout-execution-types.js";
 import type { SqlRunner } from "./registration-metadata-queries.js";
 import type {
 	CreateOrReactivateWaitlistEntryParams,
@@ -121,6 +122,8 @@ async function assertNoBlockingCheckoutForWaitlistTx(
 	const rows = (await tx.unsafe(
 		`SELECT ci.id
 		FROM ${schema}.checkout_intents ci
+		LEFT JOIN ${schema}.class_checkout_executions e
+			ON e.organization_id = ci.organization_id AND e.intent_id = ci.id
 		WHERE ci.organization_id = $1
 			AND (
 				($2::text IS NOT NULL AND ci.id = $2)
@@ -131,12 +134,32 @@ async function assertNoBlockingCheckoutForWaitlistTx(
 						AND cil.class_registration_id = $3
 				)
 			)
+			AND ci.status <> 'approved'
+			AND NOT (
+				ci.status = 'superseded'
+				AND e.state IS NOT DISTINCT FROM 'rejected'
+				AND e.result_code IS NOT DISTINCT FROM $4
+			)
+			AND NOT (
+				ci.status = 'superseded'
+				AND ci.cart_reference IS NULL
+				AND e.checkpoint IS NOT NULL
+				AND e.checkpoint <> 'attached'
+				AND e.result_code IS NOT NULL
+				AND e.result_code IN ('checkout_restarted_unissued', 'abandoned_unknown', 'checkout_abandoned')
+			)
 			AND (
 				ci.status = 'needs_review'
-				OR (ci.status IN ('creating', 'ready', 'checkout_started') AND ci.expires_at > NOW())
+				OR ci.cart_reference IS NOT NULL
+				OR e.checkpoint IN ('create_dispatched', 'remote_cart_known', 'attached')
+				OR (
+					ci.status IN ('creating', 'ready', 'checkout_started')
+					AND ci.expires_at > clock_timestamp()
+					AND (e.state IS NULL OR e.state <> 'rejected')
+				)
 			)
 		LIMIT 1`,
-		[organizationId, checkoutIntentId, registrationId],
+		[organizationId, checkoutIntentId, registrationId, ABANDONED_CART_CLEARED],
 	)) as Array<{ id: string }>;
 	if (rows[0]) {
 		throw new AppError(
