@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
 import {
 	ACCOMPANIST_NOT_ASSIGNED,
 	type FestivalClassConfiguration,
@@ -6,7 +6,13 @@ import {
 	type RegistrationReportResponse,
 	SCHEDULE_NOT_YET_AVAILABLE,
 } from "@festival/common";
+import { sql } from "bun";
 import { CUSTOMER_SESSION_COOKIE } from "../src/customer/customer-account-service.js";
+import {
+	queryCustomerReportRoleFlagsSql,
+	queryParentRegistrationReportSql,
+	queryProfessionalRegistrationReportSql,
+} from "../src/customer/customer-registration-report-queries.js";
 import {
 	SHOPIFY_CUSTOMER_CLIENT_SECRET_PURPOSE,
 	SHOPIFY_CUSTOMER_TOKENS_PURPOSE,
@@ -1224,6 +1230,497 @@ describe("Registration Reports & CSV Export (Issue #495 Part 1)", () => {
 				'"\'@HYPERLINK(""http://evil.example"",""x"")"',
 			);
 			expect(csvText).toContain('"Quote ""A"", Comma\nLine2"');
+		});
+	});
+
+	describe("revoked entitlements, rejected profiles & historical expired grants", () => {
+		it("denies teacher report and CSV access when teacher grant is revoked and profile is rejected or absent", async () => {
+			const h = await createMetadataHarness();
+			const division = await getDefaultDivision(h);
+
+			const teacherWithRejected = await createCustomerSession(h, {
+				sessionId: "sess-rev-t-rej",
+				shopifyCustomerGid: "gid://shopify/Customer/9101",
+				name: "Revoked Rejected Teacher",
+				email: "rev-t-rej@teachers.test",
+			});
+			const grant1 = await grantTeacher(
+				h,
+				teacherWithRejected.id,
+				"Revoked Rejected Teacher",
+				"rev-t-rej",
+				"rev-t-rej@teachers.test",
+			);
+			await h.f.organizations.revokeEntitlement({
+				organizationId: h.f.organization.id,
+				entitlementId: grant1.id,
+				actorUserId: "admin-1",
+				reason: "Revoked in test",
+				revokedAtIso: NOW_ISO,
+			});
+			const profile1 = await h.f.organizations.getTeacherProfile(
+				h.f.organization.id,
+				teacherWithRejected.id,
+			);
+			expect(profile1).not.toBeNull();
+			await h.f.organizations.updateTeacherProfileApproval(
+				h.f.organization.id,
+				profile1?.id ?? "",
+				"rejected",
+			);
+
+			const teacherNoProfile = await createCustomerSession(h, {
+				sessionId: "sess-rev-t-noprof",
+				shopifyCustomerGid: "gid://shopify/Customer/9102",
+				name: "Revoked No-Profile Teacher",
+				email: "rev-t-noprof@teachers.test",
+			});
+			const offerings = await h.f.organizations.listMembershipProductRecords(
+				h.f.organization.id,
+			);
+			const offering =
+				offerings.find(
+					(p) => p.entitlementClass === "teacher_membership" && p.isActive,
+				) ??
+				(await h.f.organizations.createMembershipProductRecord({
+					organizationId: h.f.organization.id,
+					entitlementClass: "teacher_membership",
+					durationDays: 365,
+					isActive: true,
+					shopifyProductGid: "gid://shopify/Product/t-rev-noprof",
+					shopifyVariantGid: "gid://shopify/ProductVariant/t-rev-noprof",
+					productNameSnapshot: "Teacher Revoked NoProf",
+				}));
+			const grant2 = await h.f.organizations.createEntitlementGrantSnapshot({
+				organizationId: h.f.organization.id,
+				customerId: teacherNoProfile.id,
+				entitlementClass: "teacher_membership",
+				offeringId: offering.id,
+				durationDays: 365,
+				divisionId: division.id,
+				divisionNameSnapshot: division.displayName,
+				paidAmount: "50.00",
+				paidCurrencyCode: "USD",
+				checkoutIntentId: "t-intent-rev-noprof",
+				shopifyOrderGid: "gid://shopify/Order/t-rev-noprof",
+				shopifyOrderLineGid: "gid://shopify/LineItem/t-rev-noprof",
+				startsOn: "2026-01-01",
+				endsOn: "2027-01-01",
+				status: "active",
+				verifiedIdentityEmail: "rev-t-noprof@teachers.test",
+			});
+			await h.f.organizations.revokeEntitlement({
+				organizationId: h.f.organization.id,
+				entitlementId: grant2.id,
+				actorUserId: "admin-1",
+				reason: "Revoked in test",
+				revokedAtIso: NOW_ISO,
+			});
+
+			for (const sessionId of ["sess-rev-t-rej", "sess-rev-t-noprof"]) {
+				const defaultRes = await getReport(h, { sessionId });
+				expect(defaultRes.status).toBe(200);
+				const { report } = (await defaultRes.json()) as {
+					report: RegistrationReportResponse;
+				};
+				expect(report.availableRoles).not.toContain("teacher");
+
+				const teacherJson = await getReport(h, {
+					sessionId,
+					query: "role=teacher",
+				});
+				const teacherCsv = await getReport(h, {
+					sessionId,
+					query: "role=teacher",
+					csv: true,
+				});
+				expect(teacherJson.status).toBe(403);
+				expect(teacherCsv.status).toBe(403);
+			}
+		});
+
+		it("denies accompanist report and CSV access when accompanist grant is revoked and profile is rejected or absent", async () => {
+			const h = await createMetadataHarness();
+			const division = await getDefaultDivision(h);
+
+			const accompWithRejected = await createCustomerSession(h, {
+				sessionId: "sess-rev-a-rej",
+				shopifyCustomerGid: "gid://shopify/Customer/9103",
+				name: "Revoked Rejected Accompanist",
+				email: "rev-a-rej@accompanists.test",
+			});
+			const grant1 = await grantAccompanist(
+				h,
+				accompWithRejected.id,
+				"Revoked Rejected Accompanist",
+				"rev-a-rej",
+				"rev-a-rej@accompanists.test",
+			);
+			await h.f.organizations.revokeEntitlement({
+				organizationId: h.f.organization.id,
+				entitlementId: grant1.id,
+				actorUserId: "admin-1",
+				reason: "Revoked in test",
+				revokedAtIso: NOW_ISO,
+			});
+			const profile1 = await h.f.organizations.getAccompanistProfile(
+				h.f.organization.id,
+				accompWithRejected.id,
+			);
+			expect(profile1).not.toBeNull();
+			await h.f.organizations.updateAccompanistProfileApproval(
+				h.f.organization.id,
+				profile1?.id ?? "",
+				"rejected",
+			);
+
+			const accompNoProfile = await createCustomerSession(h, {
+				sessionId: "sess-rev-a-noprof",
+				shopifyCustomerGid: "gid://shopify/Customer/9104",
+				name: "Revoked No-Profile Accompanist",
+				email: "rev-a-noprof@accompanists.test",
+			});
+			const grant2 = await h.f.organizations.createAccompanistMembershipGrant({
+				organizationId: h.f.organization.id,
+				customerId: accompNoProfile.id,
+				normalizedEmail: "rev-a-noprof@accompanists.test",
+				offeringNameSnapshot: "Accompanist Membership",
+				source: "accompanist_form",
+				contact: {
+					name: "Revoked No-Profile Accompanist",
+					email: "rev-a-noprof@accompanists.test",
+					city: "Denver",
+					phone: "303-555-0199",
+				},
+				divisions: [
+					{ divisionId: division.id, divisionName: division.displayName },
+				],
+				startsOn: "2026-01-01",
+				endsOn: "2027-01-01",
+			});
+			await h.f.organizations.revokeEntitlement({
+				organizationId: h.f.organization.id,
+				entitlementId: grant2.id,
+				actorUserId: "admin-1",
+				reason: "Revoked in test",
+				revokedAtIso: NOW_ISO,
+			});
+
+			for (const sessionId of ["sess-rev-a-rej", "sess-rev-a-noprof"]) {
+				const defaultRes = await getReport(h, { sessionId });
+				expect(defaultRes.status).toBe(200);
+				const { report } = (await defaultRes.json()) as {
+					report: RegistrationReportResponse;
+				};
+				expect(report.availableRoles).not.toContain("accompanist");
+
+				const accompJson = await getReport(h, {
+					sessionId,
+					query: "role=accompanist",
+				});
+				const accompCsv = await getReport(h, {
+					sessionId,
+					query: "role=accompanist",
+					csv: true,
+				});
+				expect(accompJson.status).toBe(403);
+				expect(accompCsv.status).toBe(403);
+			}
+		});
+
+		it("retains report and CSV access for expired non-revoked grants while excluding registrations on revoked grants", async () => {
+			const h = await createMetadataHarness();
+			const division = await getDefaultDivision(h);
+			const sysActor = { actorType: "system" as const, actorId: "sys" };
+
+			const teacherCustomer = await createCustomerSession(h, {
+				sessionId: "sess-exp-rev-teacher",
+				shopifyCustomerGid: "gid://shopify/Customer/9105",
+				name: "Historical Teacher",
+				email: "hist-teacher@teachers.test",
+			});
+			const offerings = await h.f.organizations.listMembershipProductRecords(
+				h.f.organization.id,
+			);
+			const offering =
+				offerings.find(
+					(p) => p.entitlementClass === "teacher_membership" && p.isActive,
+				) ??
+				(await h.f.organizations.createMembershipProductRecord({
+					organizationId: h.f.organization.id,
+					entitlementClass: "teacher_membership",
+					durationDays: 365,
+					isActive: true,
+					shopifyProductGid: "gid://shopify/Product/t-hist",
+					shopifyVariantGid: "gid://shopify/ProductVariant/t-hist",
+					productNameSnapshot: "Teacher Historical",
+				}));
+			const expiredTeacherGrant =
+				await h.f.organizations.createEntitlementGrantSnapshot({
+					organizationId: h.f.organization.id,
+					customerId: teacherCustomer.id,
+					entitlementClass: "teacher_membership",
+					offeringId: offering.id,
+					durationDays: 365,
+					divisionId: division.id,
+					divisionNameSnapshot: division.displayName,
+					paidAmount: "50.00",
+					paidCurrencyCode: "USD",
+					checkoutIntentId: "t-intent-exp",
+					shopifyOrderGid: "gid://shopify/Order/t-exp",
+					shopifyOrderLineGid: "gid://shopify/LineItem/t-exp",
+					startsOn: "2021-01-01",
+					endsOn: "2022-01-01",
+					status: "expired",
+					verifiedIdentityEmail: "hist-teacher@teachers.test",
+				});
+			expect(expiredTeacherGrant.status).toBe("expired");
+			const revokedTeacherGrant =
+				await h.f.organizations.createEntitlementGrantSnapshot({
+					organizationId: h.f.organization.id,
+					customerId: teacherCustomer.id,
+					entitlementClass: "teacher_membership",
+					offeringId: offering.id,
+					durationDays: 365,
+					divisionId: division.id,
+					divisionNameSnapshot: division.displayName,
+					paidAmount: "50.00",
+					paidCurrencyCode: "USD",
+					checkoutIntentId: "t-intent-rev2",
+					shopifyOrderGid: "gid://shopify/Order/t-rev2",
+					shopifyOrderLineGid: "gid://shopify/LineItem/t-rev2",
+					startsOn: "2026-01-01",
+					endsOn: "2027-01-01",
+					status: "active",
+					verifiedIdentityEmail: "hist-teacher@teachers.test",
+				});
+			await h.f.organizations.revokeEntitlement({
+				organizationId: h.f.organization.id,
+				entitlementId: revokedTeacherGrant.id,
+				actorUserId: "admin-1",
+				reason: "Revoked second grant",
+				revokedAtIso: NOW_ISO,
+			});
+
+			const accompCustomer = await createCustomerSession(h, {
+				sessionId: "sess-exp-rev-accomp",
+				shopifyCustomerGid: "gid://shopify/Customer/9106",
+				name: "Historical Accompanist",
+				email: "hist-accomp@accompanists.test",
+			});
+			const expiredAccompGrant =
+				await h.f.organizations.createAccompanistMembershipGrant({
+					organizationId: h.f.organization.id,
+					customerId: accompCustomer.id,
+					normalizedEmail: "hist-accomp@accompanists.test",
+					offeringNameSnapshot: "Accompanist Membership",
+					source: "accompanist_form",
+					contact: {
+						name: "Historical Accompanist",
+						email: "hist-accomp@accompanists.test",
+						city: "Denver",
+						phone: "303-555-0199",
+					},
+					divisions: [
+						{ divisionId: division.id, divisionName: division.displayName },
+					],
+					startsOn: "2021-01-01",
+					endsOn: "2022-01-01",
+				});
+			expect(expiredAccompGrant.status).toBe("expired");
+			const revokedAccompGrant =
+				await h.f.organizations.createAccompanistMembershipGrant({
+					organizationId: h.f.organization.id,
+					customerId: accompCustomer.id,
+					normalizedEmail: "hist-accomp@accompanists.test",
+					offeringNameSnapshot: "Accompanist Membership",
+					source: "accompanist_form",
+					contact: {
+						name: "Historical Accompanist",
+						email: "hist-accomp@accompanists.test",
+						city: "Denver",
+						phone: "303-555-0199",
+					},
+					divisions: [
+						{ divisionId: division.id, divisionName: division.displayName },
+					],
+					startsOn: "2026-01-01",
+					endsOn: "2027-01-01",
+				});
+			await h.f.organizations.revokeEntitlement({
+				organizationId: h.f.organization.id,
+				entitlementId: revokedAccompGrant.id,
+				actorUserId: "admin-1",
+				reason: "Revoked second accompanist grant",
+				revokedAtIso: NOW_ISO,
+			});
+
+			const clsExp = await addFestivalClass(h, {
+				displayName: "Expired Grant Class",
+				suffix: "exp-1",
+			});
+			const clsRev = await addFestivalClass(h, {
+				displayName: "Revoked Grant Class",
+				suffix: "rev-1",
+			});
+			const childExp = await h.f.customers.createChild({
+				organizationId: h.f.organization.id,
+				parentCustomerId: h.f.customer.id,
+				displayName: "Expired Grant Student",
+			});
+			const childRev = await h.f.customers.createChild({
+				organizationId: h.f.organization.id,
+				parentCustomerId: h.f.customer.id,
+				displayName: "Revoked Grant Student",
+			});
+
+			await h.f.registrationService.confirmVerifiedPayment({
+				organizationId: h.f.organization.id,
+				festivalId: h.f.festival.id,
+				festivalClassId: clsExp.id,
+				parentCustomerId: h.f.customer.id,
+				childId: childExp.id,
+				shopifyOrderGid: "gid://shopify/Order/exp-1",
+				shopifyOrderLineGid: "gid://shopify/LineItem/exp-1",
+				paidAmountCents: 5000,
+				paidCurrencyCode: "USD",
+				actor: sysActor,
+				details: {
+					teacherMembershipId: expiredTeacherGrant.id,
+					accompanistMembershipId: expiredAccompGrant.id,
+					repertoireJson: [],
+				},
+			});
+			await h.f.registrationService.confirmVerifiedPayment({
+				organizationId: h.f.organization.id,
+				festivalId: h.f.festival.id,
+				festivalClassId: clsRev.id,
+				parentCustomerId: h.f.customer.id,
+				childId: childRev.id,
+				shopifyOrderGid: "gid://shopify/Order/rev-1",
+				shopifyOrderLineGid: "gid://shopify/LineItem/rev-1",
+				paidAmountCents: 5000,
+				paidCurrencyCode: "USD",
+				actor: sysActor,
+				details: {
+					teacherMembershipId: revokedTeacherGrant.id,
+					accompanistMembershipId: revokedAccompGrant.id,
+					repertoireJson: [],
+				},
+			});
+
+			for (const [sessionId, role] of [
+				["sess-exp-rev-teacher", "teacher"],
+				["sess-exp-rev-accomp", "accompanist"],
+			] as const) {
+				const jsonRes = await getReport(h, {
+					sessionId,
+					query: `role=${role}`,
+				});
+				expect(jsonRes.status).toBe(200);
+				const { report } = (await jsonRes.json()) as {
+					report: RegistrationReportResponse;
+				};
+				expect(report.availableRoles).toContain(role);
+				expect(report.rows.map((r) => r.studentName)).toEqual([
+					"Expired Grant Student",
+				]);
+
+				const csvRes = await getReport(h, {
+					sessionId,
+					query: `role=${role}`,
+					csv: true,
+				});
+				expect(csvRes.status).toBe(200);
+				assertCsvMatchesJson(await csvRes.text(), report);
+			}
+		});
+	});
+
+	describe("SQL query predicates", () => {
+		it("enforces revoked_at IS NULL and non-rejected profile approval in queryCustomerReportRoleFlagsSql", async () => {
+			const unsafeSpy = spyOn(sql, "unsafe").mockResolvedValueOnce([] as never);
+			try {
+				await queryCustomerReportRoleFlagsSql("public", "org-1", "cust-1");
+				expect(unsafeSpy).toHaveBeenCalledTimes(1);
+				const querySql = String(unsafeSpy.mock.calls[0]?.[0] ?? "");
+				const revokedMatches = querySql.match(/revoked_at\s+IS\s+NULL/gi) ?? [];
+				expect(revokedMatches.length).toBeGreaterThanOrEqual(2);
+				expect(querySql).toMatch(
+					/tp\.approval_status\s*(?:<>|!=)\s*'rejected'/i,
+				);
+				expect(querySql).toMatch(
+					/ap\.approval_status\s*(?:<>|!=)\s*'rejected'/i,
+				);
+			} finally {
+				unsafeSpy.mockRestore();
+			}
+		});
+
+		it("enforces tme.revoked_at IS NULL and festival_id join predicates in teacher report SQL", async () => {
+			const unsafeSpy = spyOn(sql, "unsafe").mockResolvedValueOnce([] as never);
+			try {
+				await queryProfessionalRegistrationReportSql(
+					"public",
+					"org-1",
+					"cust-1",
+					"teacher",
+				);
+				expect(unsafeSpy).toHaveBeenCalledTimes(1);
+				const querySql = String(unsafeSpy.mock.calls[0]?.[0] ?? "");
+				expect(querySql).toMatch(/tme\.revoked_at\s+IS\s+NULL/i);
+				expect(querySql).toMatch(/fc\.festival_id\s*=\s*r\.festival_id/i);
+				expect(querySql).toMatch(/rm\.festival_id\s*=\s*r\.festival_id/i);
+			} finally {
+				unsafeSpy.mockRestore();
+			}
+		});
+
+		it("enforces ame.revoked_at IS NULL and festival_id join predicates in accompanist report SQL", async () => {
+			const unsafeSpy = spyOn(sql, "unsafe").mockResolvedValueOnce([] as never);
+			try {
+				await queryProfessionalRegistrationReportSql(
+					"public",
+					"org-1",
+					"cust-1",
+					"accompanist",
+				);
+				expect(unsafeSpy).toHaveBeenCalledTimes(1);
+				const querySql = String(unsafeSpy.mock.calls[0]?.[0] ?? "");
+				expect(querySql).toMatch(/ame\.revoked_at\s+IS\s+NULL/i);
+				expect(querySql).toMatch(/fc\.festival_id\s*=\s*r\.festival_id/i);
+				expect(querySql).toMatch(/rm\.festival_id\s*=\s*r\.festival_id/i);
+			} finally {
+				unsafeSpy.mockRestore();
+			}
+		});
+
+		it("enforces festival_id join predicates in queryParentRegistrationReportSql", async () => {
+			const unsafeSpy = spyOn(sql, "unsafe").mockResolvedValueOnce([] as never);
+			try {
+				await queryParentRegistrationReportSql("public", "org-1", "cust-1");
+				expect(unsafeSpy).toHaveBeenCalledTimes(1);
+				const querySql = String(unsafeSpy.mock.calls[0]?.[0] ?? "");
+				expect(querySql).toMatch(/fc\.festival_id\s*=\s*r\.festival_id/i);
+				expect(querySql).toMatch(/rm\.festival_id\s*=\s*r\.festival_id/i);
+			} finally {
+				unsafeSpy.mockRestore();
+			}
+		});
+	});
+
+	describe("response security headers", () => {
+		it("sets Cache-Control: no-store on JSON report and X-Content-Type-Options: nosniff + Cache-Control: no-store on CSV export", async () => {
+			const h = await createMetadataHarness();
+
+			const jsonRes = await getReport(h, { sessionId: "sess-p3" });
+			expect(jsonRes.status).toBe(200);
+			expect(jsonRes.headers.get("Cache-Control")).toBe("no-store");
+
+			const csvRes = await getReport(h, { sessionId: "sess-p3", csv: true });
+			expect(csvRes.status).toBe(200);
+			expect(csvRes.headers.get("Cache-Control")).toBe("no-store");
+			expect(csvRes.headers.get("X-Content-Type-Options")).toBe("nosniff");
 		});
 	});
 });

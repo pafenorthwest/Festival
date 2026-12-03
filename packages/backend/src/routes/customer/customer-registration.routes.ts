@@ -389,14 +389,15 @@ async function handleRegistrationReportCsv(
 			options.classRegistrationService,
 		);
 		const csv = serializeRegistrationReportCsv(report.rows);
-		const festSlug = (report.festivalShortName ?? "all").replace(
-			/[^A-Za-z0-9_-]/g,
-			"-",
-		);
+		const festSlug =
+			(report.festivalShortName ?? "all")
+				.trim()
+				.replace(/[^A-Za-z0-9_-]/g, "-") || "all";
 		const filename = `my-registrations-${report.role}-${festSlug}.csv`;
 		return c.body(csv, 200, {
 			"Content-Type": "text/csv; charset=utf-8",
 			"Cache-Control": "no-store",
+			"X-Content-Type-Options": "nosniff",
 			"Content-Disposition": `attachment; filename="${filename}"`,
 		});
 	} catch (error) {
@@ -435,8 +436,9 @@ function buildRegistrationListRoutes(
 		)
 		.get("/class-registrations", listRegs)
 		.get(`${REG_BASE}/class-registrations`, listRegs)
-		.get("/registration-reports", (c) =>
-			withRegAccount(c, cas, async (s, { slug, cookie }) => ({
+		.get("/registration-reports", (c) => {
+			c.header("Cache-Control", "no-store");
+			return withRegAccount(c, cas, async (s, { slug, cookie }) => ({
 				report: await s.getRegistrationReport(
 					slug,
 					cookie,
@@ -446,8 +448,8 @@ function buildRegistrationListRoutes(
 					},
 					crs,
 				),
-			})),
-		)
+			}));
+		})
 		.get("/registration-reports/export.csv", (c) =>
 			handleRegistrationReportCsv(c, options),
 		);

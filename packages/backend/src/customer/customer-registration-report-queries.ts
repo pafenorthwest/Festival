@@ -64,12 +64,14 @@ export async function queryCustomerReportRoleFlagsSql(
 					WHERE me.organization_id = $1
 					  AND me.customer_id = $2
 					  AND me.entitlement_class = 'teacher_membership'
+					  AND me.revoked_at IS NULL
 				)
 				OR EXISTS (
 					SELECT 1
 					FROM ${schema}.teacher_profiles tp
 					WHERE tp.organization_id = $1
 					  AND tp.customer_id = $2
+					  AND tp.approval_status <> 'rejected'
 				)
 			) AS has_teacher_role,
 			(
@@ -79,12 +81,14 @@ export async function queryCustomerReportRoleFlagsSql(
 					WHERE me.organization_id = $1
 					  AND me.customer_id = $2
 					  AND me.entitlement_class = 'accompanist_membership'
+					  AND me.revoked_at IS NULL
 				)
 				OR EXISTS (
 					SELECT 1
 					FROM ${schema}.accompanist_profiles ap
 					WHERE ap.organization_id = $1
 					  AND ap.customer_id = $2
+					  AND ap.approval_status <> 'rejected'
 				)
 			) AS has_accompanist_role`,
 		[organizationId, customerId],
@@ -142,6 +146,7 @@ export async function queryParentRegistrationReportSql(
 		INNER JOIN ${schema}.festival_class_configurations fc
 			ON fc.id = r.festival_class_id
 			AND fc.organization_id = r.organization_id
+			AND fc.festival_id = r.festival_id
 		LEFT JOIN ${schema}.organization_divisions d
 			ON d.id = fc.division_id
 			AND d.organization_id = r.organization_id
@@ -154,6 +159,7 @@ export async function queryParentRegistrationReportSql(
 				rm.registration_snapshot
 			FROM ${schema}.registration_metadata rm
 			WHERE rm.organization_id = r.organization_id
+			  AND rm.festival_id = r.festival_id
 			  AND (
 				rm.class_registration_id = r.id
 				OR (
@@ -237,6 +243,7 @@ async function queryTeacherRegistrationReportSql(
 		INNER JOIN ${schema}.festival_class_configurations fc
 			ON fc.id = r.festival_class_id
 			AND fc.organization_id = r.organization_id
+			AND fc.festival_id = r.festival_id
 		LEFT JOIN ${schema}.organization_divisions d
 			ON d.id = fc.division_id
 			AND d.organization_id = r.organization_id
@@ -249,6 +256,7 @@ async function queryTeacherRegistrationReportSql(
 				rm.registration_snapshot
 			FROM ${schema}.registration_metadata rm
 			WHERE rm.organization_id = r.organization_id
+			  AND rm.festival_id = r.festival_id
 			  AND (
 				rm.class_registration_id = r.id
 				OR (
@@ -265,6 +273,7 @@ async function queryTeacherRegistrationReportSql(
 			AND tme.organization_id = m.organization_id
 			AND tme.entitlement_class = 'teacher_membership'
 			AND tme.customer_id = $2
+			AND tme.revoked_at IS NULL
 		LEFT JOIN ${schema}.teacher_profiles tp
 			ON tp.organization_id = r.organization_id
 			AND tp.customer_id = tme.customer_id
@@ -332,6 +341,7 @@ async function queryAccompanistRegistrationReportSql(
 		INNER JOIN ${schema}.festival_class_configurations fc
 			ON fc.id = r.festival_class_id
 			AND fc.organization_id = r.organization_id
+			AND fc.festival_id = r.festival_id
 		LEFT JOIN ${schema}.organization_divisions d
 			ON d.id = fc.division_id
 			AND d.organization_id = r.organization_id
@@ -344,6 +354,7 @@ async function queryAccompanistRegistrationReportSql(
 				rm.registration_snapshot
 			FROM ${schema}.registration_metadata rm
 			WHERE rm.organization_id = r.organization_id
+			  AND rm.festival_id = r.festival_id
 			  AND (
 				rm.class_registration_id = r.id
 				OR (
@@ -360,6 +371,7 @@ async function queryAccompanistRegistrationReportSql(
 			AND ame.organization_id = m.organization_id
 			AND ame.entitlement_class = 'accompanist_membership'
 			AND ame.customer_id = $2
+			AND ame.revoked_at IS NULL
 		LEFT JOIN ${schema}.accompanist_profiles ap
 			ON ap.organization_id = r.organization_id
 			AND ap.customer_id = ame.customer_id

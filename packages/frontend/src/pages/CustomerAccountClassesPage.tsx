@@ -289,16 +289,23 @@ export function CustomerAccountClassesPage(props: {
 	const [report, setReport] = createSignal<RegistrationReportResponse | null>(
 		null,
 	);
+	const [knownAvailableRoles, setKnownAvailableRoles] = createSignal<
+		readonly RegistrationReportRole[]
+	>(["parent"]);
+	const [knownReportFestivals, setKnownReportFestivals] = createSignal<
+		Record<string, { name: string; shortName: string }>
+	>({});
 	const [reportLoading, setReportLoading] = createSignal(false);
 	const [reportError, setReportError] = createSignal("");
 	const [exportingCsv, setExportingCsv] = createSignal(false);
 	const [exportError, setExportError] = createSignal("");
+	let reportRequestSeq = 0;
 
 	const festivalById = createMemo(
 		() => new Map(festivals().map((f) => [f.id, f])),
 	);
 	const availableRoles = createMemo<readonly RegistrationReportRole[]>(
-		() => report()?.availableRoles ?? ["parent"],
+		() => report()?.availableRoles ?? knownAvailableRoles(),
 	);
 	const reportRowById = createMemo(
 		() =>
@@ -307,6 +314,7 @@ export function CustomerAccountClassesPage(props: {
 	const festivalChoices = createMemo(() => [
 		...new Set([
 			...registrations().map((reg) => reg.entitlement.festivalId),
+			...Object.keys(knownReportFestivals()),
 			...(report()?.rows ?? []).map((row) => row.festivalId),
 		]),
 	]);
@@ -314,11 +322,13 @@ export function CustomerAccountClassesPage(props: {
 		festivalId
 			? (festivalById().get(festivalId)?.shortName ??
 				report()?.rows.find((row) => row.festivalId === festivalId)
-					?.festivalShortName)
+					?.festivalShortName ??
+				knownReportFestivals()[festivalId]?.shortName)
 			: undefined;
 	const festivalNameForId = (id: string) =>
 		festivalById().get(id)?.name ??
 		report()?.rows.find((row) => row.festivalId === id)?.festivalName ??
+		knownReportFestivals()[id]?.name ??
 		"Festival details unavailable";
 	const groups = createMemo(() =>
 		groupPurchasedRegistrations(registrations(), festivalFilter()),
@@ -357,6 +367,7 @@ export function CustomerAccountClassesPage(props: {
 		role?: RegistrationReportRole,
 		festivalShortName = resolveFestivalShortName(festivalFilter()),
 	) {
+		const requestId = ++reportRequestSeq;
 		setReportLoading(true);
 		setReportError("");
 		try {
@@ -364,16 +375,33 @@ export function CustomerAccountClassesPage(props: {
 				role,
 				festivalShortName,
 			});
+			if (requestId !== reportRequestSeq) return;
 			setReport(next);
+			setKnownAvailableRoles(next.availableRoles);
+			if (next.rows.length > 0) {
+				setKnownReportFestivals((prev) => {
+					const updated = { ...prev };
+					for (const row of next.rows) {
+						updated[row.festivalId] = {
+							name: row.festivalName,
+							shortName: row.festivalShortName,
+						};
+					}
+					return updated;
+				});
+			}
 			if (next.role !== activeRole()) setActiveRole(next.role);
 		} catch (cause) {
+			if (requestId !== reportRequestSeq) return;
 			setReportError(
 				cause instanceof Error
 					? cause.message
 					: "Registration report could not be loaded.",
 			);
 		} finally {
-			setReportLoading(false);
+			if (requestId === reportRequestSeq) {
+				setReportLoading(false);
+			}
 		}
 	}
 
@@ -569,14 +597,17 @@ export function CustomerAccountClassesPage(props: {
 									</div>
 								</Show>
 								<Show
-									when={!loading() && (report() || activeRole() !== "parent")}
+									when={
+										!loading() &&
+										(report() || reportError() || activeRole() !== "parent")
+									}
 								>
 									<RegistrationReportPanel
-										report={report()}
+										report={report()?.role === activeRole() ? report() : null}
 										activeRole={activeRole()}
 										availableRoles={availableRoles()}
 										loading={reportLoading()}
-										error={activeRole() === "parent" ? "" : reportError()}
+										error={reportError()}
 										hideControls={true}
 										onRoleChange={handleRoleChange}
 										onDownloadCsv={() => void handleDownloadCsv()}

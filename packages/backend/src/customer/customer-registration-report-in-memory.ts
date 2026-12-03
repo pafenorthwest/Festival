@@ -194,20 +194,31 @@ export async function loadInMemoryReportRoleFlags(
 		deps.organizations.getAccompanistProfile(organizationId, customerId),
 	]);
 	const teacherGrants = entitlementGrants.filter(
-		(g) => g.entitlementClass === "teacher_membership",
+		(g) =>
+			g.entitlementClass === "teacher_membership" && g.status !== "revoked",
+	);
+	const activeOrHistoricalAccompanistGrants = accompanistGrants.filter(
+		(g) => g.status !== "revoked",
 	);
 	return {
 		flags: {
 			hasParentData:
 				ownChildren.length > 0 ||
 				parentRegs.some((r) => r.state !== "discarded"),
-			hasTeacherRole: teacherGrants.length > 0 || teacherProfile !== null,
+			hasTeacherRole:
+				teacherGrants.length > 0 ||
+				(teacherProfile !== null &&
+					teacherProfile.approval_status !== "rejected"),
 			hasAccompanistRole:
-				accompanistGrants.length > 0 || accompanistProfile !== null,
+				activeOrHistoricalAccompanistGrants.length > 0 ||
+				(accompanistProfile !== null &&
+					accompanistProfile.approval_status !== "rejected"),
 		},
 		ownChildNames: new Map(ownChildren.map((ch) => [ch.id, ch.displayName])),
 		teacherGrantIds: new Set(teacherGrants.map((g) => g.id)),
-		accompanistGrantIds: new Set(accompanistGrants.map((g) => g.id)),
+		accompanistGrantIds: new Set(
+			activeOrHistoricalAccompanistGrants.map((g) => g.id),
+		),
 	};
 }
 

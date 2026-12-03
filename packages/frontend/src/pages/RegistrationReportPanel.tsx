@@ -45,7 +45,7 @@ export function triggerCsvBrowserDownload(
 		anchor.click();
 	} finally {
 		if (typeof URL.revokeObjectURL === "function") {
-			URL.revokeObjectURL(url);
+			setTimeout(() => URL.revokeObjectURL(url), 0);
 		}
 	}
 }
@@ -79,7 +79,6 @@ export function RegistrationReportControls(props: {
 									variant={active() ? "primary" : "secondary"}
 									role="tab"
 									aria-selected={active()}
-									aria-pressed={active()}
 									data-testid={`report-role-tab-${role}`}
 									onClick={() => props.onRoleChange(role)}
 								>

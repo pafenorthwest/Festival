@@ -24,6 +24,10 @@ const CustomerAccountClassesPage = await dom(
 	"pages/CustomerAccountClassesPage.tsx",
 	"CustomerAccountClassesPage",
 );
+const triggerCsvBrowserDownload = (await dom(
+	"pages/RegistrationReportPanel.tsx",
+	"triggerCsvBrowserDownload",
+)) as unknown as (csvText: string, filename: string) => void;
 
 const origDocument = globalThis.document;
 
@@ -453,6 +457,325 @@ describe("My Registrations role-specific reports and CSV export", () => {
 			]);
 		} finally {
 			dispose();
+		}
+	});
+
+	it("preserves festival dropdown options when a professional-only user filters by one festival", async () => {
+		setupBrowserAndSession();
+		const fest1Row = makeReportRow({
+			registrationId: "reg-fest-1",
+			festivalId: "fest-1",
+			festivalShortName: "spring-2026",
+			festivalName: "Spring Festival 2026",
+			studentName: "Alex Chen",
+		});
+		const fest2Row = makeReportRow({
+			registrationId: "reg-fest-2",
+			festivalId: "fest-2",
+			festivalShortName: "fall-2026",
+			festivalName: "Fall Festival 2026",
+			studentName: "Maya Lin",
+		});
+		apiMocks.listCustomerClassRegistrations = async () => ({
+			registrations: [],
+		});
+		apiMocks.getCustomerRegistrationReport = async (
+			_slug: string,
+			options?: { role?: RegistrationReportRole; festivalShortName?: string },
+		) => ({
+			role: "teacher",
+			availableRoles: ["teacher"],
+			festivalShortName: options?.festivalShortName ?? null,
+			rows:
+				options?.festivalShortName === "spring-2026"
+					? [fest1Row]
+					: options?.festivalShortName === "fall-2026"
+						? [fest2Row]
+						: [fest1Row, fest2Row],
+		});
+
+		const { root, boundaryErrors, dispose } = mountInBoundary(() =>
+			createComponent(CustomerAccountClassesPage, { slug: "pafe" }),
+		);
+
+		try {
+			await flush();
+			expect(boundaryErrors).toEqual([]);
+
+			const getSelect = () => {
+				const select = allEls(root).find(
+					(el) => el.props.id === "purchased-festival-filter",
+				);
+				if (!select) throw new Error("Expected #purchased-festival-filter");
+				return select;
+			};
+			const optionValues = () =>
+				allEls(getSelect())
+					.filter((el) => el.tag === "option")
+					.map((opt) => opt.props.value);
+
+			expect(optionValues()).toEqual(["", "fest-1", "fest-2"]);
+
+			fireChange(getSelect(), "fest-1");
+			await flush();
+			expect(byTestId(root, "report-row-reg-fest-1")).toBeDefined();
+			expect(byTestId(root, "report-row-reg-fest-2")).toBeUndefined();
+			expect(optionValues()).toEqual(["", "fest-1", "fest-2"]);
+
+			fireChange(getSelect(), "fest-2");
+			await flush();
+			expect(byTestId(root, "report-row-reg-fest-2")).toBeDefined();
+			expect(byTestId(root, "report-row-reg-fest-1")).toBeUndefined();
+		} finally {
+			dispose();
+		}
+	});
+
+	it("ignores stale out-of-order report responses when switching roles rapidly", async () => {
+		setupBrowserAndSession();
+		const resolveTeacherRef: {
+			current: ((value: RegistrationReportResponse) => void) | null;
+		} = { current: null };
+		apiMocks.listCustomerClassRegistrations = async () => ({
+			registrations: [makeParentRegistrationItem("reg-parent-1", "registered")],
+		});
+		apiMocks.getCustomerRegistrationReport = (
+			_slug: string,
+			options?: { role?: RegistrationReportRole; festivalShortName?: string },
+		) => {
+			if (options?.role === "teacher") {
+				return new Promise<RegistrationReportResponse>((resolve) => {
+					resolveTeacherRef.current = resolve;
+				});
+			}
+			if (options?.role === "accompanist") {
+				return Promise.resolve({
+					role: "accompanist",
+					availableRoles: ["parent", "teacher", "accompanist"],
+					festivalShortName: null,
+					rows: [
+						makeReportRow({
+							registrationId: "reg-acc-1",
+							studentName: "Noah Park",
+						}),
+					],
+				});
+			}
+			return Promise.resolve({
+				role: "parent",
+				availableRoles: ["parent", "teacher", "accompanist"],
+				festivalShortName: null,
+				rows: [
+					makeReportRow({
+						registrationId: "reg-parent-1",
+						studentName: "Alex Chen",
+					}),
+				],
+			});
+		};
+
+		const { root, boundaryErrors, dispose } = mountInBoundary(() =>
+			createComponent(CustomerAccountClassesPage, { slug: "pafe" }),
+		);
+
+		try {
+			await flush();
+			expect(boundaryErrors).toEqual([]);
+
+			const teacherTab = mustByTestId(root, "report-role-tab-teacher");
+			const accTab = mustByTestId(root, "report-role-tab-accompanist");
+
+			fireClick(teacherTab);
+			fireClick(accTab);
+			await flush();
+			expect(accTab.props["aria-selected"]).toBe(true);
+			expect(byTestId(root, "report-row-reg-acc-1")).toBeDefined();
+
+			if (!resolveTeacherRef.current) {
+				throw new Error("Expected pending teacher report promise");
+			}
+			resolveTeacherRef.current({
+				role: "teacher",
+				availableRoles: ["parent", "teacher", "accompanist"],
+				festivalShortName: null,
+				rows: [
+					makeReportRow({
+						registrationId: "reg-teacher-1",
+						studentName: "Maya Lin",
+					}),
+				],
+			});
+			await flush();
+
+			expect(accTab.props["aria-selected"]).toBe(true);
+			expect(teacherTab.props["aria-selected"]).toBe(false);
+			expect(byTestId(root, "report-row-reg-acc-1")).toBeDefined();
+			expect(byTestId(root, "report-row-reg-teacher-1")).toBeUndefined();
+		} finally {
+			dispose();
+		}
+	});
+
+	it("shows parent report error and clears stale teacher rows when switching back to Parent fails", async () => {
+		setupBrowserAndSession();
+		let failParent = false;
+		apiMocks.listCustomerClassRegistrations = async () => ({
+			registrations: [makeParentRegistrationItem("reg-parent-1", "registered")],
+		});
+		apiMocks.getCustomerRegistrationReport = async (
+			_slug: string,
+			options?: { role?: RegistrationReportRole; festivalShortName?: string },
+		) => {
+			if (options?.role === "teacher") {
+				return {
+					role: "teacher",
+					availableRoles: ["parent", "teacher"],
+					festivalShortName: null,
+					rows: [
+						makeReportRow({
+							registrationId: "reg-teacher-1",
+							studentName: "Maya Lin",
+						}),
+					],
+				};
+			}
+			if (failParent) {
+				throw new Error("Parent report unavailable");
+			}
+			return {
+				role: "parent",
+				availableRoles: ["parent", "teacher"],
+				festivalShortName: null,
+				rows: [
+					makeReportRow({
+						registrationId: "reg-parent-1",
+						studentName: "Alex Chen",
+					}),
+				],
+			};
+		};
+
+		const { root, boundaryErrors, dispose } = mountInBoundary(() =>
+			createComponent(CustomerAccountClassesPage, { slug: "pafe" }),
+		);
+
+		try {
+			await flush();
+			expect(boundaryErrors).toEqual([]);
+
+			fireClick(mustByTestId(root, "report-role-tab-teacher"));
+			await flush();
+			expect(byTestId(root, "report-row-reg-teacher-1")).toBeDefined();
+
+			failParent = true;
+			fireClick(mustByTestId(root, "report-role-tab-parent"));
+			await flush();
+
+			expect(textOf(mustByTestId(root, "registration-report-panel"))).toContain(
+				"Parent report unavailable",
+			);
+			expect(byTestId(root, "report-row-reg-teacher-1")).toBeUndefined();
+		} finally {
+			dispose();
+		}
+	});
+
+	it("renders empty state for zero rows and shows CSV export errors", async () => {
+		setupBrowserAndSession();
+		apiMocks.listCustomerClassRegistrations = async () => ({
+			registrations: [],
+		});
+		apiMocks.getCustomerRegistrationReport = async () => ({
+			role: "teacher",
+			availableRoles: ["teacher"],
+			festivalShortName: null,
+			rows: [],
+		});
+		apiMocks.downloadCustomerRegistrationReportCsv = async () => {
+			throw new Error("CSV export unavailable");
+		};
+
+		const { root, boundaryErrors, dispose } = mountInBoundary(() =>
+			createComponent(CustomerAccountClassesPage, { slug: "pafe" }),
+		);
+
+		try {
+			await flush();
+			expect(boundaryErrors).toEqual([]);
+			expect(byTestId(root, "registration-report-empty")).toBeDefined();
+
+			fireClick(mustByTestId(root, "download-registration-report-csv"));
+			await flush();
+			expect(
+				textOf(mustByTestId(root, "registration-report-export-error")),
+			).toContain("CSV export unavailable");
+		} finally {
+			dispose();
+		}
+	});
+
+	it("uses aria-selected without aria-pressed on role tabs", async () => {
+		setupBrowserAndSession();
+		apiMocks.listCustomerClassRegistrations = async () => ({
+			registrations: [makeParentRegistrationItem("reg-parent-1", "registered")],
+		});
+		apiMocks.getCustomerRegistrationReport = async () => ({
+			role: "parent",
+			availableRoles: ["parent", "teacher"],
+			festivalShortName: null,
+			rows: [makeReportRow({ registrationId: "reg-parent-1" })],
+		});
+
+		const { root, boundaryErrors, dispose } = mountInBoundary(() =>
+			createComponent(CustomerAccountClassesPage, { slug: "pafe" }),
+		);
+
+		try {
+			await flush();
+			expect(boundaryErrors).toEqual([]);
+
+			const parentTab = mustByTestId(root, "report-role-tab-parent");
+			const teacherTab = mustByTestId(root, "report-role-tab-teacher");
+			expect(parentTab.props.role).toBe("tab");
+			expect(parentTab.props["aria-selected"]).toBe(true);
+			expect(parentTab.props["aria-pressed"]).toBeUndefined();
+			expect(teacherTab.props.role).toBe("tab");
+			expect(teacherTab.props["aria-selected"]).toBe(false);
+			expect(teacherTab.props["aria-pressed"]).toBeUndefined();
+		} finally {
+			dispose();
+		}
+	});
+
+	it("defers Blob URL revocation until after a timer tick on CSV download", async () => {
+		const origCreateObjectURL = URL.createObjectURL;
+		const origRevokeObjectURL = URL.revokeObjectURL;
+		const revokedUrls: string[] = [];
+		let clicked = false;
+		globalThis.document = Object.assign(new EventTarget(), {
+			createElement: () => ({
+				href: "",
+				download: "",
+				click: () => {
+					clicked = true;
+				},
+			}),
+		}) as unknown as Document;
+		URL.createObjectURL = () => "blob:csv-deferred-test";
+		URL.revokeObjectURL = (url: string) => {
+			revokedUrls.push(url);
+		};
+
+		try {
+			triggerCsvBrowserDownload("Student\r\nAlex Chen\r\n", "report.csv");
+			expect(clicked).toBe(true);
+			expect(revokedUrls).toEqual([]);
+
+			await new Promise((resolve) => setTimeout(resolve, 10));
+			expect(revokedUrls).toEqual(["blob:csv-deferred-test"]);
+		} finally {
+			URL.createObjectURL = origCreateObjectURL;
+			URL.revokeObjectURL = origRevokeObjectURL;
 		}
 	});
 });
