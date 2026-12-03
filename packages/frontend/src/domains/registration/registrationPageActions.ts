@@ -269,12 +269,20 @@ export function createCheckoutRecoveryHandlers(
 			if (ctx.isDisposed() || ctx.cart.checkoutSubmission() !== submission) {
 				return;
 			}
-			const recoveryFestival =
-				result.festivalShortName ?? recovery.festivalShortName;
+			const recoveryFestival = (
+				result.festivalShortName ?? recovery.festivalShortName
+			)
+				?.trim()
+				.toLowerCase();
+			const currentFestival = ctx.festivalSlug.trim().toLowerCase();
 			const isSeparateBlocker =
-				(Boolean(recoveryFestival) && recoveryFestival !== ctx.festivalSlug) ||
+				(Boolean(recoveryFestival) && recoveryFestival !== currentFestival) ||
 				result.submissionMatched === false;
-			if (result.status === "resolved" && isSeparateBlocker) {
+			if (
+				result.status === "resolved" &&
+				result.reasonCode !== "checkout_needs_review" &&
+				isSeparateBlocker
+			) {
 				ctx.cart.releaseCheckout({ retireKey: true });
 				await ctx.refreshPendingCheckout?.();
 				return;

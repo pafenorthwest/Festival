@@ -30,9 +30,13 @@ const scenarios = {
 		"expired-submitted-reload",
 		"sold-out-cart-waitlist",
 		"validation-rejection-retires-key",
+		"validation-rejection-400-retires-key",
+		"validation-rejection-404-retires-key",
 		"cross-festival-recovery-resolved",
+		"cross-festival-needs-review-stays-frozen",
 		"separate-key-recovery-resolved",
 		"same-key-completed-stays-frozen",
+		"same-key-completed-case-insensitive-stays-frozen",
 	],
 	"purchased-history-hook.ts": [
 		"purchased-history-503",
