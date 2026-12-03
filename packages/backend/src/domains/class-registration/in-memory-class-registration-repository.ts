@@ -161,6 +161,20 @@ export class InMemoryClassRegistrationRepository
 			.map((r) => ({ ...r }));
 	}
 
+	async listByOrganization(
+		organizationId: string,
+		festivalId?: string,
+	): Promise<ClassRegistrationRecord[]> {
+		return [...this.store.records.values()]
+			.filter(
+				(r) =>
+					r.organizationId === organizationId &&
+					r.state !== "discarded" &&
+					(festivalId === undefined || r.festivalId === festivalId),
+			)
+			.map((r) => ({ ...r }));
+	}
+
 	async listTransitions(
 		organizationId: string,
 		registrationId: string,

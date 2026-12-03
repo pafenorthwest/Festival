@@ -21,6 +21,7 @@ export * from "./pending-class-checkout.js";
 export * from "./profile.js";
 export * from "./purchase-eligibility.js";
 export * from "./registration.js";
+export * from "./registration-report.js";
 export * from "./repertoire.js";
 export * from "./room.js";
 export * from "./rules.js";

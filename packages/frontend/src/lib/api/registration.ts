@@ -46,6 +46,7 @@ export type {
 	WithdrawWaitlistInput,
 } from "@festival/common";
 export * from "./admin-registration.js";
+export * from "./registration-reports.js";
 
 const enc = encodeURIComponent;
 const fp = (s: string, f: string) => ({

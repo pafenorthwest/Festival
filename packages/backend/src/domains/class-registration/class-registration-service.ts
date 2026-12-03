@@ -64,6 +64,16 @@ export class ClassRegistrationService {
 		);
 	}
 
+	listByOrganization(
+		organizationId: string,
+		festivalId?: string,
+	): Promise<ClassRegistrationRecord[]> {
+		return (
+			this.repository.listByOrganization?.(organizationId, festivalId) ??
+			Promise.resolve([])
+		);
+	}
+
 	listTransitions(
 		organizationId: string,
 		registrationId: string,

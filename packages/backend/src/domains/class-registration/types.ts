@@ -167,6 +167,10 @@ export interface ClassRegistrationRepository {
 		parentCustomerId: string,
 		festivalId?: string,
 	): Promise<ClassRegistrationRecord[]>;
+	listByOrganization?(
+		organizationId: string,
+		festivalId?: string,
+	): Promise<ClassRegistrationRecord[]>;
 	listTransitions(
 		organizationId: string,
 		registrationId: string,

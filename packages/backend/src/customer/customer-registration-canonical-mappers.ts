@@ -39,7 +39,8 @@ import {
 export type ClassRegistrationReader = Pick<
 	ClassRegistrationService,
 	"listByParent" | "findById" | "findDetailsByRegistrationId"
->;
+> &
+	Partial<Pick<ClassRegistrationService, "listByOrganization">>;
 
 export interface CustomerClassRegistrationPhase3MetadataSummary
 	extends CustomerClassRegistrationMetadataSummary {

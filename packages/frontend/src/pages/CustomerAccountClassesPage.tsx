@@ -1,4 +1,10 @@
-import type { FestivalSummary } from "@festival/common";
+import {
+	type FestivalSummary,
+	formatReportAccompanist,
+	type RegistrationReportResponse,
+	type RegistrationReportRole,
+	SCHEDULE_NOT_YET_AVAILABLE,
+} from "@festival/common";
 import {
 	createMemo,
 	createSignal,
@@ -14,6 +20,8 @@ import { CUSTOMER_HELP_TEXT, HelpTooltip } from "../components/HelpTooltip.js";
 import { useOptionalCustomerIdentity } from "../domains/customer/CustomerIdentityContext.js";
 import {
 	discardCustomerClassRegistration,
+	downloadCustomerRegistrationReportCsv,
+	getCustomerRegistrationReport,
 	getPublicDivisions,
 	getPublicOrganizationLanding,
 	listCustomerClassRegistrations,
@@ -38,6 +46,11 @@ import {
 	purchasedRegistrationReadOnlyReason,
 	type RegistrationLifecycleItem,
 } from "./PurchasedRegistrationHelpers.js";
+import {
+	RegistrationReportControls,
+	RegistrationReportPanel,
+	triggerCsvBrowserDownload,
+} from "./RegistrationReportPanel.js";
 
 type PendingLifecycleAction = {
 	action: "withdraw" | "discard";
@@ -271,13 +284,42 @@ export function CustomerAccountClassesPage(props: {
 	const [contextError, setContextError] = createSignal("");
 	const [notice, setNotice] = createSignal("");
 	const [now, setNow] = createSignal(Date.now());
+	const [activeRole, setActiveRole] =
+		createSignal<RegistrationReportRole>("parent");
+	const [report, setReport] = createSignal<RegistrationReportResponse | null>(
+		null,
+	);
+	const [reportLoading, setReportLoading] = createSignal(false);
+	const [reportError, setReportError] = createSignal("");
+	const [exportingCsv, setExportingCsv] = createSignal(false);
+	const [exportError, setExportError] = createSignal("");
 
 	const festivalById = createMemo(
 		() => new Map(festivals().map((f) => [f.id, f])),
 	);
+	const availableRoles = createMemo<readonly RegistrationReportRole[]>(
+		() => report()?.availableRoles ?? ["parent"],
+	);
+	const reportRowById = createMemo(
+		() =>
+			new Map((report()?.rows ?? []).map((row) => [row.registrationId, row])),
+	);
 	const festivalChoices = createMemo(() => [
-		...new Set(registrations().map((reg) => reg.entitlement.festivalId)),
+		...new Set([
+			...registrations().map((reg) => reg.entitlement.festivalId),
+			...(report()?.rows ?? []).map((row) => row.festivalId),
+		]),
 	]);
+	const resolveFestivalShortName = (festivalId: string) =>
+		festivalId
+			? (festivalById().get(festivalId)?.shortName ??
+				report()?.rows.find((row) => row.festivalId === festivalId)
+					?.festivalShortName)
+			: undefined;
+	const festivalNameForId = (id: string) =>
+		festivalById().get(id)?.name ??
+		report()?.rows.find((row) => row.festivalId === id)?.festivalName ??
+		"Festival details unavailable";
 	const groups = createMemo(() =>
 		groupPurchasedRegistrations(registrations(), festivalFilter()),
 	);
@@ -311,6 +353,30 @@ export function CustomerAccountClassesPage(props: {
 		}
 	}
 
+	async function reloadReport(
+		role?: RegistrationReportRole,
+		festivalShortName = resolveFestivalShortName(festivalFilter()),
+	) {
+		setReportLoading(true);
+		setReportError("");
+		try {
+			const next = await getCustomerRegistrationReport(props.slug, {
+				role,
+				festivalShortName,
+			});
+			setReport(next);
+			if (next.role !== activeRole()) setActiveRole(next.role);
+		} catch (cause) {
+			setReportError(
+				cause instanceof Error
+					? cause.message
+					: "Registration report could not be loaded.",
+			);
+		} finally {
+			setReportLoading(false);
+		}
+	}
+
 	async function loadClasses() {
 		setLoading(true);
 		setError("");
@@ -323,14 +389,52 @@ export function CustomerAccountClassesPage(props: {
 			getPublicDivisions(props.slug).then((r) =>
 				setDivisions(new Map(r.divisions.map((d) => [d.id, d.displayName]))),
 			),
+			reloadReport(undefined, resolveFestivalShortName(festivalFilter())),
 		]);
-		if (results[0].status === "rejected")
+		if (results[0].status === "rejected" && !report())
 			setError("Purchased classes could not be loaded. Please try again.");
 		if (results[1].status === "rejected" || results[2].status === "rejected")
 			setContextError(
 				"Some festival details could not be loaded. Refresh to retry; your purchased classes are still shown.",
 			);
 		setLoading(false);
+	}
+
+	function handleRoleChange(nextRole: RegistrationReportRole) {
+		if (nextRole === activeRole()) return;
+		setActiveRole(nextRole);
+		setExportError("");
+		void reloadReport(nextRole, resolveFestivalShortName(festivalFilter()));
+	}
+
+	function handleFestivalFilterChange(nextId: string) {
+		setFestivalFilter(nextId);
+		setExportError("");
+		void reloadReport(activeRole(), resolveFestivalShortName(nextId));
+	}
+
+	async function handleDownloadCsv() {
+		if (exportingCsv()) return;
+		setExportingCsv(true);
+		setExportError("");
+		try {
+			const { csvText, filename } = await downloadCustomerRegistrationReportCsv(
+				props.slug,
+				{
+					role: activeRole(),
+					festivalShortName: resolveFestivalShortName(festivalFilter()),
+				},
+			);
+			triggerCsvBrowserDownload(csvText, filename);
+		} catch (cause) {
+			setExportError(
+				cause instanceof Error
+					? cause.message
+					: "CSV export failed. Please try again.",
+			);
+		} finally {
+			setExportingCsv(false);
+		}
 	}
 
 	function openConfirmAction(
@@ -367,6 +471,10 @@ export function CustomerAccountClassesPage(props: {
 			}
 			setPendingAction(null);
 			await reloadRegistrations();
+			void reloadReport(
+				activeRole(),
+				resolveFestivalShortName(festivalFilter()),
+			);
 		} catch (cause) {
 			setActionError(
 				cause instanceof Error
@@ -429,12 +537,17 @@ export function CustomerAccountClassesPage(props: {
 										Refresh registrations
 									</Button>
 								</Show>
-								<Show
-									when={!loading() && !error() && registrations().length === 0}
-								>
-									<p>No purchased classes found.</p>
+								<Show when={!loading()}>
+									<RegistrationReportControls
+										activeRole={activeRole()}
+										availableRoles={availableRoles()}
+										exporting={exportingCsv()}
+										exportError={exportError()}
+										onRoleChange={handleRoleChange}
+										onDownloadCsv={() => void handleDownloadCsv()}
+									/>
 								</Show>
-								<Show when={registrations().length > 0}>
+								<Show when={festivalChoices().length > 0}>
 									<div class="purchased-registration-filters">
 										<label class="field" for="purchased-festival-filter">
 											<span>Festival</span>
@@ -442,21 +555,47 @@ export function CustomerAccountClassesPage(props: {
 												id="purchased-festival-filter"
 												value={festivalFilter()}
 												onChange={(e) =>
-													setFestivalFilter(e.currentTarget.value)
+													handleFestivalFilterChange(e.currentTarget.value)
 												}
 											>
 												<option value="">All festivals</option>
 												<For each={festivalChoices()}>
 													{(id) => (
-														<option value={id}>
-															{festivalById().get(id)?.name ??
-																"Festival details unavailable"}
-														</option>
+														<option value={id}>{festivalNameForId(id)}</option>
 													)}
 												</For>
 											</select>
 										</label>
 									</div>
+								</Show>
+								<Show
+									when={!loading() && (report() || activeRole() !== "parent")}
+								>
+									<RegistrationReportPanel
+										report={report()}
+										activeRole={activeRole()}
+										availableRoles={availableRoles()}
+										loading={reportLoading()}
+										error={activeRole() === "parent" ? "" : reportError()}
+										hideControls={true}
+										onRoleChange={handleRoleChange}
+										onDownloadCsv={() => void handleDownloadCsv()}
+									/>
+								</Show>
+								<Show
+									when={
+										activeRole() === "parent" &&
+										!loading() &&
+										!error() &&
+										registrations().length === 0 &&
+										!(report()?.rows.length ?? 0)
+									}
+								>
+									<p>No purchased classes found.</p>
+								</Show>
+								<Show
+									when={activeRole() === "parent" && registrations().length > 0}
+								>
 									<For each={groups()}>
 										{(group) => (
 											<details class="registration-group panel" open>
@@ -530,10 +669,30 @@ export function CustomerAccountClassesPage(props: {
 																	</Show>
 																	<p class="muted">
 																		Accompanist:{" "}
-																		{registration.metadata
-																			?.accompanistMembershipId
-																			? "Registered accompanist"
-																			: "Not required"}
+																		{reportRowById().has(
+																			getRegistrationId(registration),
+																		)
+																			? formatReportAccompanist(
+																					reportRowById().get(
+																						getRegistrationId(registration),
+																					)?.accompanistName,
+																				)
+																			: registration.metadata
+																						?.accompanistMembershipId
+																				? "Registered accompanist"
+																				: "Not assigned"}
+																	</p>
+																	<p class="muted">
+																		Class time:{" "}
+																		{reportRowById().get(
+																			getRegistrationId(registration),
+																		)?.classTime ?? SCHEDULE_NOT_YET_AVAILABLE}
+																	</p>
+																	<p class="muted">
+																		Room:{" "}
+																		{reportRowById().get(
+																			getRegistrationId(registration),
+																		)?.room ?? SCHEDULE_NOT_YET_AVAILABLE}
 																	</p>
 																	<p class="muted small-copy">
 																		{formatPaidAt(registration.paidAtIso)}
@@ -578,6 +737,10 @@ export function CustomerAccountClassesPage(props: {
 								onSaved={async () => {
 									try {
 										await reloadRegistrations();
+										void reloadReport(
+											activeRole(),
+											resolveFestivalShortName(festivalFilter()),
+										);
 										setNotice("Registration details saved.");
 									} catch {
 										setNotice(

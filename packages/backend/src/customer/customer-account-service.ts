@@ -23,6 +23,10 @@ import type { ShopifySecretKeyring } from "../shopify/encryption.js";
 import type { CustomerAccountRepository } from "./customer-account-repository.js";
 import type { ClassRegistrationReader } from "./customer-registration-canonical-mappers.js";
 import { CustomerRegistrationLegacyHelper } from "./customer-registration-legacy-helper.js";
+import {
+	CustomerRegistrationReportService,
+	type GetRegistrationReportOptions,
+} from "./customer-registration-report-service.js";
 
 export type {
 	CustomerClassEntitlementSummary,
@@ -45,6 +49,7 @@ export class CustomerAccountService {
 	readonly profiles: CustomerProfileService;
 	readonly children: CustomerChildProfileService;
 	private readonly legacyRegistration: CustomerRegistrationLegacyHelper;
+	private readonly registrationReports: CustomerRegistrationReportService;
 
 	constructor(
 		repository: CustomerAccountRepository,
@@ -96,6 +101,12 @@ export class CustomerAccountService {
 				classRegistrations: options.classRegistrations,
 			},
 		);
+		this.registrationReports = new CustomerRegistrationReportService({
+			repository,
+			organizations,
+			oauth: this.oauth,
+			classRegistrations: options.classRegistrations,
+		});
 	}
 
 	bindCacheInvalidator(invalidator: DomainCacheInvalidator): void {
@@ -231,4 +242,16 @@ export class CustomerAccountService {
 			CustomerRegistrationLegacyHelper["listRegistrationAccompanists"]
 		>
 	) => this.legacyRegistration.listRegistrationAccompanists(...args);
+	getRegistrationReport = (
+		slug: string,
+		sessionToken: string | undefined,
+		options?: GetRegistrationReportOptions,
+		classRegistrations?: ClassRegistrationReader,
+	) =>
+		this.registrationReports.getRegistrationReport(
+			slug,
+			sessionToken,
+			options,
+			classRegistrations,
+		);
 }

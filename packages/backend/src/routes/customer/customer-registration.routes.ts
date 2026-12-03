@@ -6,6 +6,7 @@ import {
 	RegistrationSearchQuerySchema,
 	RegistrationTeachersQuerySchema,
 	RepertoirePieceSchema,
+	serializeRegistrationReportCsv,
 	WithdrawClassRegistrationBodySchema,
 } from "@festival/common";
 import { type Context, Hono } from "hono";
@@ -73,6 +74,8 @@ const CUSTOMER_REGISTRATION_CORE_SECURITY = [
 	customerRegRoute("POST", `${REG_BASE}/eligibility`, true),
 	customerRegRoute("GET", "/class-registrations", false),
 	customerRegRoute("GET", `${REG_BASE}/class-registrations`, false),
+	customerRegRoute("GET", "/registration-reports", false),
+	customerRegRoute("GET", "/registration-reports/export.csv", false),
 	customerRegRoute("PATCH", `${REG_ITEM}/metadata`, true),
 	customerRegRoute("PATCH", `${REG_BASE}${REG_ITEM}/metadata`, true),
 	customerRegRoute("POST", `${REG_ITEM}/withdraw`, true),
@@ -372,6 +375,35 @@ function buildRegistrationSearchRoutes(
 		);
 }
 
+async function handleRegistrationReportCsv(
+	c: Context<CustomerEnv>,
+	options: CustomerRegistrationRoutesOptions,
+) {
+	try {
+		assertNoBearerPrincipal(c.req.header("Authorization"));
+		const cas = requireCustomerAccountService(options.customerAccountService);
+		const report = await cas.getRegistrationReport(
+			requireSlug(c),
+			getCookie(c, CUSTOMER_SESSION_COOKIE),
+			{ role: c.req.query("role"), festivalShortName: c.req.query("festival") },
+			options.classRegistrationService,
+		);
+		const csv = serializeRegistrationReportCsv(report.rows);
+		const festSlug = (report.festivalShortName ?? "all").replace(
+			/[^A-Za-z0-9_-]/g,
+			"-",
+		);
+		const filename = `my-registrations-${report.role}-${festSlug}.csv`;
+		return c.body(csv, 200, {
+			"Content-Type": "text/csv; charset=utf-8",
+			"Cache-Control": "no-store",
+			"Content-Disposition": `attachment; filename="${filename}"`,
+		});
+	} catch (error) {
+		return toJsonError(c, error);
+	}
+}
+
 function buildRegistrationListRoutes(
 	options: CustomerRegistrationRoutesOptions,
 ) {
@@ -402,7 +434,23 @@ function buildRegistrationListRoutes(
 			),
 		)
 		.get("/class-registrations", listRegs)
-		.get(`${REG_BASE}/class-registrations`, listRegs);
+		.get(`${REG_BASE}/class-registrations`, listRegs)
+		.get("/registration-reports", (c) =>
+			withRegAccount(c, cas, async (s, { slug, cookie }) => ({
+				report: await s.getRegistrationReport(
+					slug,
+					cookie,
+					{
+						role: c.req.query("role"),
+						festivalShortName: c.req.query("festival"),
+					},
+					crs,
+				),
+			})),
+		)
+		.get("/registration-reports/export.csv", (c) =>
+			handleRegistrationReportCsv(c, options),
+		);
 }
 
 function buildMetadataRoutes(options: CustomerRegistrationRoutesOptions) {
