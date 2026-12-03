@@ -158,6 +158,8 @@ Configure two HTTP checks in **Grafana Cloud -> Testing & synthetics -> Syntheti
 
 ## 3. Core Grafana Dashboard Panel Queries
 
+An importable Grafana dashboard JSON containing all panels below is available at `dashboards/festival-production-overview.json`.
+
 ### Host Resources
 
 - **CPU Usage (%)**:
