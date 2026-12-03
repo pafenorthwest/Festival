@@ -19,6 +19,11 @@ import type { ClassRegistrationReader } from "./customer-registration-canonical-
 import { lookupFestivalById } from "./customer-registration-legacy-mappers.js";
 import { PostgresCustomerAccountRepository } from "./postgres-customer-account-repository.js";
 import { validateAndCanonicalizeRepertoirePieces } from "./repertoire-canonicalize.js";
+import {
+	applyTeacherToRegistrationSnapshot,
+	resolveOptionalTeacherSelection,
+	type TeacherOverride,
+} from "./teacher-membership-validation.js";
 
 type MetadataUpdateOAuthPort = Pick<
 	CustomerOAuthSessionService,
@@ -33,7 +38,7 @@ export interface MetadataUpdateDeps {
 	checkout?: CheckoutRepository;
 	repertoire?: RepertoireRepository;
 	classRegistrations?: ClassRegistrationReader;
-	teacherOverrides: Map<string, string>;
+	teacherOverrides: Map<string, TeacherOverride>;
 }
 
 export interface UpdateRegistrationMetadataParams {
@@ -59,15 +64,6 @@ function parseMetadataPayload(input: unknown): ParsedMetadataPayload {
 		throw new AppError("Invalid request body.", 400);
 	}
 	return input as ParsedMetadataPayload;
-}
-
-function resolveTeacherMembershipId(raw: unknown, currentId: string): string {
-	if (raw === undefined) return currentId;
-	if (raw === null) return "";
-	if (typeof raw !== "string") {
-		throw new AppError("Teacher membership ID is invalid.", 400);
-	}
-	return raw.trim();
 }
 
 async function validateAccompanist(
@@ -163,8 +159,9 @@ async function persistUnpaidCanonicalMetadata(
 		),
 	]);
 	const overrideKey = `${canonical.organizationId}:${canonical.id}`;
+	const currentOverride = deps.teacherOverrides.get(overrideKey);
 	const currentTeacher =
-		deps.teacherOverrides.get(overrideKey) ??
+		currentOverride?.teacherMembershipId ??
 		existingMeta?.teacherMembershipId ??
 		existingDetails?.teacherMembershipId ??
 		"";
@@ -174,10 +171,16 @@ async function persistUnpaidCanonicalMetadata(
 		null;
 	const currentPieces =
 		existingMeta?.repertoireJson ?? existingDetails?.repertoireJson ?? [];
-	const teacherMembershipId = resolveTeacherMembershipId(
+	const validatedTeacher = await resolveOptionalTeacherSelection(
+		deps.organizations,
+		canonical.organizationId,
+		classConfig.divisionId,
 		payload.teacherMembershipId,
-		currentTeacher,
 	);
+	const teacherMembershipId =
+		validatedTeacher !== undefined
+			? validatedTeacher.membershipId
+			: currentTeacher;
 	const rawAcc =
 		payload.accompanistMembershipId !== undefined
 			? payload.accompanistMembershipId
@@ -195,6 +198,21 @@ async function persistUnpaidCanonicalMetadata(
 		payload.pieces,
 		currentPieces,
 	);
+	const baseSnapshot =
+		existingMeta?.registrationSnapshot ??
+		existingDetails?.registrationSnapshot ??
+		null;
+	const refreshedSnapshot =
+		validatedTeacher !== undefined
+			? applyTeacherToRegistrationSnapshot({
+					existingSnapshot: baseSnapshot,
+					teacher: validatedTeacher,
+					classConfig,
+					accompanistMembershipId,
+					pieces,
+					nowIso: deps.oauth.now().toISOString(),
+				})
+			: baseSnapshot;
 	const pgSchema = getValidatedPostgresSchema(deps.repository);
 	if (existingMeta) {
 		const updated = await checkout.updateRegistrationMetadata(
@@ -202,19 +220,42 @@ async function persistUnpaidCanonicalMetadata(
 			canonical.organizationId,
 			{ accompanistMembershipId, pieces },
 		);
-		if (teacherMembershipId !== updated.teacherMembershipId) {
+		if (
+			validatedTeacher !== undefined ||
+			teacherMembershipId !== updated.teacherMembershipId
+		) {
 			if (pgSchema) {
 				await sql.unsafe(
 					`UPDATE ${pgSchema}.registration_metadata
-					 SET teacher_membership_id = $1
+					 SET teacher_membership_id = $1,
+					     registration_snapshot = $4::jsonb
 					 WHERE id = $2 AND organization_id = $3`,
-					[teacherMembershipId, existingMeta.id, canonical.organizationId],
+					[
+						teacherMembershipId,
+						existingMeta.id,
+						canonical.organizationId,
+						refreshedSnapshot ? JSON.stringify(refreshedSnapshot) : null,
+					],
 				);
 			} else {
-				deps.teacherOverrides.set(overrideKey, teacherMembershipId);
+				deps.teacherOverrides.set(overrideKey, {
+					teacherMembershipId,
+					teacherName:
+						validatedTeacher !== undefined
+							? validatedTeacher.name
+							: (currentOverride?.teacherName ??
+								updated.registrationSnapshot?.teacher?.name ??
+								null),
+				});
 			}
 		}
-		return { ...updated, teacherMembershipId };
+		return {
+			...updated,
+			teacherMembershipId,
+			...(validatedTeacher !== undefined
+				? { registrationSnapshot: refreshedSnapshot }
+				: {}),
+		};
 	}
 	const newMetaId = existingDetails?.id ?? randomUUID();
 	if (pgSchema) {
@@ -233,9 +274,7 @@ async function persistUnpaidCanonicalMetadata(
 				teacherMembershipId,
 				accompanistMembershipId,
 				JSON.stringify(pieces),
-				existingDetails?.registrationSnapshot
-					? JSON.stringify(existingDetails.registrationSnapshot)
-					: null,
+				refreshedSnapshot ? JSON.stringify(refreshedSnapshot) : null,
 			],
 		);
 		const saved = await checkout.updateRegistrationMetadata(
@@ -243,7 +282,11 @@ async function persistUnpaidCanonicalMetadata(
 			canonical.organizationId,
 			{ accompanistMembershipId, pieces },
 		);
-		return { ...saved, teacherMembershipId };
+		return {
+			...saved,
+			teacherMembershipId,
+			registrationSnapshot: refreshedSnapshot,
+		};
 	}
 	const syntheticIntentId = `waitlist-meta:${canonical.id}`;
 	const inserted = await checkout.insertRegistrationMetadata({
@@ -254,14 +297,25 @@ async function persistUnpaidCanonicalMetadata(
 		teacherMembershipId,
 		accompanistMembershipId,
 		repertoireJson: pieces,
-		registrationSnapshot: existingDetails?.registrationSnapshot ?? null,
+		registrationSnapshot: refreshedSnapshot,
 	});
 	await checkout.linkRegistrationMetadataToEntitlement({
 		checkoutIntentId: syntheticIntentId,
 		classEntitlementId: canonical.id,
 	});
-	deps.teacherOverrides.set(overrideKey, teacherMembershipId);
-	return { ...inserted, classEntitlementId: canonical.id, teacherMembershipId };
+	deps.teacherOverrides.set(overrideKey, {
+		teacherMembershipId,
+		teacherName:
+			validatedTeacher !== undefined
+				? validatedTeacher.name
+				: (refreshedSnapshot?.teacher?.name ?? null),
+	});
+	return {
+		...inserted,
+		classEntitlementId: canonical.id,
+		teacherMembershipId,
+		registrationSnapshot: refreshedSnapshot,
+	};
 }
 
 async function updatePaidMetadata(

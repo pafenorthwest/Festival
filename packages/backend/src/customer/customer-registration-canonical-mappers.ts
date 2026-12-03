@@ -31,14 +31,25 @@ import {
 	toFestivalClassSummary,
 	toMetadataSummary,
 } from "./customer-registration-legacy-mappers.js";
+import {
+	extractSnapshotInstrumentId,
+	type TeacherOverride,
+} from "./teacher-membership-validation.js";
 
 export type ClassRegistrationReader = Pick<
 	ClassRegistrationService,
 	"listByParent" | "findById" | "findDetailsByRegistrationId"
 >;
 
+export interface CustomerClassRegistrationPhase3MetadataSummary
+	extends CustomerClassRegistrationMetadataSummary {
+	readonly instrumentId?: string | null;
+}
+
 export interface CustomerClassRegistrationPhase3Item
 	extends CustomerClassRegistrationItem {
+	readonly metadata?: CustomerClassRegistrationPhase3MetadataSummary | null;
+	readonly instrumentId?: string | null;
 	readonly registrationId: string;
 	readonly state: Exclude<ClassRegistrationState, "discarded">;
 	readonly queuedAt: string | null;
@@ -168,15 +179,23 @@ function mapLegacyStatusToCanonicalState(
 
 function detailsToMetadataSummary(
 	details: ClassRegistrationDetailsRecord,
-	teacherOverride?: string,
-): CustomerClassRegistrationMetadataSummary {
+	override?: TeacherOverride,
+): CustomerClassRegistrationPhase3MetadataSummary {
+	const instrumentId = extractSnapshotInstrumentId(
+		details.registrationSnapshot,
+	);
+	const teacherName = override
+		? override.teacherName
+		: (details.registrationSnapshot?.teacher?.name ?? null);
 	return {
 		id: details.id,
 		festivalId: details.festivalId,
 		classEntitlementId: details.classRegistrationId,
-		teacherMembershipId: teacherOverride ?? details.teacherMembershipId,
-		teacherName: details.registrationSnapshot?.teacher?.name ?? null,
+		teacherMembershipId:
+			override?.teacherMembershipId ?? details.teacherMembershipId,
+		teacherName,
 		accompanistMembershipId: details.accompanistMembershipId,
+		...(instrumentId ? { instrumentId } : {}),
 		repertoireJson: details.repertoireJson,
 		repertoireItems: [],
 	};
@@ -187,21 +206,24 @@ function resolveCanonicalMetadata(
 	matchedEntitlement: ClassEntitlement | undefined,
 	metadataById: ReadonlyMap<string, ClassRegistrationMetadata>,
 	detailsByRegId: ReadonlyMap<string, ClassRegistrationDetailsRecord>,
-	teacherOverrides?: ReadonlyMap<string, string>,
-): CustomerClassRegistrationMetadataSummary | null {
-	const overrideKey = `${reg.organizationId}:${reg.id}`;
-	const teacherOverride = teacherOverrides?.get(overrideKey);
+	teacherOverrides?: ReadonlyMap<string, TeacherOverride>,
+): CustomerClassRegistrationPhase3MetadataSummary | null {
+	const override = teacherOverrides?.get(`${reg.organizationId}:${reg.id}`);
+	const details = detailsByRegId.get(reg.id);
 	const directMeta =
 		metadataById.get(reg.id) ??
 		(matchedEntitlement ? metadataById.get(matchedEntitlement.id) : undefined);
-	if (directMeta) {
-		const summary = toMetadataSummary(directMeta);
-		return teacherOverride !== undefined
-			? { ...summary, teacherMembershipId: teacherOverride }
-			: summary;
+	if (!directMeta) {
+		return details ? detailsToMetadataSummary(details, override) : null;
 	}
-	const details = detailsByRegId.get(reg.id);
-	return details ? detailsToMetadataSummary(details, teacherOverride) : null;
+	const instrumentId =
+		extractSnapshotInstrumentId(directMeta.registrationSnapshot) ??
+		extractSnapshotInstrumentId(details?.registrationSnapshot);
+	return {
+		...toMetadataSummary(directMeta),
+		...(instrumentId ? { instrumentId } : {}),
+		...(override ?? {}),
+	};
 }
 
 function computeCanEditMetadata(
@@ -229,7 +251,7 @@ function buildCanonicalRegistrationItem(
 	extras: {
 		detailsByRegId: ReadonlyMap<string, ClassRegistrationDetailsRecord>;
 		blockingByRegId: ReadonlyMap<string, boolean>;
-		teacherOverrides?: ReadonlyMap<string, string>;
+		teacherOverrides?: ReadonlyMap<string, TeacherOverride>;
 	},
 ): CustomerClassRegistrationPhase3Item {
 	const state = reg.state as Exclude<ClassRegistrationState, "discarded">;
@@ -271,6 +293,7 @@ function buildCanonicalRegistrationItem(
 		festivalClass: fc ? toFestivalClassSummary(fc, subtype) : undefined,
 		child,
 		metadata,
+		...(metadata?.instrumentId ? { instrumentId: metadata.instrumentId } : {}),
 		paidAtIso,
 		metadataEditCutoffIso: editCutoff?.toISOString() ?? null,
 		canEditMetadata: computeCanEditMetadata(
@@ -345,7 +368,7 @@ export async function loadMergedRegistrationResponseItems(
 		entitlements: ClassEntitlement[];
 		canonicalRegistrations: ClassRegistrationRecord[];
 		classRegistrations?: ClassRegistrationReader;
-		teacherOverrides?: ReadonlyMap<string, string>;
+		teacherOverrides?: ReadonlyMap<string, TeacherOverride>;
 		nowMs: number;
 	},
 ): Promise<CustomerClassRegistrationPhase3Item[]> {

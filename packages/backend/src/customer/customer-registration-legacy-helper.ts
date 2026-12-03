@@ -27,6 +27,7 @@ import {
 	loadRegistrationResponseItems,
 } from "./customer-registration-legacy-mappers.js";
 import { executeUpdateRegistrationMetadata } from "./customer-registration-metadata-update.js";
+import type { TeacherOverride } from "./teacher-membership-validation.js";
 
 type LegacyOAuthPort = Pick<
 	CustomerOAuthSessionService,
@@ -97,7 +98,7 @@ async function collectActiveAccompanists(
 
 /** Temporary registration/eligibility helper for CustomerAccountService until S14 wires S11. */
 export class CustomerRegistrationLegacyHelper {
-	private readonly teacherOverrides = new Map<string, string>();
+	private readonly teacherOverrides = new Map<string, TeacherOverride>();
 
 	constructor(
 		private readonly repository: CustomerAccountRepository,

@@ -11,6 +11,10 @@ import {
 	validateJoinWaitlistInput,
 } from "@festival/common";
 import { validateAndCanonicalizeRepertoirePieces } from "../customer/repertoire-canonicalize.js";
+import {
+	type ValidatedTeacherSelection,
+	validateActiveTeacherMembership,
+} from "../customer/teacher-membership-validation.js";
 import type { ClassRegistrationDetailsInput } from "../domains/class-registration/index.js";
 import {
 	assertChildBelongsToParent,
@@ -118,15 +122,38 @@ async function resolveInstrumentSnapshot(
 	return { id: trimmed, name: match?.displayName ?? trimmed };
 }
 
+async function resolveWaitlistTeacher(
+	deps: WaitlistServiceDependencies,
+	organizationId: string,
+	divisionId: string,
+	rawTeacherMembershipId: unknown,
+): Promise<ValidatedTeacherSelection | null> {
+	if (rawTeacherMembershipId === undefined || rawTeacherMembershipId === null) {
+		return null;
+	}
+	if (typeof rawTeacherMembershipId !== "string") {
+		throw new AppError("Teacher membership ID is invalid.", 400);
+	}
+	const trimmed = rawTeacherMembershipId.trim();
+	if (!trimmed) return null;
+	return validateActiveTeacherMembership(
+		deps.orgRepo,
+		organizationId,
+		trimmed,
+		divisionId,
+	);
+}
+
 async function buildWaitlistDetails(
 	deps: WaitlistServiceDependencies,
 	input: JoinWaitlistInputParams,
 	classConfig: FestivalClassConfiguration,
 	subtype: RegistrationCatalogValue | null,
 	pieces: RepertoirePiece[] | undefined,
+	validatedTeacher: ValidatedTeacherSelection | null,
 	nowIso: string,
 ): Promise<ClassRegistrationDetailsInput | undefined> {
-	const teacherMembershipId = input.teacherMembershipId?.trim() || "";
+	const teacherMembershipId = validatedTeacher?.membershipId ?? "";
 	const accompanistMembershipId = input.accompanistMembershipId?.trim() || null;
 	const instrumentId = input.instrumentId?.trim() || null;
 	const hasAnyDetails = Boolean(
@@ -161,11 +188,17 @@ async function buildWaitlistDetails(
 		},
 		division: { id: classConfig.divisionId, name: null },
 		instrument,
-		teacher: {
-			customerId: "",
-			membershipId: teacherMembershipId,
-			name: null,
-		},
+		teacher: validatedTeacher
+			? {
+					customerId: validatedTeacher.customerId,
+					membershipId: validatedTeacher.membershipId,
+					name: validatedTeacher.name,
+				}
+			: {
+					customerId: "",
+					membershipId: "",
+					name: null,
+				},
 		accompanist: accompanistMembershipId
 			? { customerId: "", membershipId: accompanistMembershipId, name: null }
 			: null,
@@ -252,6 +285,12 @@ export async function executeJoinWaitlist(
 		input.festivalId,
 	);
 	await assertWaitlistJoinAllowed(deps, classConfig, validated.childId);
+	const validatedTeacher = await resolveWaitlistTeacher(
+		deps,
+		input.organizationId,
+		classConfig.divisionId,
+		input.teacherMembershipId,
+	);
 	const subtype =
 		input.pieces !== undefined || deps.classRegistrations
 			? await resolveSubtype(
@@ -294,6 +333,7 @@ export async function executeJoinWaitlist(
 		classConfig,
 		subtype,
 		canonicalPieces,
+		validatedTeacher,
 		nowIso,
 	);
 	const canonicalRegistration = await persistCanonicalWaitlistRegistration(

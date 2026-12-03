@@ -450,9 +450,14 @@ export async function queryRegistrarLookupEntries(
 				 FROM ${schema}.class_registrations cr
 				 WHERE cr.organization_id = ci.organization_id
 				   AND (
-					 cr.checkout_intent_id = ci.id
-					 OR (cil.id IS NOT NULL AND cr.checkout_intent_line_id = cil.id)
-					 OR (sop.shopify_order_gid IS NOT NULL AND cr.shopify_order_gid = sop.shopify_order_gid)
+					 (cil.id IS NOT NULL AND cr.checkout_intent_line_id = cil.id)
+					 OR (
+					   cil.id IS NULL
+					   AND (
+						 cr.checkout_intent_id = ci.id
+						 OR (sop.shopify_order_gid IS NOT NULL AND cr.shopify_order_gid = sop.shopify_order_gid)
+					   )
+					 )
 				   )
 			   )
 			 ORDER BY ci.created_at DESC, ci.id ASC`,
