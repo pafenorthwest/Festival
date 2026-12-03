@@ -271,3 +271,121 @@ Security alert rules are versioned in `cloud-setup/monitoring/security-alert-rul
 3. **PostgreSQL Security Exporter Verification (Read-Only)**:
    - Execute `SELECT * FROM monitoring.security_counts();` as `festival_monitor` and verify all 10 `festival_security_*` gauges appear on `postgres-exporter:9187/metrics` with zero `orgs.*` direct table grants.
    - Never inject synthetic production rows into financial, refund, or billing tables; validate DB-backed alert firing exclusively via `promtool test rules` or isolated staging fixtures.
+
+---
+
+## 5. Alert Triage & Resolution Runbook
+
+### Auto-Resolution vs Manual Controls
+
+- **Auto-resolution**: Alerts automatically clear and send a `[RESOLVED]` notification once the evaluated metric returns to healthy for the configured window.
+- **Silence**: Open **Alerting -> Silences -> New silence** in Grafana Cloud to mute notifications temporarily during planned maintenance or active incident triage while keeping evaluation running.
+- **Pause rule evaluation**: Open **Alerting -> Alert rules -> `<rule>` -> Pause evaluation** to stop a rule from evaluating if its metric source is noisy, misconfigured, or broken.
+- **Sticky operational gauges**: Rule 7 (`festival_operational_failed_shopify_webhooks`) reads persistent database state and remains firing until every failed row in `orgs.shopify_webhook_deliveries` is reconciled and updated out of `status = 'failed'`.
+
+### Runbook 1: External Edge Health Probe Down
+
+- **Likely cause**: `festival-cloud-frontend-1` (Nginx) is stopped, crashed, or failing TLS/config reload; host firewall/port 443 blocked; or DNS/upstream network outage.
+- **Check commands**:
+  ```bash
+  docker ps -a --filter name=festival-cloud-frontend-1
+  docker logs --tail 100 festival-cloud-frontend-1
+  curl -i --max-time 5 https://artsfestival.online/healthz
+  ```
+- **Resolution / recovery steps**: Validate Nginx configuration (`docker exec festival-cloud-frontend-1 nginx -t`), restart `festival-cloud-frontend-1` if unhealthy, and verify TLS certificates and host firewall rules allow HTTPS traffic.
+
+### Runbook 2: Landing API Dependency Probe Down
+
+- **Likely cause**: `festival-cloud-backend-1` crashed, hung, or lost connectivity to `festival-cloud-postgres-1`, or a bad deployment broke `/api/organizations/pafe/landing`.
+- **Check commands**:
+  ```bash
+  docker ps -a --filter name=festival-cloud-
+  docker logs --tail 150 festival-cloud-backend-1
+  docker exec festival-cloud-postgres-1 pg_isready -U festivaladmin -d festival_octv3_db
+  curl -i --max-time 10 https://artsfestival.online/api/organizations/pafe/landing
+  ```
+- **Resolution / recovery steps**: Inspect backend stack traces and Postgres readiness. Restart `festival-cloud-backend-1` (or `festival-cloud-postgres-1` if down), or roll back the latest release if a regression introduced the failure.
+
+### Runbook 3: HTTP 5xx Error Ratio High
+
+- **Likely cause**: Sustained backend exceptions, database query failures or pool exhaustion, or upstream `502`/`504` timeouts from `festival-cloud-frontend-1` to `festival-cloud-backend-1`.
+- **Check commands**:
+  ```bash
+  docker logs --tail 200 festival-cloud-backend-1
+  docker logs --tail 200 festival-cloud-frontend-1 | grep -E ' 5[0-9]{2} '
+  docker stats --no-stream festival-cloud-frontend-1 festival-cloud-backend-1 festival-cloud-postgres-1
+  ```
+- **Resolution / recovery steps**: Identify the failing route and root exception in backend logs, check Postgres health/locks, roll back any recent bad deploy, and confirm 5xx rate drops below 1% so the alert auto-resolves.
+
+### Runbook 4: Sparse HTTP 5xx Detected
+
+- **Likely cause**: Isolated backend error on a low-traffic route, transient upstream timeout, or malformed edge request causing an unhandled exception.
+- **Check commands**:
+  ```bash
+  docker logs --since 15m festival-cloud-frontend-1 | grep -E ' 5[0-9]{2} '
+  docker logs --since 15m festival-cloud-backend-1
+  ```
+- **Resolution / recovery steps**: Correlate the timestamp and route from Nginx logs with the matching stack trace in `festival-cloud-backend-1`. File a bug or deploy a targeted fix; if no further 5xx responses occur, the alert auto-resolves after 10 minutes.
+
+### Runbook 5: HTTP p95 Latency High
+
+- **Likely cause**: Slow or unindexed PostgreSQL queries, lock contention, CPU/memory pressure on `festival-cloud-backend-1`, or slow third-party API calls (e.g., Shopify).
+- **Check commands**:
+  ```bash
+  docker stats --no-stream festival-cloud-frontend-1 festival-cloud-backend-1 festival-cloud-postgres-1
+  docker exec festival-cloud-postgres-1 psql -U festivaladmin -d festival_octv3_db -c "SELECT pid, now() - query_start AS duration, state, left(query, 120) FROM pg_stat_activity WHERE state <> 'idle' ORDER BY duration DESC LIMIT 10;"
+  ```
+- **Resolution / recovery steps**: Terminate runaway queries (`pg_cancel_backend(pid)`) if blocking traffic, inspect slow endpoints in Grafana dashboards, and address missing indexes, pool limits, or upstream timeouts.
+
+### Runbook 6: PostgreSQL Connections High
+
+- **Likely cause**: Connection leak in `festival-cloud-backend-1`, traffic spike exceeding pool sizing, or idle-in-transaction sessions accumulating toward `max_connections` (`200`).
+- **Check commands**:
+  ```bash
+  docker exec festival-cloud-postgres-1 psql -U festivaladmin -d festival_octv3_db -c "SELECT state, count(*) FROM pg_stat_activity GROUP BY state ORDER BY count DESC;"
+  docker exec festival-cloud-postgres-1 psql -U festivaladmin -d festival_octv3_db -c "SELECT pid, usename, application_name, state, now() - state_change AS age FROM pg_stat_activity WHERE state = 'idle in transaction' ORDER BY age DESC LIMIT 10;"
+  ```
+- **Resolution / recovery steps**: Cancel or terminate stuck `idle in transaction` sessions, verify backend connection pool caps, and restart `festival-cloud-backend-1` if connections remain leaked.
+
+### Runbook 7: Shopify Webhook Failures
+
+- **Likely cause**: Processing error, schema mismatch, transient database error, or payload issue recorded as `status = 'failed'` in `orgs.shopify_webhook_deliveries`.
+- **Check commands**:
+  ```bash
+  docker exec festival-cloud-postgres-1 psql -U festivaladmin -d festival_octv3_db -c "SELECT id, topic, status, attempt_count, last_error, updated_at FROM orgs.shopify_webhook_deliveries WHERE status = 'failed' ORDER BY updated_at DESC LIMIT 20;"
+  docker logs --tail 200 festival-cloud-backend-1 | grep -i shopify
+  ```
+- **Resolution / recovery steps**: Inspect `last_error` and backend logs, fix the root cause, and replay or manually reconcile the affected order/event. Update the reconciled row out of `status = 'failed'` so the sticky gauge returns to `0` and auto-resolves.
+
+### Runbook 8: Host Disk Usage High
+
+- **Likely cause**: Unpruned Docker images/build cache/volumes, large container logs, or accumulated database backups on `/`.
+- **Check commands**:
+  ```bash
+  df -h /
+  docker system df
+  du -xh --max-depth=2 /var/lib/docker /opt 2>/dev/null | sort -hr | head -n 20
+  ```
+- **Resolution / recovery steps**: Reclaim space safely with `docker image prune -f` and `docker builder prune -f` (never prune active Postgres volumes), rotate or trim oversized logs/backups, and confirm root filesystem usage drops below 80%.
+
+### Runbook 9: Host Free RAM Low
+
+- **Likely cause**: Memory growth or leak in `festival-cloud-backend-1`, oversized Postgres `shared_buffers`/`work_mem`, or runaway host/monitoring process.
+- **Check commands**:
+  ```bash
+  free -h
+  docker stats --no-stream --format "table {{.Name}}\t{{.MemUsage}}\t{{.MemPerc}}"
+  ps aux --sort=-%mem | head -n 15
+  ```
+- **Resolution / recovery steps**: Identify the top memory consumer, capture diagnostics/logs if `festival-cloud-backend-1` is leaking, restart the offending container if needed, and tune container memory limits or Postgres memory settings to prevent OOM kills.
+
+### Runbook 10: TLS Certificate Expiring Soon
+
+- **Likely cause**: Certbot/ACME automated renewal timer failed, port 80 challenge blocked, or `festival-cloud-frontend-1` did not reload after certificate renewal.
+- **Check commands**:
+  ```bash
+  openssl s_client -servername artsfestival.online -connect artsfestival.online:443 </dev/null 2>/dev/null | openssl x509 -noout -dates -subject
+  systemctl status certbot.timer --no-pager
+  docker logs --tail 100 festival-cloud-frontend-1
+  ```
+- **Resolution / recovery steps**: Run a renewal check (`certbot renew --dry-run`), execute `certbot renew` once the challenge succeeds, reload Nginx inside `festival-cloud-frontend-1` (`docker exec festival-cloud-frontend-1 nginx -s reload`), and confirm the served certificate expiry date is refreshed.
