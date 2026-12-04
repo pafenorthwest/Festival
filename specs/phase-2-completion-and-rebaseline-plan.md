@@ -1,5 +1,7 @@
 # Phase 2 Completion and Schema Re-baseline Plan
 
+> **Status: Completed / Historical** — Product Phase 2 checkout and the post-Phase-2 schema re-baseline (`scripts/migrate.ts`) have shipped, and production is live. Active execution and migration tracking live in [Early 2027 Enhancements Plan](../docs/early-2027-enhancements-plan.md) and [`database/migrations/README.md`](../database/migrations/README.md).
+
 ## 1. Executive Summary & Context
 
 This document establishes the authoritative execution plan to finish **Product Phase 2 (Class Purchase Entitlement)** and execute a post-Phase-2 **database schema re-baseline**.
@@ -19,7 +21,7 @@ During the review of [PR #208](https://github.com/pafenorthwest/Festival/pull/20
    ```
    This workflow bypasses incremental migration scripts during rapid prototyping and ensures test integrity from a clean state.
 4. **Post-Phase 2 Ground-Up Re-baseline**: Once Product Phase 2 is functionally complete, verified, and signed off, the database schema will be re-baselined from the ground up:
-   - Consolidate all schema definitions into a single, canonical schema file ([`database/postgres17-schema.sql`](file:///c:/Users/gusto/.gemini/antigravity/scratch/Festival/database/postgres17-schema.sql)).
+   - Consolidate all schema definitions into a single, canonical schema file ([`database/postgres17-schema.sql`](../database/postgres17-schema.sql)).
    - Clear all interim migration files (such as `database/migrations/20260922_musical_repertoire*`).
 5. **Phase 3 Formal Migrations & Backward Compatibility**: Starting with Phase 3 (multi-line cart, soft-capacity allocation, and waitlists), the platform will transition to production-grade migration management with schema version tracking and strict backward compatibility for rolling deployments.
 
@@ -29,7 +31,7 @@ During the review of [PR #208](https://github.com/pafenorthwest/Festival/pull/20
 
 ### 2.1 Scope of `implementation_plan.md` (100% Merged)
 
-The existing [`implementation_plan.md`](file:///c:/Users/gusto/.gemini/antigravity/scratch/Festival/implementation_plan.md) is titled **`api-router.ts` Modularization — Revised Implementation Plan**. Its scope was strictly architectural router modularization:
+The existing `implementation_plan.md` is titled **`api-router.ts` Modularization — Revised Implementation Plan**. Its scope was strictly architectural router modularization:
 - **Status**: 100% COMPLETE & MERGED INTO `main`.
   - [PR #196](https://github.com/pafenorthwest/Festival/pull/196) (Commit `2d9b29f`): Administrative surface modularization (Phases 0–8).
   - [PR #207](https://github.com/pafenorthwest/Festival/pull/207) (Commit `201378b`): Customer surface modularization (Phases 9–12).
@@ -38,7 +40,7 @@ The existing [`implementation_plan.md`](file:///c:/Users/gusto/.gemini/antigravi
 
 ### 2.2 Remaining Product Phase 2 Scope & Work Breakdown
 
-As specified in [`specs/Phase-2-Class-Purchase-Entitlement.md`](file:///c:/Users/gusto/.gemini/antigravity/scratch/Festival/specs/Phase-2-Class-Purchase-Entitlement.md) and tracked across open issues (including GitHub Issue [#211](https://github.com/pafenorthwest/Festival/issues/211)), the following breakdown defines the remaining Phase 2 completion path:
+As specified in [`specs/Phase-2-Class-Purchase-Entitlement.md`](./Phase-2-Class-Purchase-Entitlement.md) and tracked across open issues (including GitHub Issue [#211](https://github.com/pafenorthwest/Festival/issues/211)), the following breakdown defines the remaining Phase 2 completion path:
 
 | Phase Step | Scope Item | Status | Summary & Objectives |
 |---|---|---|---|
@@ -61,10 +63,10 @@ As specified in [`specs/Phase-2-Class-Purchase-Entitlement.md`](file:///c:/Users
 
 - **Tasks**:
   1. **Strip Legacy Compatibility Layers**:
-     - Remove `legacyRepertoireCompatibilityProjection` and JSON fallback branches in [`packages/backend/src/checkout/class-checkout-service.ts`](file:///c:/Users/gusto/.gemini/antigravity/scratch/Festival/packages/backend/src/checkout/class-checkout-service.ts).
+     - Remove `legacyRepertoireCompatibilityProjection` and JSON fallback branches in [`packages/backend/src/checkout/class-checkout-service.ts`](../packages/backend/src/checkout/class-checkout-service.ts).
      - Remove pre-relational JSON-only read fallbacks across repository layer.
   2. **Enforce Atomic Relational Snapshot Writes**:
-     - In [`packages/backend/src/checkout/postgres-checkout-repository.ts`](file:///c:/Users/gusto/.gemini/antigravity/scratch/Festival/packages/backend/src/checkout/postgres-checkout-repository.ts), insert `registration_repertoire_items` and `registration_repertoire_item_contributors` atomically within the checkout creation transaction.
+     - In [`packages/backend/src/checkout/postgres-checkout-repository.ts`](../packages/backend/src/checkout/postgres-checkout-repository.ts), insert `registration_repertoire_items` and `registration_repertoire_item_contributors` atomically within the checkout creation transaction.
      - Trim `title` and `composer` strings before snapshot insertion.
      - Allow explicit `null` for `piece.movement` in DTO validation.
      - Ensure `repertoire_contributors` queries are strictly scoped by `organization_id`.
@@ -158,7 +160,7 @@ As specified in [`specs/Phase-2-Class-Purchase-Entitlement.md`](file:///c:/Users
 **Objective**: Implement remaining backend feature requirements for registration metadata editing and class product lifecycle sync.
 
 #### Task 1.3.1: Registration Metadata Edit Endpoint with 6-Week Cutoff (#138, #141) — COMPLETE (Merged PR #215, commit `22fc298`)
-- Mount endpoint: `PATCH /api/organizations/:slug/festivals/:festivalShortName/registration/class-registrations/:registrationId/metadata` in [`packages/backend/src/routes/customer/customer-registration.routes.ts`](file:///c:/Users/gusto/.gemini/antigravity/scratch/Festival/packages/backend/src/routes/customer/customer-registration.routes.ts).
+- Mount endpoint: `PATCH /api/organizations/:slug/festivals/:festivalShortName/registration/class-registrations/:registrationId/metadata` in [`packages/backend/src/routes/customer/customer-registration.routes.ts`](../packages/backend/src/routes/customer/customer-registration.routes.ts).
 - **Business Invariants**:
   - Calculate cutoff timestamp: `festival.start_date` minus 42 days (6 weeks) evaluated in the festival's configured IANA timezone (`festival.timezone`).
   - If `currentTime >= cutoffTimestamp`, reject edit with `422 Unprocessable Entity` ("Registration metadata edits are closed for this festival.").
@@ -167,7 +169,7 @@ As specified in [`specs/Phase-2-Class-Purchase-Entitlement.md`](file:///c:/Users
 - **Outcome**: Merged in PR #215 (commit `22fc298`).
 
 #### Task 1.3.2: Shopify Class Product Lifecycle Sync / Mock (#141) — COMPLETE
-- In [`packages/backend/src/services/admin-class-catalog.service.ts`](file:///c:/Users/gusto/.gemini/antigravity/scratch/Festival/packages/backend/src/services/admin-class-catalog.service.ts):
+- In [`packages/backend/src/services/admin-class-catalog.service.ts`](../packages/backend/src/services/admin-class-catalog.service.ts):
   - **On Class Creation**: Automatically create a digital, no-shipping Shopify product with a single trusted variant; record and audit `shopify_product_id` and `shopify_variant_id`.
   - **On Class Update**: Propagate class price updates immediately to the associated Shopify variant.
   - **On Class Deactivation**: Non-destructively set Shopify product status to draft/archived; block new checkout attempts.
@@ -181,7 +183,7 @@ As specified in [`specs/Phase-2-Class-Purchase-Entitlement.md`](file:///c:/Users
 **Objective**: Deliver complete administrative and parent-facing user interfaces for class management, registration, and checkout.
 
 #### Task 1.4.1: Admin Class Catalog UI
-- Replace stub in [`packages/frontend/src/pages/FestivalAdminClassesPage.tsx`](file:///c:/Users/gusto/.gemini/antigravity/scratch/Festival/packages/frontend/src/pages/FestivalAdminClassesPage.tsx):
+- Replace stub in [`packages/frontend/src/pages/FestivalAdminClassesPage.tsx`](../packages/frontend/src/pages/FestivalAdminClassesPage.tsx):
   - **Class Catalog Table**: Display classes with division, subtype, title, price, capacity, and active status badge.
   - **Create Class Modal/Form**:
     - Select same-tenant active Division and Subtype.
@@ -239,9 +241,9 @@ As specified in [`specs/Phase-2-Class-Purchase-Entitlement.md`](file:///c:/Users
 Once Phase 2 is frozen and signed off:
 
 1. **Consolidate Canonical Schema**:
-   - Merge all tables, indexes, constraints, and triggers into a single clean DDL script: [`database/postgres17-schema.sql`](file:///c:/Users/gusto/.gemini/antigravity/scratch/Festival/database/postgres17-schema.sql).
+   - Merge all tables, indexes, constraints, and triggers into a single clean DDL script: [`database/postgres17-schema.sql`](../database/postgres17-schema.sql).
    - Ensure clean table ordering, foreign-key constraints, tenant isolation (`organization_id`), and indexes.
-   - Synchronize [`packages/backend/src/repo/postgres-schema.ts`](file:///c:/Users/gusto/.gemini/antigravity/scratch/Festival/packages/backend/src/repo/postgres-schema.ts) with the updated canonical DDL.
+   - Synchronize [`packages/backend/src/repo/postgres-schema.ts`](../packages/backend/src/repo/postgres-schema.ts) with the updated canonical DDL.
 2. **Retire Interim Migration Scripts**:
    - Delete all interim migration files created during Phase 2 development:
      - `database/migrations/20260922_musical_repertoire.sql`
@@ -255,7 +257,7 @@ Codify the developer database reset workflow into automated tooling to eliminate
 - **Create Reset Script** (`scripts/reset-dev-db.ts` or `scripts/reset-dev-db.ps1`):
   1. Terminate active database connections.
   2. Drop all tables, schemas, and custom types in the target PostgreSQL database.
-  3. Execute [`database/postgres17-schema.sql`](file:///c:/Users/gusto/.gemini/antigravity/scratch/Festival/database/postgres17-schema.sql).
+  3. Execute [`database/postgres17-schema.sql`](../database/postgres17-schema.sql).
   4. Run database seed script (`packages/backend/scripts/seed-dev-data.ts`) to populate default organization, festival admin, divisions, and sample catalog.
 - **Add Package Script**:
   - Add `"db:reset": "bun run scripts/reset-dev-db.ts"` to root `package.json`.

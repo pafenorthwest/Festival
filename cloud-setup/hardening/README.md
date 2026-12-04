@@ -43,8 +43,11 @@ Run the hardening and operational scripts in the following order:
 
 ## Related Documentation
 
+- [Cloud Host Preparation](../README.md)
+- [Host Monitoring Stack](../monitoring/README.md)
 - [Credential Rotation Runbook](credential-rotation-runbook.md)
 - [Tenant Disable Runbook](tenant-disable-runbook.md)
 - [Operator Evidence Template](operator-evidence-template.md)
 - [Monitoring Alerts and Synthetics](../monitoring/alerts-and-synthetics.md)
+- [Hardening Verification Workflow](../../.github/workflows/hardening-verify.yml)
 - [Security Policy and Network Boundary](../../SECURITY.md)

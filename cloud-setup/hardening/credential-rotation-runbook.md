@@ -1,6 +1,6 @@
 # Festival Credential Rotation and Revocation Runbook
 
-This runbook defines the operator procedure for rotating or revoking every credential class documented in `SECURITY.md` and `cloud-setup/.env.example`.
+This runbook defines the operator procedure for rotating or revoking every credential class documented in `SECURITY.md`, `cloud-setup/.env.example`, and `/opt/monitoring/.env`, including optional private-surface tokens (`FESTIVAL_RUNTIME_TOKEN`, `FESTIVAL_OPERATOR_TOKEN`, `FESTIVAL_EVENT_BUS_TOKEN`, and `FESTIVAL_TENANT_RECONCILIATION_TOKENS_JSON`) that `cloud-setup/02-validate-env.sh` validates whenever present even if not pre-populated in `cloud-setup/.env.example`.
 
 ## Zero-Secret-Logging Rules
 
@@ -77,28 +77,28 @@ Rotating `DB_PASSWORD` updates both the PostgreSQL `festivaladmin` role and `clo
 
 ## 2. `FESTIVAL_MONITOR_PASSWORD` (PostgreSQL Monitoring Role)
 
-Rotating `FESTIVAL_MONITOR_PASSWORD` updates `cloud-setup/monitoring/.env`, reapplies the least-privilege `festival_monitor` role password, and restarts the monitoring stack.
+Rotating `FESTIVAL_MONITOR_PASSWORD` updates `/opt/monitoring/.env`, reapplies the least-privilege `festival_monitor` role password, and restarts the monitoring stack.
 
 1. Dry-run then apply the rotation with the monitoring validator:
    ```bash
    bash cloud-setup/hardening/03-rotate-env-secret.sh \
-     --env-file cloud-setup/monitoring/.env \
+     --env-file /opt/monitoring/.env \
      --key FESTIVAL_MONITOR_PASSWORD \
      --dry-run
 
    bash cloud-setup/hardening/03-rotate-env-secret.sh \
-     --env-file cloud-setup/monitoring/.env \
+     --env-file /opt/monitoring/.env \
      --key FESTIVAL_MONITOR_PASSWORD \
      --apply \
-     --validator cloud-setup/monitoring/02-validate-env.sh
+     --validator /opt/monitoring/02-validate-env.sh
    ```
 2. Apply the updated role password and run the built-in least-privilege verification:
    ```bash
-   bash cloud-setup/monitoring/03-apply-postgres-role.sh
+   bash /opt/monitoring/03-apply-postgres-role.sh
    ```
-3. Restart the monitoring services so `postgres_exporter` / Grafana Alloy reconnect with the new password:
+3. Restart the monitoring services so `postgres-exporter` / Grafana Alloy reconnect with the new password:
    ```bash
-   docker compose -f cloud-setup/monitoring/compose.yml up -d --force-recreate
+   docker compose --env-file /opt/monitoring/.env -f /opt/monitoring/compose.yml up -d --force-recreate
    ```
 4. Confirm exporter metrics scrape cleanly and `festival_monitor` still cannot read `orgs.*` tables.
 
@@ -140,7 +140,7 @@ These credentials protect `POST /api/internal/reconcile/shopify-orders` and `POS
 
 ## 4. `FESTIVAL_RUNTIME_TOKEN`, `FESTIVAL_OPERATOR_TOKEN`, and `FESTIVAL_EVENT_BUS_TOKEN`
 
-Each private surface uses its own distinct header token (`X-Festival-Runtime-Token`, `X-Festival-Operator-Token`, `X-Festival-Event-Bus-Token`). Never share a token value across keys.
+Each private surface uses its own distinct header token (`X-Festival-Runtime-Token`, `X-Festival-Operator-Token`, `X-Festival-Event-Bus-Token`). Never share a token value across keys. These optional private-surface tokens (along with `FESTIVAL_TENANT_RECONCILIATION_TOKENS_JSON`) are not pre-populated in `cloud-setup/.env.example`, but `cloud-setup/02-validate-env.sh` validates their format and distinctness whenever they are present in `cloud-setup/.env`.
 
 For each key being rotated (`KEY` in `FESTIVAL_RUNTIME_TOKEN`, `FESTIVAL_OPERATOR_TOKEN`, `FESTIVAL_EVENT_BUS_TOKEN`):
 
@@ -226,7 +226,7 @@ Shopify Admin and Customer Account client credentials are scoped per organizatio
 
 After any rotation, confirm:
 
-- [ ] `cloud-setup/.env` (and `cloud-setup/monitoring/.env`, if touched) has permissions `600` (`stat -c '%a' <path>` returns `600`).
+- [ ] `cloud-setup/.env` (and `/opt/monitoring/.env`, if touched) has permissions `600` (`stat -c '%a' <path>` returns `600`).
 - [ ] `02-validate-env.sh` exits `0` for every modified env file.
 - [ ] Public `GET /healthz` returns `{"status":"ok"}`.
 - [ ] Public `GET /api/bootstrap` returns `200 OK`.

@@ -6,6 +6,15 @@ The system is engineered to replace legacy tools that fail under load, lack flex
 
 See [SECURITY.md](./SECURITY.md) for the enforced trust boundaries and operator guidance, plus [Detailed Roadmap](./specs/ROADMAP-2026.md) and [Sidequests](./specs/SIDEQUESTS-2026.md) for more detailed work breakdown.
 
+## Key Documentation
+
+- [Early 2027 Enhancements Plan](./docs/early-2027-enhancements-plan.md) — post-launch enhancement plan and priorities
+- [Class Registration Lifecycle](./specs/class-registration-lifecycle.md) and [Ensemble Registration](./specs/ensemble-registration.md) — active registration lifecycle and collaborative ensemble specifications
+- [Class Registration Registrar Runbook](./docs/class-registration-registrar-runbook.md) — staff lookup, checkout recovery, and manual refund correlation
+- [Cloud Setup](./cloud-setup/README.md), [Monitoring](./cloud-setup/monitoring/README.md), and [Hardening](./cloud-setup/hardening/README.md) — deployment, observability, and security operations
+- [PostgreSQL Migration Protocol](./database/migrations/README.md) — schema snapshots and versioned migration workflow
+- [CHANGELOG.md](./CHANGELOG.md) — release history and notable changes
+
 ## Core Approach
 
 This platform is built around a **clear separation of responsibilities**:
@@ -60,6 +69,7 @@ This architecture ensures reliability, scalability, and flexibility while levera
 - `packages/common`: shared organization, membership, invite, and auth contracts.
 - `packages/backend`: Hono API server and PostgreSQL/Firebase-backed organization services.
 - `packages/frontend`: SolidJS browser app for sign-in, org creation, invite acceptance, and org landing.
+- `packages/shopify-confirmation`: Shopify checkout UI extension adding the **Return to Festival account** link on Thank you and Order status pages.
 
 ## Requirements
 - [Bun](https://bun.sh/docs/installation) 1.2.x or newer.
@@ -141,8 +151,10 @@ their source and update time so a later Shopify projection can fill blank or
 Shopify-sourced fields without overwriting Festival-edited fields. Organization
 Admin profile search and detail APIs return only customers who consented to the
 current privacy-notice version and write PII-free access audit records. The
-Teacher Membership checkout records that explicit consent decision in #78; no
-staff search UI is included here.
+Teacher Membership checkout records that explicit consent decision (#78). Staff
+lookup is available via Checkout Recovery and the read-only registrar lookup
+(shipped in PR `#525`; see
+[docs/class-registration-registrar-runbook.md](./docs/class-registration-registrar-runbook.md)).
 
 ### Shopify confirmation-page return
 
@@ -233,10 +245,15 @@ processes.
 - `bun run dev`
 - `bun run prod:backend`
 - `bun run prod`
+- `bun run migrate` — apply pending versioned SQL migrations in `database/migrations/` via `scripts/migrate.ts`.
 - `bun run format:check`
+- `bun run lint`
+- `bun run verify:toolchain`
 - `bun run check:sql` — standalone SQL parameter validation for backend SQL, schema, and PostgreSQL fixture changes; it is not run by `bun run test`.
+- `bun run check:schema-parity` — verify parity between the canonical TypeScript schema and `database/postgres17-schema.sql`.
 - `bun run build`
 - `bun run test`
+- `bun run test:e2e`
 - `bun run benchmark:customer-account-cache`
 
 ## Docker Compose

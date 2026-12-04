@@ -1,5 +1,7 @@
 # Phase 2 Checkout and payment integration
 
+> **Status:** Implemented (`#491` closed via merged PR `#517`; `#357` closed via PR `#523`; `#458` closed via PR `#508`; `#410` remains open for live Shopify dev-store verification after automated verification and expired-cart blocker hardening merged in PR `#524`).
+
 Phase 2 connects Shopify checkout to the shared registration lifecycle. Festival decides which registrations can be purchased and uses verified Shopify payment to confirm registrations and update capacity.
 
 ## What already works on main
@@ -42,7 +44,7 @@ Issue #458 tracks the admin save error and can ship independently. Before launch
 
 ## Related work
 
-- [#491 Checkout and payment integration](https://github.com/pafenorthwest/Festival/issues/491)
-- [#410 Same-cart recovery and remaining acceptance](https://github.com/pafenorthwest/Festival/issues/410)
-- [#357 Checkout recovery follow-ups](https://github.com/pafenorthwest/Festival/issues/357)
-- [#458 Pacific registration window](https://github.com/pafenorthwest/Festival/issues/458)
+- [#491 Checkout and payment integration](https://github.com/pafenorthwest/Festival/issues/491) — closed via PR `#517`
+- [#410 Same-cart recovery and remaining acceptance](https://github.com/pafenorthwest/Festival/issues/410) — open (automated verification and expired-cart blocker hardening merged in PR `#524`; live Shopify dev-store verification remaining)
+- [#357 Checkout recovery follow-ups](https://github.com/pafenorthwest/Festival/issues/357) — closed via PR `#523`
+- [#458 Pacific registration window](https://github.com/pafenorthwest/Festival/issues/458) — closed via PR `#508`

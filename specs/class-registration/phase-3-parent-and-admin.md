@@ -1,5 +1,7 @@
 # Phase 3 Parent and administrator experiences
 
+> **Status:** Implemented (`#492` closed via merged PR `#525`).
+
 For January 12, extend the existing registration and account screens so parents can join the waitlist, complete an offer, or withdraw. Use one class registration screen for staff actions and a read-only lookup for designated registrars. Phase 4 delivers the reporting layout, CSV exports, and published schedule fields. Ensemble remains a separate work item.
 
 ## What already works on main
@@ -30,7 +32,7 @@ Baseline reviewed at main commit eb64003.
 
 **Provide a read-only registrar lookup.** Designated registrars can search by parent email or performer within their authorized organization and festival. Reuse customer search and checkout evidence where applicable. Show Festival registration state separately from Shopify payment evidence, with its verification time and a safe order or checkout reference, including `draft` and `discarded` records when linked to checkout or payment evidence for troubleshooting stuck Ensemble checkouts or late payments. Distinguish no linked order observed, unresolved checkout, verified payment awaiting registration, completed registration, and withdrawn history. Label stale or unverifiable evidence.
 
-**Keep recovery permissions separate.** Registrar access grants lookup only. Checkout recovery actions require their existing permissions. Provide a short staff runbook for mismatched records, unresolved checkouts, and correlating a manual Shopify refund.
+**Keep recovery permissions separate.** Registrar access grants lookup only. Checkout recovery actions require their existing permissions. Provide a short staff runbook for mismatched records, unresolved checkouts, and correlating a manual Shopify refund (shipped in [`docs/class-registration-registrar-runbook.md`](../../docs/class-registration-registrar-runbook.md)).
 
 ## January 12 acceptance
 

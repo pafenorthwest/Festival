@@ -1,5 +1,7 @@
 # Festival Software Roadmap (Execution-Oriented)
 
+> **Status:** Foundational 2026 roadmap preserved for historical reference. Active execution tracking lives in [Early 2027 Enhancements Plan](../docs/early-2027-enhancements-plan.md) and [Class Registration Lifecycle](./class-registration-lifecycle.md), with database schema managed via [`database/postgres17-schema.sql`](../database/postgres17-schema.sql) and [`database/migrations/README.md`](../database/migrations/README.md).
+
 ![Roadmap Timeline 2026](./festival-software-timeline-2026.png)
 
 ## Phase 0 — Org + Auth Foundation (Multi-Tenant Spine)

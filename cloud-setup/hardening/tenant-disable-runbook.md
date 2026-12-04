@@ -76,7 +76,7 @@ mode=applied
 Incrementing `integration_version` invalidates future lookups against the backend's tenant-bound Shopify access token cache. If active credential abuse is suspected and you want to flush all in-memory cached tokens immediately, restart the backend container:
 
 ```bash
-docker compose -f cloud-setup/compose.yml restart backend
+docker compose --env-file cloud-setup/.env -f cloud-setup/compose.yml restart backend
 ```
 
 ---

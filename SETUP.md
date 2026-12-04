@@ -1,6 +1,6 @@
 # Festival Setup
 
-This guide documents the primary local setup path for Festival: a real Firebase project plus a local PostgreSQL instance. Firebase emulator settings are included only as optional notes because the checked-in app currently assumes the real-project path first. Review [SECURITY.md](SECURITY.md) before exposing nginx or applying the documented operator-managed firewall posture.
+This guide documents the primary local setup path for Festival: a real Firebase project plus a local PostgreSQL instance. Firebase emulator settings are included only as optional notes because the checked-in app currently assumes the real-project path first. Review [SECURITY.md](SECURITY.md) before exposing nginx or applying the documented operator-managed firewall posture. For cloud deployment, operations, and database migration protocols, see [cloud-setup/README.md](cloud-setup/README.md), [cloud-setup/monitoring/README.md](cloud-setup/monitoring/README.md), [cloud-setup/hardening/README.md](cloud-setup/hardening/README.md), and [database/migrations/README.md](database/migrations/README.md).
 
 ## Requirements
 
@@ -101,15 +101,15 @@ Do not rely on `public`. The repository explicitly treats the schema as operator
 
 ### 3.3 Apply table setup and updates
 
-There is not a separate migration script for table changes right now. After the role, database, and schema exist, start the backend:
+Fresh Docker Compose databases bootstrap from the generated PostgreSQL 17 schema snapshot in [`database/postgres17-schema.sql`](database/postgres17-schema.sql). For existing or retained databases—and after bootstrapping a new database—apply pending versioned SQL migrations in [`database/migrations/`](database/migrations/) using [`scripts/migrate.ts`](scripts/migrate.ts):
 
 ```bash
-bun run dev:backend
+bun run migrate
 ```
 
-Backend startup creates and updates the tables inside `DB_SCHEMA`. In the current backend flow, `createApp()` calls `repository.ensureReady()`, and `packages/backend/src/repo/postgres-organization-repository.ts` runs the `CREATE TABLE IF NOT EXISTS ...` and `ALTER TABLE ...` setup.
+`bun run migrate` acquires a PostgreSQL advisory lock, verifies checksums for previously applied migrations recorded in `orgs.schema_migrations`, and applies each pending `.sql` file in its own transaction. See [`database/migrations/README.md`](database/migrations/README.md) for the full migration protocol.
 
-The schema name must match your `.env` exactly:
+Backend startup (`bun run dev:backend`) also calls `repository.ensureReady()` via `createApp()` to ensure the canonical tables exist inside `DB_SCHEMA`. The schema name must match your `.env` exactly:
 
 ```dotenv
 DB_SCHEMA=orgs
@@ -142,7 +142,6 @@ FRONT_FIREBASE_APP_ID=...
 ```
 
 Do not rename these to `VITE_*`. This project configures Vite with `envPrefix: "FRONT_"`, so `FRONT_*` variables are intentionally exposed to frontend code.
-```
 
 The key point: root `.env` feeds the backend; `packages/frontend/.env.local` feeds Vite/frontend runtime.
 
@@ -217,7 +216,7 @@ FESTIVAL_ACTIVE_SECRET_KEY_ID=development-key
 
 Key IDs must match `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`, and each value must be canonical Base64 that decodes to exactly 32 bytes. Do not commit generated values. When both variables are absent, the backend starts with Shopify services disabled. A partial or invalid configuration fails backend startup.
 
-New ciphertext uses the active key. To switch keys, add the new key to `FESTIVAL_SECRET_KEYS_JSON`, select it with `FESTIVAL_ACTIVE_SECRET_KEY_ID`, and restart the backend. Keep previous keys configured so existing ciphertext remains readable. Stored-record re-encryption and safe key retirement are not implemented in this phase. Saving or replacing a Shopify app credential advances its tenant integration version, forces re-verification, and invalidates the superseded process-local access-token cache entry. MUST BE SINGLE LINE, otherwise JSon parsing won't parse.
+New ciphertext uses the active key. To switch keys, add the new key to `FESTIVAL_SECRET_KEYS_JSON`, select it with `FESTIVAL_ACTIVE_SECRET_KEY_ID`, and restart the backend. Keep previous keys configured so existing ciphertext remains readable. Stored-record re-encryption and safe key retirement are not implemented in this phase. Saving or replacing a Shopify app credential advances its tenant integration version, forces re-verification, and invalidates the superseded process-local access-token cache entry. MUST BE SINGLE LINE, otherwise JSon parsing won't parse. For operational credential-rotation procedures, see [cloud-setup/hardening/credential-rotation-runbook.md](cloud-setup/hardening/credential-rotation-runbook.md).
 
 Legacy ciphertext is intentionally unsupported for the current localhost-development phase; wipe the development database after replacing the legacy configuration. Never log the keyring configuration, plaintext secrets, or encrypted envelopes.
 
@@ -460,7 +459,7 @@ bun run dev
 
 The backend dev commands default to the repo-root `.env`.
 
-For database setup, this backend startup step is also the current table migration/update step. Make sure the schema named by `DB_SCHEMA` already exists before running it.
+For database setup, make sure the schema named by `DB_SCHEMA` exists and run `bun run migrate` (see [`database/migrations/README.md`](database/migrations/README.md)) to apply versioned migrations from `database/migrations/` via `scripts/migrate.ts`. Backend startup also runs `repository.ensureReady()` against the canonical schema.
 
 ## 6. Run with Docker Compose
 
@@ -685,16 +684,25 @@ Shopify/Admin Tool run.
 Run the repo verification commands after setup changes:
 
 ```bash
+bun run verify:toolchain
 bun run format:check
+bun run lint
 bun run build
 bun run test
 ```
 
+For database setup or retained-database upgrades, apply pending migrations:
+
+```bash
+bun run migrate
+```
+
 For backend SQL, schema, or PostgreSQL-fixture changes, also run the standalone
-SQL parameter check. It is intentionally separate from `bun run test`:
+SQL parameter check and schema parity check. They are intentionally separate from `bun run test`:
 
 ```bash
 bun run check:sql
+bun run check:schema-parity
 ```
 
 ## TODO

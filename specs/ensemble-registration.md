@@ -4,7 +4,7 @@ An ensemble is one class registration for a named performing group. One parent o
 
 ## Registration and group data
 
-**Common registration fields.** Use the organization, festival, catalog class, division, subclass, musical pieces, playing time, teacher, accompanist, owning parent, and primary performer. Use the shared teacher and accompanist fields and state-specific edit permissions from [the class registration lifecycle](https://github.com/pafenorthwest/Festival/pull/482). Ensemble appears alongside the other subclasses. Each Ensemble catalog class belongs to one division.
+**Common registration fields.** Use the organization, festival, catalog class, division, subclass, musical pieces, playing time, teacher, accompanist, owning parent, and primary performer. Use the shared teacher and accompanist fields and state-specific edit permissions from [the class registration lifecycle](class-registration-lifecycle.md). Ensemble appears alongside the other subclasses. Each Ensemble catalog class belongs to one division.
 
 **Draft and registration identity.** When the owner saves the group, create the shared registration in Draft and link the group ID, join code, and roster to it. The server allows Draft only when the selected class’s subclass has the persisted Collaborative checkbox enabled in the festival admin’s Class subtypes builder. Ensemble is the only launch use case. Other registration types keep the in-progress form in the browser until waitlist submission or verified payment.
 

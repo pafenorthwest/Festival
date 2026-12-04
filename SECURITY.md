@@ -50,7 +50,7 @@ Backend startup compares every registered route with the declared inventory and 
 ## Browser and BFF controls
 
 - Browser origins are exact values from `API_ALLOWED_ORIGINS`, a comma-separated list. Local development defaults allow HTTP ports `5172`, `5173`, and `8080` on `localhost`, IPv4 loopback (`127.0.0.1`), and IPv6 loopback (`[::1]`). Wildcard credentialed CORS is not allowed.
-- Current API mutation bodies must be JSON and are limited to 64 KiB. Hono route registration and nginx allow only the methods used today.
+- Structural no-upload HTTP hardening (PR `#520`) rejects `multipart/form-data` and `application/octet-stream` with HTTP `415`, enforces strict `Content-Length` checks plus streamed byte-count caps across `POST`, `PUT`, `PATCH`, and `DELETE` requests (64 KiB JSON body limit on API mutations), and scopes `application/x-www-form-urlencoded` parsing via `URLSearchParams` exclusively to customer logout. Hono route registration and nginx allow only the methods used today.
 - The public membership listing accepts no body, is `GET`/`HEAD` only, emits a single bounded Teacher Membership DTO, caps the tokenless Shopify response at 64 KiB, and uses no-store caching so an unavailable upstream never falls back to a stale price.
 - Festival customer profiles contain the latest name, email, structured mailing address, and phone in ordinary tenant-bound database fields so authorized staff search is possible. Application-level field encryption is intentionally not used. Profile responses use explicit allowlists and never expose the internal Festival customer ID to the customer. Logs must not contain profile bodies, search query strings, email addresses, phone numbers, mailing addresses, Shopify customer IDs, session cookies, or CSRF tokens.
 - A Shopify customer GID is authoritative only for resolving the organization-scoped Festival customer during the verified OAuth callback. Festival profile edits are locally authoritative per field; later Shopify projections may fill blank or Shopify-sourced fields but cannot overwrite Festival-edited fields. A different Shopify customer GID creates a different Festival customer and is never auto-merged.
@@ -63,8 +63,8 @@ Backend startup compares every registered route with the declared inventory and 
 
 Both repository configurations enforce the same policy with different upstreams:
 
-- `nginx/festival.conf` is the host-nginx option and proxies to `127.0.0.1:3000`.
-- `docker/nginx.festival.conf` is the container-nginx option and proxies to `backend:3000` on the private container network.
+- `cloud-setup/compose.yml` paired with `docker/nginx.festival.conf` is the canonical production ingress configuration and proxies to `backend:3000` on the private container network (`frontend` binds only to `127.0.0.1:8080:8080`).
+- `nginx/festival.conf` is a host-Nginx reference configuration only (proxying to `127.0.0.1:3000`) and is not used by the containerized `festival-cloud` stack.
 
 Nginx permits only current API path/method combinations, denies unknown `/api`, webhook, internal, metrics, readiness, diagnostics, debug, jobs, workers, queues, operator, and backend-health paths (at both root and `/api/*` prefixes), and applies SPA fallback only after those denials. It replaces forwarding headers, bounds request/header timing and size, and logs only remote address, method, path without query string, status, response bytes, and duration. It never logs authorization, cookies, bodies, or query strings.
 
@@ -82,11 +82,11 @@ The jump-host nginx configuration is out of scope because its topology is deploy
 - Unexpected application errors return stable sanitized messages. Logs must not contain bearer tokens, cookies, Firebase credentials, Shopify client secrets/access tokens, ciphertext, request bodies, sensitive upstream payloads, or customer email data. There is no routine Shopify success/error console logging.
 - Each attempted Shopify product mutation appends one bounded NDJSON record to `/var/log/festival/shopify-admin-audit.ndjson`: timestamp, exact verified Firebase actor UID, Festival organization ID, operation, Shopify request ID when returned, result, and bounded failure category. Firebase UIDs follow Firebase's non-empty 128-character contract and are JSON-escaped; organization and request IDs use separate validators; the complete prospective record is validated before mutation and serialized records are capped at 2,048 bytes. The application does not store these records in PostgreSQL or manage rotation/retention, and an unavailable destination fails explicitly.
 
-If credentials may be exposed, stop the affected integration, revoke or rotate the Shopify app credential in Shopify, disable or revoke affected Firebase accounts/sessions where relevant, rotate Festival deployment secrets, and review safe metadata logs. Do not copy suspected secret values into tickets or logs. Re-enable the integration only after verification with replacement credentials.
+If credentials may be exposed, stop the affected integration using [`cloud-setup/hardening/04-disable-tenant-integration.sh`](cloud-setup/hardening/04-disable-tenant-integration.sh) ([Tenant Disable Runbook](cloud-setup/hardening/tenant-disable-runbook.md)), revoke or rotate the Shopify app credential in Shopify, disable or revoke affected Firebase accounts/sessions where relevant, rotate Festival deployment secrets with [`cloud-setup/hardening/03-rotate-env-secret.sh`](cloud-setup/hardening/03-rotate-env-secret.sh) ([Credential Rotation Runbook](cloud-setup/hardening/credential-rotation-runbook.md)), and review safe metadata logs. Do not copy suspected secret values into tickets or logs. Re-enable the integration only after verification with replacement credentials.
 
 ## Operator-applied UFW settings
 
-Festival does not run `sudo`, invoke UFW, mutate host firewall state, reload nginx, or apply these settings automatically. The following is a reviewable template for a privileged operator with console/recovery access. Replace placeholders before use and preserve an existing management session while validating.
+Festival does not run `sudo`, invoke UFW, mutate host firewall state, reload nginx, or apply these settings automatically. Operators apply and verify the host boundary using the scripts and runbooks in [`cloud-setup/hardening/README.md`](cloud-setup/hardening/README.md) (`01-configure-firewall.sh` and `02-verify-edge-and-ports.sh`) and record redacted evidence in [`cloud-setup/hardening/operator-evidence-template.md`](cloud-setup/hardening/operator-evidence-template.md). The following is a reviewable template for a privileged operator with console/recovery access. Replace placeholders before use and preserve an existing management session while validating.
 
 Expected `/etc/default/ufw` setting:
 
@@ -110,7 +110,7 @@ ufw enable
 
 Apply equivalent IPv4 and IPv6 intent. If nginx itself is intentionally exposed on `8080` instead of being reached through ports 80/443, replace the `8080` deny with the narrowly required allow. Do not expose backend `3000` or PostgreSQL `5432`. Restrict SSH to the actual management CIDR; do not blindly apply the placeholder.
 
-For host nginx, bind the backend to loopback and expose only the selected nginx public ports. For container nginx, publish only the frontend/nginx port and keep backend/PostgreSQL on private Docker networks. Docker-published ports can bypass assumptions about UFW because Docker manages its own packet-filter rules; review Docker's `DOCKER-USER` chain and the platform firewall. The checked-in Compose files publish development ports and are not evidence of a hardened deployment.
+For host nginx, bind the backend to loopback and expose only the selected nginx public ports. For container nginx, publish only the frontend/nginx port and keep backend/PostgreSQL on private Docker networks. Docker-published ports can bypass assumptions about UFW because Docker manages its own packet-filter rules; review Docker's `DOCKER-USER` chain and the platform firewall (automated by [`cloud-setup/hardening/01-configure-firewall.sh`](cloud-setup/hardening/01-configure-firewall.sh) and audited by [`cloud-setup/hardening/02-verify-edge-and-ports.sh`](cloud-setup/hardening/02-verify-edge-and-ports.sh)). Distinguish the repository's Compose files: root `docker-compose.yml` publishes development ports and is not a hardened deployment, whereas canonical production `cloud-setup/compose.yml` publishes only `127.0.0.1:8080:8080` (with zero host ports on `backend` and `postgres`), and `cloud-setup/monitoring/compose.yml` publishes zero host ports.
 
 Operator verification and recovery commands:
 
@@ -134,10 +134,17 @@ Confirm from an external test host that only approved public ports answer, and c
 
 ## Deferred security boundaries
 
-The following remain deferred and must not be inferred from current controls: cart, checkout, order mutation/refund, entitlement workflows, and checkout-time consent capture; customer merge, consent withdrawal, and profile deletion/anonymization workflows; staff customer-search UI; financial-action step-up controls; distributed rate limiting; deployment automation; application-managed audit rotation; and encryption-keyring rotation.
+Class-registration checkout, payment/refund handling, billing/reporting workflows (PRs `#514`, `#517`, `#523`–`#525`, `#528`), and automated deployment/verification workflows (`.github/workflows/deploy.yml`, `.github/workflows/hardening-verify.yml`, `.github/workflows/monitoring-verify.yml`) have since been implemented. The following remain deferred and must not be inferred from current controls: customer merge, consent withdrawal, and profile deletion/anonymization workflows; financial-action step-up controls; distributed rate limiting; application-managed audit rotation; and encryption-keyring re-encryption/key retirement.
 
 Future implementations require their own route classification, least-privilege nginx exposure, abuse controls, secret/redaction tests, and issue #79 checklist evidence.
 
 ## Verification
 
-Repository verification is `bun run format:check`, `bun run build`, and `bun run test`. Backend SQL, schema, and PostgreSQL-fixture changes additionally require `bun run check:sql`; it is a standalone parameter-validation task and is not included in `bun run test`. Nginx policy is tested by deterministic config inspection; this security slice does not run containers, reload nginx, apply UFW, or perform external probes.
+Repository verification covers `bun run format:check`, `bun run lint`, typechecks (`bun run build`), and `bun run test`. Backend SQL, schema, and PostgreSQL-fixture changes additionally require `bun run check:sql`; it is a standalone parameter-validation task and is not included in `bun run test`. Edge hardening, Compose port-binding, secret-rotation, single-tenant isolation, PromQL security alert rules, and isolated monitoring stack checks are verified in CI via [`.github/workflows/hardening-verify.yml`](.github/workflows/hardening-verify.yml) and [`.github/workflows/monitoring-verify.yml`](.github/workflows/monitoring-verify.yml).
+
+## Related Documentation
+
+- [Cloud Host Preparation (`cloud-setup/README.md`)](cloud-setup/README.md)
+- [Production Edge and Network Hardening (`cloud-setup/hardening/README.md`)](cloud-setup/hardening/README.md)
+- [Host Monitoring Stack (`cloud-setup/monitoring/README.md`)](cloud-setup/monitoring/README.md)
+- [Monitoring Alerts, Synthetics, and Runbooks (`cloud-setup/monitoring/alerts-and-synthetics.md`)](cloud-setup/monitoring/alerts-and-synthetics.md)

@@ -40,7 +40,7 @@ actual Festival URL):
 
 The scope list comes from
 [`SHOPIFY_REQUIRED_SCOPES`](packages/common/src/shopify.ts). The existing
-[`shopify.app.toml`](shopify.app.toml) also includes `read_inventory`; that scope
+`shopify.app.toml` also includes `read_inventory`; that scope
 is optional for Festival's current required list. Release the configured app
 version before installation. After a later scope change, approve the updated
 permissions on the installed store; a version's scope list alone does not prove
@@ -134,7 +134,7 @@ Inspect the generated `shopify.app.integration.toml`, including its client ID,
 application URL, scopes, and extension directory, before deploying. If the
 linked file does not include the extension directory, add the same
 `extension_directories = ["packages/shopify-confirmation/extensions/*"]` entry
-as the existing [`shopify.app.toml`](shopify.app.toml), then validate again.
+as the existing `shopify.app.toml`, then validate again.
 
 ```powershell
 shopify app config link

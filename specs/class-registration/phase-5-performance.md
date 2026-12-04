@@ -1,5 +1,7 @@
 # Phase 5 Performance and defense in depth
 
+> **Status:** Open (`#496` and `#247` remain open). Prerequisite Phases 1–3 and Phase 4a are now merged on `main` (PRs `#514`, `#517`, `#525`, `#528`).
+
 Before registration opens on January 12, run small concurrency tests for lifecycle correctness and one 500-user burst on the busiest class path. After launch, run the complete registration journey at 500 concurrent users and a separate 1,000-request mixed burst.
 
 ## What already works on main

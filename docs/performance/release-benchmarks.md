@@ -27,6 +27,12 @@ The v0.4.2 release establishes a strict, bounded concurrency policy and empirica
 4. **Deterministic Queue & Waitlist Integrity**: Under extreme write contention (500 parents racing for a single class at zero capacity), guarantee strict serial ordering, atomic position assignment, zero orphaned records, and clean concurrent withdrawal/churn handling.
 5. **Hermetic & Repeatable Benchmarking**: Maintain an automated benchmark suite running against an isolated integration tenant with zero data pollution to production or staging organizations.
 
+### 1.3 Related Operational & Specification Docs
+- [Monitoring Stack (`cloud-setup/monitoring/README.md`)](../../cloud-setup/monitoring/README.md) — Grafana Alloy, Prometheus/Loki telemetry, and production dashboard setup.
+- [Alerts and Synthetics (`cloud-setup/monitoring/alerts-and-synthetics.md`)](../../cloud-setup/monitoring/alerts-and-synthetics.md) — Alert thresholds, synthetic probes, and triage runbooks.
+- [Production Hardening (`cloud-setup/hardening/README.md`)](../../cloud-setup/hardening/README.md) — Edge, network, Nginx, and host hardening controls.
+- [Class Registration Phase 5: Performance (`specs/class-registration/phase-5-performance.md`)](../../specs/class-registration/phase-5-performance.md) — Phase 5 concurrency and defense-in-depth plan (`#496`).
+
 ---
 
 ## 2. Integration Test Environment & Isolation Guardrails
@@ -44,7 +50,7 @@ All empirical release benchmarks are executed against the live Festival integrat
   - **Web Framework**: Hono `4.12.9`
   - **Database Driver**: Bun SQL native PostgreSQL client
   - **Reverse Proxy**: Nginx with SSL/TLS termination and HTTP keep-alive pooling
-- **Database Engine**: PostgreSQL 17 container (`Octv3`), schema `orgs`
+- **Database Engine**: PostgreSQL 17 container (`festival_octv3_db`), schema `orgs`
   - Database pool size: `DB_POOL_MAX=80` (configured via `databasePoolMax` in `packages/backend/src/config/env.ts` and `sql.options.max`; PostgreSQL `max_connections = 200`)
   - Transaction guard: `idle_in_transaction_session_timeout = '10s'`
   - Statement guard: `statement_timeout = '15s'`
@@ -201,7 +207,7 @@ bun run --cwd packages/backend perf:scenarios
 Purge all temporary benchmark records created during the run:
 ```bash
 docker compose --env-file cloud-setup/.env -f cloud-setup/compose.yml exec -T postgres \
-  psql -U festivaladmin -d Octv3 -c "
+  psql -U festivaladmin -d "${DB_NAME:-festival_octv3_db}" -c "
     DELETE FROM orgs.festival_class_waitlist_events WHERE organization_id = 'perf-test';
     DELETE FROM orgs.festival_class_waitlist_entries WHERE organization_id = 'perf-test';
     DELETE FROM orgs.festival_child_age_snapshots WHERE organization_id = 'perf-test' AND child_id != 'perf-child-seed-01';
