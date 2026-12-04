@@ -1,5 +1,9 @@
 import { resolve4, resolve6 } from "node:dns/promises";
-import { Agent, request as httpsRequest } from "node:https";
+import {
+	Agent,
+	request as httpsRequest,
+	type RequestOptions,
+} from "node:https";
 import { BlockList, isIP } from "node:net";
 import { AppError } from "@festival/common";
 import { BoundedAsyncCache } from "../lib/bounded-async-cache.js";
@@ -8,6 +12,39 @@ const REQUEST_TIMEOUT_MS = 10_000;
 const MAX_RESPONSE_BYTES = 512 * 1024;
 const DEFAULT_ENTRY_BYTES = 256 * 1024;
 const DEFAULT_TOTAL_BYTES = 4 * 1024 * 1024;
+
+export const CUSTOMER_ACCOUNT_TLS_OPTIONS = {
+	minVersion: "TLSv1.3",
+	ecdhCurve: "X25519MLKEM768:X25519:P-256:P-384",
+} as const satisfies Pick<RequestOptions, "minVersion" | "ecdhCurve">;
+
+export interface CustomerAccountHttpsRequestParams {
+	url: URL;
+	answer: DnsAnswer;
+	agent: Agent;
+	headers: Record<string, string>;
+	signal: AbortSignal;
+	method?: string;
+}
+
+export function buildCustomerAccountRequestOptions(
+	params: CustomerAccountHttpsRequestParams,
+): RequestOptions {
+	return {
+		hostname: params.answer.address,
+		family: params.answer.family,
+		port: 443,
+		servername: params.url.hostname,
+		path: `${params.url.pathname}${params.url.search}`,
+		method: params.method ?? "GET",
+		headers: params.headers,
+		agent: params.agent,
+		signal: params.signal,
+		// Defense-in-depth: repeat TLS constraints alongside the lease Agent options
+		// so direct request construction cannot weaken TLS settings.
+		...CUSTOMER_ACCOUNT_TLS_OPTIONS,
+	};
+}
 
 export class CustomerAccountUpstreamError extends AppError {
 	constructor(
@@ -211,17 +248,14 @@ async function defaultRequester(
 			? AbortSignal.any([init.signal, timeout])
 			: timeout;
 		const request = httpsRequest(
-			{
-				hostname: answer.address,
-				family: answer.family,
-				port: 443,
-				servername: url.hostname,
-				path: `${url.pathname}${url.search}`,
-				method: init?.method ?? "GET",
-				headers,
+			buildCustomerAccountRequestOptions({
+				url,
+				answer,
 				agent,
+				headers,
 				signal,
-			},
+				method: init?.method,
+			}),
 			(response) => {
 				resolve({
 					status: response.statusCode ?? 0,
@@ -331,7 +365,11 @@ export class CustomerAccountTransport {
 			return {
 				value: {
 					answers,
-					agent: new Agent({ keepAlive: true }),
+					agent: new Agent({
+						keepAlive: true,
+						// Defense-in-depth: also enforced on per-request options.
+						...CUSTOMER_ACCOUNT_TLS_OPTIONS,
+					}),
 					next: 0,
 					activeRequests: 0,
 					retired: false,

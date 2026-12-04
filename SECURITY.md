@@ -138,6 +138,8 @@ The following remain deferred and must not be inferred from current controls: ca
 
 Future implementations require their own route classification, least-privilege nginx exposure, abuse controls, secret/redaction tests, and issue #79 checklist evidence.
 
+For post-quantum cryptography readiness, crypto-agility posture, and deferred hybrid PQ TLS and key-rotation planning, see [docs/security/crypto-agility-pqc-roadmap.md](docs/security/crypto-agility-pqc-roadmap.md).
+
 ## Verification
 
 Repository verification is `bun run format:check`, `bun run build`, and `bun run test`. Backend SQL, schema, and PostgreSQL-fixture changes additionally require `bun run check:sql`; it is a standalone parameter-validation task and is not included in `bun run test`. Nginx policy is tested by deterministic config inspection; this security slice does not run containers, reload nginx, apply UFW, or perform external probes.
