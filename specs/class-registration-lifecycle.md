@@ -66,13 +66,13 @@ Festival exports eligible active, confirmed registrations for scheduling. Staff 
 
 ## Implementation phases
 
-1. [Registration data foundation](class-registration/phase-1-registration-data.md)
-2. [Checkout and payment integration](class-registration/phase-2-checkout-and-payment.md)
-3. [Parent and administrator experiences](class-registration/phase-3-parent-and-admin.md)
-4. [Registration reports and scheduling](class-registration/phase-4-reports-and-scheduling.md)
-5. [Performance and defense in depth](class-registration/phase-5-performance.md)
+1. [Registration data foundation](class-registration/phase-1-registration-data.md) — **Merged** (`#490`, PR `#514`)
+2. [Checkout and payment integration](class-registration/phase-2-checkout-and-payment.md) — **Merged** (`#491`, PR `#517`)
+3. [Parent and administrator experiences](class-registration/phase-3-parent-and-admin.md) — **Merged** (`#492`, PR `#525`)
+4. [Registration reports and scheduling](class-registration/phase-4-reports-and-scheduling.md) — **In progress** (`#495`: Phase 4a reports/CSV merged in PR `#528`; Phase 4b Solo/Concerto scheduling open in PR `#531`)
+5. [Performance and defense in depth](class-registration/phase-5-performance.md) — **Open** (`#496`)
 
-Ensemble is a separate work item tracked in [#494](https://github.com/pafenorthwest/Festival/issues/494) and [#493](https://github.com/pafenorthwest/Festival/issues/493). It uses the shared registration identity and the Collaborative-gated Draft state and supplies roster information at checkout. Ensemble scheduling is an in-scope fast follow under [#495](https://github.com/pafenorthwest/Festival/issues/495), after the initial Solo and Concerto scheduling release. It does not block registration launch or the reports release.
+Ensemble is a separate open work item tracked in [#494](https://github.com/pafenorthwest/Festival/issues/494) and [#493](https://github.com/pafenorthwest/Festival/issues/493). It uses the shared registration identity and the Collaborative-gated Draft state and supplies roster information at checkout. Ensemble scheduling is an in-scope fast follow under [#495](https://github.com/pafenorthwest/Festival/issues/495), after the initial Solo and Concerto scheduling release. It does not block registration launch or the reports release.
 
 ## Release milestones
 

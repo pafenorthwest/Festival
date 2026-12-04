@@ -87,7 +87,7 @@ Reference: [`../monitoring/alerts-and-synthetics.md`](../monitoring/alerts-and-s
 Reference: [`credential-rotation-runbook.md`](credential-rotation-runbook.md)
 
 - [ ] Executed controlled secret rotation using `03-rotate-env-secret.sh` on a non-disruptive or scheduled window.
-- [ ] Verified `cloud-setup/02-validate-env.sh` passed after rotation.
+- [ ] Verified `cloud-setup/02-validate-env.sh` passed after rotation (and `/opt/monitoring/02-validate-env.sh` for monitoring secret drills).
 - [ ] Verified affected services restarted cleanly and `/healthz` returned `200`.
 - [ ] Verified old secret was invalidated and no secret values appeared in terminal output, shell history, or logs.
 

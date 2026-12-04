@@ -235,7 +235,7 @@ An importable Grafana dashboard JSON containing all panels below is available at
 
 ## 4. Security Alerting & Synthetic Verification (Issue #95)
 
-Security alert rules are versioned in `cloud-setup/monitoring/security-alert-rules.yml` and unit-tested with `promtool test rules` via `cloud-setup/monitoring/security-alert-rules.test.yml`. All rules carry `owner: platform-security-ops` and route responders to `cloud-setup/hardening/` runbooks.
+Security alert rules are versioned in `cloud-setup/monitoring/security-alert-rules.yml` and unit-tested with `promtool test rules` via `cloud-setup/monitoring/security-alert-rules.test.yml`. All rules carry `owner: platform-security-ops` and route responders to the [`cloud-setup/hardening/`](../hardening/README.md) runbooks.
 
 > **Privacy & cardinality invariant**: `loki.process "nginx_security_metrics"` in `config.alloy` never captures `$remote_addr`, drops non-security (`security_event="none"`) log lines, and emits only bounded `route_group` and `security_event` labels on `festival_http_security_events_total` (or `loki_process_custom_festival_http_security_events_total` if prefixed by Alloy). Zero log lines leave the host.
 
@@ -243,21 +243,21 @@ Security alert rules are versioned in `cloud-setup/monitoring/security-alert-rul
 
 | # | Alert Name | Signal Source | Trigger Condition | For | Severity | Owner & Runbook |
 |---|------------|---------------|-------------------|-----|----------|-----------------|
-| 1 | `AuthFailureBurstDetected` | Nginx (`festival_http_security_events_total`) | `>= 10` HTTP `401` on `/api/*` in `5m` | `1m` | Warning | `platform-security-ops` -> `cloud-setup/hardening/` |
-| 2 | `CsrfOrCrossTenantDenialBurstDetected` | Nginx + Postgres (`monitoring.security_counts()`) | `>= 5` HTTP `403` on `/api/*` in `5m` or `shopify_ownership_conflict_tenants > 0` | `1m` | Critical | `platform-security-ops` -> `cloud-setup/hardening/` |
-| 3 | `WebhookHmacFailureDetected` | Nginx (`festival_http_security_events_total`) | `>= 1` HTTP `401` on `/api/shopify/webhooks/*` in `10m` | `0m` | Critical | `platform-security-ops` -> `cloud-setup/hardening/` |
-| 4 | `WebhookReplayOrConflictDetected` | Nginx + Postgres (`monitoring.security_counts()`) | `>= 1` HTTP `409` on `/api/shopify/webhooks/*` in `10m` or `delta(webhook_replayed_deliveries[15m]) >= 1` | `0m` | Warning | `platform-security-ops` -> `cloud-setup/hardening/` |
-| 5 | `ShopifyScopeDriftDetected` | Postgres (`monitoring.security_counts()`) | `shopify_scope_drift_tenants > 0` | `2m` | Critical | `platform-security-ops` -> `cloud-setup/hardening/` |
-| 6 | `CustomerTokenRefreshFailureDetected` | Postgres (`monitoring.security_counts()`) | `customer_account_failed_integrations > 0` or `recent_revoked_customer_sessions_15m >= 5` | `2m` | Warning | `platform-security-ops` -> `cloud-setup/hardening/` |
-| 7 | `UnusualFinancialActivityDetected` | Postgres (`security_counts()` + `operational_counts()`) | `suspicious_financial_decisions_24h > 0`, `recovery_required_class_checkouts > 0`, `failed_refund_events > 0`, or `recent_billing_adjustments_1h >= 5` | `1m` | Critical | `platform-security-ops` -> `cloud-setup/hardening/` |
-| 8 | `ReconciliationMismatchOrFailureDetected` | Postgres (`monitoring.security_counts()`) | `failed_reconciliation_runs_24h > 0` or `reconciliation_needs_review_decisions > 0` | `2m` | Warning | `platform-security-ops` -> `cloud-setup/hardening/` |
+| 1 | `AuthFailureBurstDetected` | Nginx (`festival_http_security_events_total`) | `>= 10` HTTP `401` on `/api/*` in `5m` | `1m` | Warning | `platform-security-ops` -> [Hardening README](../hardening/README.md), [Credential Rotation](../hardening/credential-rotation-runbook.md) |
+| 2 | `CsrfOrCrossTenantDenialBurstDetected` | Nginx + Postgres (`monitoring.security_counts()`) | `>= 5` HTTP `403` on `/api/*` in `5m` or `shopify_ownership_conflict_tenants > 0` | `1m` | Critical | `platform-security-ops` -> [Hardening README](../hardening/README.md), [Tenant Disable](../hardening/tenant-disable-runbook.md) |
+| 3 | `WebhookHmacFailureDetected` | Nginx (`festival_http_security_events_total`) | `>= 1` HTTP `401` on `/api/shopify/webhooks/*` in `10m` | `0m` | Critical | `platform-security-ops` -> [Credential Rotation](../hardening/credential-rotation-runbook.md), [Tenant Disable](../hardening/tenant-disable-runbook.md) |
+| 4 | `WebhookReplayOrConflictDetected` | Nginx + Postgres (`monitoring.security_counts()`) | `>= 1` HTTP `409` on `/api/shopify/webhooks/*` in `10m` or `delta(webhook_replayed_deliveries[15m]) >= 1` | `0m` | Warning | `platform-security-ops` -> [Hardening README](../hardening/README.md), [Tenant Disable](../hardening/tenant-disable-runbook.md) |
+| 5 | `ShopifyScopeDriftDetected` | Postgres (`monitoring.security_counts()`) | `shopify_scope_drift_tenants > 0` | `2m` | Critical | `platform-security-ops` -> [Tenant Disable](../hardening/tenant-disable-runbook.md), [Credential Rotation](../hardening/credential-rotation-runbook.md) |
+| 6 | `CustomerTokenRefreshFailureDetected` | Postgres (`monitoring.security_counts()`) | `customer_account_failed_integrations > 0` or `recent_revoked_customer_sessions_15m >= 5` | `2m` | Warning | `platform-security-ops` -> [Credential Rotation](../hardening/credential-rotation-runbook.md), [Tenant Disable](../hardening/tenant-disable-runbook.md) |
+| 7 | `UnusualFinancialActivityDetected` | Postgres (`security_counts()` + `operational_counts()`) | `suspicious_financial_decisions_24h > 0`, `recovery_required_class_checkouts > 0`, `failed_refund_events > 0`, or `recent_billing_adjustments_1h >= 5` | `1m` | Critical | `platform-security-ops` -> [Tenant Disable](../hardening/tenant-disable-runbook.md), [Credential Rotation](../hardening/credential-rotation-runbook.md) |
+| 8 | `ReconciliationMismatchOrFailureDetected` | Postgres (`monitoring.security_counts()`) | `failed_reconciliation_runs_24h > 0` or `reconciliation_needs_review_decisions > 0` | `2m` | Warning | `platform-security-ops` -> [Hardening README](../hardening/README.md), [Credential Rotation](../hardening/credential-rotation-runbook.md) |
 
 ### Safe Synthetic Verification Procedures
 
 1. **Deterministic PromQL Rule Unit Tests (Offline / CI)**:
    Run `promtool test rules` against `security-alert-rules.yml` and `security-alert-rules.test.yml` using the pinned Prometheus image:
    ```bash
-   docker run --rm --entrypoint promtool \
+   docker run --rm --entrypoint /bin/promtool \
      -v "$PWD/cloud-setup/monitoring:/rules:ro" \
      prom/prometheus:v3.1.0 \
      test rules /rules/security-alert-rules.test.yml
@@ -285,14 +285,15 @@ Security alert rules are versioned in `cloud-setup/monitoring/security-alert-rul
 
 ### Runbook 1: External Edge Health Probe Down
 
-- **Likely cause**: `festival-cloud-frontend-1` (Nginx) is stopped, crashed, or failing TLS/config reload; host firewall/port 443 blocked; or DNS/upstream network outage.
+- **Likely cause**: The external HTTPS reverse proxy / managed TLS edge is down or failing TLS/config reload, `festival-cloud-frontend-1` (internal HTTP Nginx listening only on loopback `127.0.0.1:8080`) is stopped, crashed, or failing internal proxy/config reload, host firewall/port 443 is blocked, or a DNS/upstream network outage occurred.
 - **Check commands**:
   ```bash
   docker ps -a --filter name=festival-cloud-frontend-1
   docker logs --tail 100 festival-cloud-frontend-1
+  curl -i --max-time 5 http://127.0.0.1:8080/healthz
   curl -i --max-time 5 https://artsfestival.online/healthz
   ```
-- **Resolution / recovery steps**: Validate Nginx configuration (`docker exec festival-cloud-frontend-1 nginx -t`), restart `festival-cloud-frontend-1` if unhealthy, and verify TLS certificates and host firewall rules allow HTTPS traffic.
+- **Resolution / recovery steps**: Validate internal Nginx configuration (`docker exec festival-cloud-frontend-1 nginx -t`) and reload or restart `festival-cloud-frontend-1` if `127.0.0.1:8080/healthz` is unhealthy. If loopback is healthy but HTTPS fails, inspect and reload the external reverse proxy / managed TLS edge and verify TLS certificates and host firewall rules allow HTTPS traffic.
 
 ### Runbook 2: Landing API Dependency Probe Down
 
@@ -381,11 +382,18 @@ Security alert rules are versioned in `cloud-setup/monitoring/security-alert-rul
 
 ### Runbook 10: TLS Certificate Expiring Soon
 
-- **Likely cause**: Certbot/ACME automated renewal timer failed, port 80 challenge blocked, or `festival-cloud-frontend-1` did not reload after certificate renewal.
+- **Likely cause**: Certbot/ACME automated renewal timer failed, port 80 challenge blocked, or the external reverse proxy / managed TLS edge did not reload after certificate renewal (`festival-cloud-frontend-1` listens only on loopback HTTP `127.0.0.1:8080` and does not terminate TLS).
 - **Check commands**:
   ```bash
   openssl s_client -servername artsfestival.online -connect artsfestival.online:443 </dev/null 2>/dev/null | openssl x509 -noout -dates -subject
   systemctl status certbot.timer --no-pager
-  docker logs --tail 100 festival-cloud-frontend-1
   ```
-- **Resolution / recovery steps**: Run a renewal check (`certbot renew --dry-run`), execute `certbot renew` once the challenge succeeds, reload Nginx inside `festival-cloud-frontend-1` (`docker exec festival-cloud-frontend-1 nginx -s reload`), and confirm the served certificate expiry date is refreshed.
+- **Resolution / recovery steps**: Run a renewal check (`certbot renew --dry-run`), execute `certbot renew` once the challenge succeeds, reload the external reverse proxy / managed TLS edge so it serves the renewed certificate (only reload `festival-cloud-frontend-1` via `docker exec festival-cloud-frontend-1 nginx -s reload` if internal HTTP proxy configuration changed), and confirm the served certificate expiry date is refreshed.
+
+---
+
+## Related Documentation
+
+- [Host Monitoring Stack (`cloud-setup/monitoring/README.md`)](README.md)
+- [Production Edge and Network Hardening (`cloud-setup/hardening/README.md`)](../hardening/README.md)
+- [Security Policy (`SECURITY.md`)](../../SECURITY.md)

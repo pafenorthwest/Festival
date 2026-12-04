@@ -1,5 +1,7 @@
 # Phase 1 Registration data foundation
 
+> **Status:** Implemented (`#490` closed via merged PR `#514`, shipping [`database/migrations/20261202000000_class_registration_lifecycle_foundation.sql`](../../database/migrations/20261202000000_class_registration_lifecycle_foundation.sql)).
+
 Phase 1 establishes the data and rules that take a class from catalog creation to a confirmed roster for scheduling. It gives waitlisted and paid registrations a common identity and replaces Drop with Withdrawal.
 
 ## Catalog class and ownership

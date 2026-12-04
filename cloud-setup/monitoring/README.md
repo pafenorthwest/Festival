@@ -4,7 +4,7 @@ Isolated, low-footprint host, container, PostgreSQL 17, and bounded Nginx HTTP m
 
 ## Deployment Sequencing
 
-Deploy this stack **after Stage 4 (`v0.4.3` production rollout) stabilization**. Do not combine initial monitoring installation with an application release.
+Deploy or update this stack independently from application releases so monitoring changes are isolated from application rollouts and rollbacks.
 
 ## Architecture & Isolation Guarantees
 
@@ -14,7 +14,7 @@ Deploy this stack **after Stage 4 (`v0.4.3` production rollout) stabilization**.
 - **PostgreSQL 17 exporter compatibility**: Runs `prometheuscommunity/postgres-exporter:v0.17.1` with `--extend.query-path` and `--collector.stat_checkpointer` for PostgreSQL 17 compatibility.
 - **Low RAM footprint & bounded buffering**: Designed for low memory overhead on a 2 GB host (136 MiB combined container memory ceiling: `16m` proxy, `24m` postgres-exporter, `96m` alloy; `COMPOSE_PARALLEL_LIMIT=1` serial image pulls). `config.alloy` configures bounded `wal` and `queue_config` limits to protect the 96 MiB Alloy memory cap during `remote_write` interruptions.
 - **Privacy & PII boundary**: Zero log lines, zero client IP addresses, and zero user/order PII leave the host, matching `PrivacyPolicyPage.tsx`. Nginx access logs are parsed locally in Alloy into bounded counters/histograms (`method`, `route_group`, `status_class`) and dropped (`forward_to = []`).
-- **Least-privilege Postgres role & credential scoping**: `festival_monitor` holds `pg_monitor` plus `EXECUTE` on a single `SECURITY DEFINER` function `monitoring.operational_counts()` in a dedicated `monitoring` schema. It has zero direct access to `orgs.*` tables and does not affect `--schema=orgs` parity checks. `FESTIVAL_MONITOR_PASSWORD` is passed only to `postgres-exporter` (never to `alloy` or `docker-socket-proxy`), and `01-postgres-monitor-role.sql` never echoes the password during provisioning or rotation.
+- **Least-privilege Postgres role & credential scoping**: `festival_monitor` holds `pg_monitor` plus `EXECUTE` on two `SECURITY DEFINER` functions in a dedicated `monitoring` schema: `monitoring.operational_counts()` and `monitoring.security_counts()` (added in PR `#521`). It has zero direct access to `orgs.*` tables and does not affect `--schema=orgs` parity checks. `FESTIVAL_MONITOR_PASSWORD` is passed only to `postgres-exporter` (never to `alloy` or `docker-socket-proxy`), and `01-postgres-monitor-role.sql` never echoes the password during provisioning or rotation.
 - **Zero impact on `/opt/Festival`**: Installing or running `/opt/monitoring` never modifies `/opt/Festival` (`git diff --quiet` stays clean) and never alters `cloud-setup/.env` or `cloud-setup/02-validate-env.sh`.
 
 ## Integration Verification & Resource Budget
@@ -78,7 +78,7 @@ bash /opt/monitoring/03-apply-postgres-role.sh
 
 This applies `01-postgres-monitor-role.sql` against `festival-cloud-postgres-1` (`festival_octv3_db`), then verifies that `festival_monitor`:
 
-1. Succeeds calling `SELECT * FROM monitoring.operational_counts();`
+1. Succeeds calling `SELECT * FROM monitoring.operational_counts();` and `SELECT * FROM monitoring.security_counts();`
 2. Fails with `permission denied` on `SELECT 1 FROM orgs.organizations LIMIT 1;`
 
 ### 5. Deploy & Verify Stack
@@ -89,9 +89,13 @@ bash /opt/monitoring/04-deploy-and-verify.sh
 
 This validates `/opt/monitoring/.env`, checks the `festival-cloud_default` network, pulls pinned images serially, starts all 3 containers, waits 5 seconds, verifies all 3 are `running` (`Restarting=false`, `RestartCount=0`) with `0` host-published ports, and confirms `/opt/Festival` has a clean Git working tree.
 
-### 6. Configure Alerts, Synthetics, and Dashboard
+### 6. Configure Alerts, Synthetics, Dashboard, and Triage Runbooks
 
-Follow [`alerts-and-synthetics.md`](alerts-and-synthetics.md) to configure the 10 alert rules, 2 Synthetic Monitoring HTTP probes, and core Grafana dashboard panels.
+Follow [`alerts-and-synthetics.md`](alerts-and-synthetics.md) to configure the 10 operational alert rules, 2 Synthetic Monitoring HTTP probes, security alert rules, and Section 5 alert triage runbooks (PR `#529`). Shipped assets in this directory include:
+
+- [`dashboards/festival-production-overview.json`](dashboards/festival-production-overview.json) — importable Grafana production overview dashboard (PR `#526`/`#530`).
+- [`security-alert-rules.yml`](security-alert-rules.yml) and [`security-alert-rules.test.yml`](security-alert-rules.test.yml) — versioned PromQL security alert rules and `promtool` unit tests (PR `#521`).
+- [`alerts-and-synthetics.md`](alerts-and-synthetics.md) — PromQL queries, synthetic checks, security alerting procedures, and Section 5 alert triage runbooks (PR `#529`).
 
 ## Credential Rotation
 
@@ -131,3 +135,11 @@ DROP SCHEMA IF EXISTS monitoring CASCADE;
 DROP ROLE IF EXISTS festival_monitor;
 SQL
 ```
+
+## Related Documentation
+
+- [Cloud Host Preparation (`cloud-setup/README.md`)](../README.md)
+- [Production Edge and Network Hardening (`cloud-setup/hardening/README.md`)](../hardening/README.md)
+- [Credential Rotation Runbook (`cloud-setup/hardening/credential-rotation-runbook.md`)](../hardening/credential-rotation-runbook.md)
+- [Hardening Verification Workflow (`.github/workflows/hardening-verify.yml`)](../../.github/workflows/hardening-verify.yml)
+- [Security Policy (`SECURITY.md`)](../../SECURITY.md)

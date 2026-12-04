@@ -28,8 +28,12 @@ validates the application services.
    scripts never create or fill in this file. Set its mode to `600` and keep
    real passwords, Firebase credentials, and encryption keys out of Git. Set
    `TRUST_PROXY_HEADERS=true` and supply a distinct, randomly generated
-   `FESTIVAL_RECONCILIATION_TOKEN` of at least 32 letters, digits, `_`, or `-`
-   characters; do not reuse the database password.
+   `FESTIVAL_RECONCILIATION_TOKEN` matching `[A-Za-z0-9_+=/-]{32,}`; do not
+   reuse the database password. Optional private-surface tokens
+   (`FESTIVAL_RUNTIME_TOKEN`, `FESTIVAL_OPERATOR_TOKEN`,
+   `FESTIVAL_EVENT_BUS_TOKEN`, and
+   `FESTIVAL_TENANT_RECONCILIATION_TOKENS_JSON`) are also validated by
+   `02-validate-env.sh` when present.
 4. Run `bash cloud-setup/02-validate-env.sh`. It checks required values and
    placeholders without printing secrets. Fix every reported error before the
    next step.
@@ -41,17 +45,18 @@ validates the application services.
    prints text.
 
 For later source updates, run `bash cloud-setup/05-rebuild-and-validate.sh`
-from your checkout. It rebuilds and recreates the application services, checks
-nginx, Bun, and the configured database, then runs format, build, test, and SQL
-checks in a temporary Bun 1.4.2 container using the current source files. The
-PostgreSQL service and its data volume are preserved. Pass a public origin as
-the optional argument to test ingress, for example
+from your checkout. It rebuilds the application images, waits for `postgres` to
+become ready, runs `bun run scripts/migrate.ts`, recreates `backend` and
+`frontend`, checks nginx, Bun, and the configured database, then runs format,
+build, test, and SQL checks in a temporary Bun 1.4.2 container using the
+current source files. The PostgreSQL service and its data volume are preserved.
+Pass a public origin as the optional argument to test ingress, for example
 `bash cloud-setup/05-rebuild-and-validate.sh https://int.artsfestival.online`.
 PostgreSQL-gated integration tests require separate test-database configuration.
 
 The cloud Compose file is independent of the repository's development
 `docker-compose.yml`. It fixes the database role, database, and schema to
-`festivaladmin`, `festival_sepv2_db`, and `orgs`, matching the checked-in
+`festivaladmin`, `festival_octv3_db`, and `orgs`, matching the checked-in
 initialization SQL. Set a unique `DB_PASSWORD` in your env file. The backend
 and PostgreSQL have no host-published ports. The frontend listens on host
 `127.0.0.1:8080`; arrange a separately managed HTTPS reverse proxy and DNS
@@ -124,8 +129,9 @@ tracked-change checks.
 
 Once the tracked changes are gone, rerun the failed workflow run to retry the
 same verified commit SHA. Starting a new **Run workflow** instead captures the
-selected branch's current tip. This workflow deploys only to integration;
-production deployment remains out of scope.
+selected branch's current tip. `.github/workflows/integration.yml` is the
+manual integration-only workflow; `.github/workflows/deploy.yml` supports
+`integration`, `staging`, and `production` deployments.
 
 Adding `webadmin` to the `docker` group grants effective root-level control
 of the host. Limit access to that account and protect its SSH key. This setup
@@ -133,9 +139,9 @@ does not change the root login or configure the cloud firewall, DNS, TLS,
 backups, monitoring, or scheduled reconciliation. Configure those before
 treating the stack as a public production service.
 
-For optional isolated host, container, PostgreSQL, and HTTP telemetry under
-`/opt/monitoring/`, see [cloud-setup/monitoring/README.md](monitoring/README.md).
+## Related Documentation
 
-For production edge firewalling (`UFW` + `DOCKER-USER`), port/route
-verification, secret rotation, and incident containment runbooks, see
-[cloud-setup/hardening/README.md](hardening/README.md).
+- [Host Monitoring Stack (`cloud-setup/monitoring/README.md`)](monitoring/README.md) — optional isolated host, container, PostgreSQL, and HTTP telemetry under `/opt/monitoring/`.
+- [Monitoring Alerts, Synthetics, and Runbooks (`cloud-setup/monitoring/alerts-and-synthetics.md`)](monitoring/alerts-and-synthetics.md) — Grafana Cloud alert rules, synthetic checks, dashboard queries, and alert triage runbooks.
+- [Production Edge and Network Hardening (`cloud-setup/hardening/README.md`)](hardening/README.md) — edge firewalling (`UFW` + `DOCKER-USER`), port/route verification, secret rotation, and incident containment runbooks.
+- [Security Policy (`SECURITY.md`)](../SECURITY.md) — trust boundaries, route authentication inventory, and network controls.

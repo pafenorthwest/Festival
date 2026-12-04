@@ -1,5 +1,7 @@
 **Parallel workstreams (“Side Quests”)**—independent, additive, and safe to develop alongside core phases.
 # Side Quests (Parallel Workstreams)
+
+> **Status:** Parallel workstream reference. Active execution tracking lives in [Early 2027 Enhancements Plan](../docs/early-2027-enhancements-plan.md). Implemented items include the Volunteer Portal ([`VOLUNTEER-PORTAL.md`](./VOLUNTEER-PORTAL.md)) and registrar operations ([`docs/class-registration-registrar-runbook.md`](../docs/class-registration-registrar-runbook.md)).
 ---
 
 ## 1. Communications Automation (Email & SMS)
@@ -414,4 +416,4 @@ payment mismatches after an approved financial decision.
 
 ### Priority
 
-**High priority** Admin Billing and Reconcilation
+**High priority** Admin Billing and Reconciliation

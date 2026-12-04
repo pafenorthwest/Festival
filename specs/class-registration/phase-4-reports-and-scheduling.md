@@ -1,5 +1,7 @@
 # Phase 4 Registration reports and scheduling
 
+> **Status:** In progress (`#495` open — Part 1, `My Registrations` reports and CSV export, merged in PR `#528`; Part 2, Solo/Concerto scheduling handoff, open in PR `#531`).
+
 Ship My Registrations and CSV exports first, with Class time and Room showing “Not yet available” until publication. Then ship staff scheduling for Solo and Concerto. Ensemble scheduling stays in scope as a fast follow under [#495](https://github.com/pafenorthwest/Festival/issues/495) and does not block registration launch, reports, or the first scheduling release.
 
 ## What already works on main
@@ -41,4 +43,4 @@ Show the group’s effective local start time and room to each joined parent thr
 
 ## Implementation
 
-[#495 Registration reports and schedule publication](https://github.com/pafenorthwest/Festival/issues/495)
+- [#495 Registration reports and schedule publication](https://github.com/pafenorthwest/Festival/issues/495) — open: Part 1 (`My Registrations` reports and CSV export) merged in PR `#528`; Part 2 (Solo/Concerto scheduling handoff) open in PR `#531`.

@@ -1,5 +1,7 @@
 # Technical Requirements
 
+> **Status:** Phase 0 baseline specification. For current bounded-context architecture and enforced trust boundaries, see [bounded-contexts-2026.md](bounded-contexts-2026.md) and [SECURITY.md](../SECURITY.md).
+
 This document records the baseline Hono and SolidJS practices for the Phase 0 onboarding integration work.
 
 ## Invariants
@@ -31,7 +33,7 @@ This document records the baseline Hono and SolidJS practices for the Phase 0 on
 - Permit startup with Shopify services disabled only when both keyring variables are absent; reject partial or invalid configuration at startup.
 - Keep Shopify HTTP/API details, token requests, endpoint construction, response parsing, and Shopify-specific errors inside the dedicated backend Shopify module.
 - Append one bounded mutation audit record per attempted Shopify product mutation to `/var/log/festival/shopify-admin-audit.ndjson`. Store the exact verified Firebase UID, accept Firebase's non-empty 128-character UID contract, JSON-escape it, validate the complete prospective record before mutation, and cap serialized records at 2,048 bytes. Keep audit storage out of PostgreSQL and leave rotation and retention to deployment operations.
-- Keep `/api/...` reserved for Festival internal APIs that use Firebase authentication and tenant authorization.
+- Enforce explicit authentication and trust boundaries per `/api/...` route group: Firebase-authenticated admin/staff routes, public organization landing routes, Shopify Customer Account BFF routes, HMAC-verified `/api/shopify/webhooks/orders-paid`, and service-token-protected `/api/internal/*` routes (see [SECURITY.md](../SECURITY.md)).
 
 ## SolidJS Practices
 
