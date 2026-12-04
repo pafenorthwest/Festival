@@ -35,6 +35,10 @@ export interface CustomerAvailabilityRepository {
 		festivalId: string;
 		customerId: string;
 	}): Promise<CustomerFestivalAvailabilityRecord[]>;
+	listFestivalAvailability?(
+		organizationId: string,
+		festivalId: string,
+	): Promise<CustomerFestivalAvailabilityRecord[]>;
 	upsertAvailability(
 		entries: readonly UpsertCustomerFestivalAvailabilityInput[],
 	): Promise<void>;
@@ -71,6 +75,28 @@ export class InMemoryCustomerAvailabilityRepository
 					record.organizationId === input.organizationId &&
 					record.festivalId === input.festivalId &&
 					record.customerId === input.customerId,
+			)
+			.map((record) => ({
+				...record,
+				availableHours: [...record.availableHours],
+			}))
+			.sort(
+				(a, b) =>
+					a.subjectType.localeCompare(b.subjectType) ||
+					a.subjectId.localeCompare(b.subjectId) ||
+					a.festivalDate.localeCompare(b.festivalDate),
+			);
+	}
+
+	async listFestivalAvailability(
+		organizationId: string,
+		festivalId: string,
+	): Promise<CustomerFestivalAvailabilityRecord[]> {
+		return [...this.records.values()]
+			.filter(
+				(record) =>
+					record.organizationId === organizationId &&
+					record.festivalId === festivalId,
 			)
 			.map((record) => ({
 				...record,
@@ -292,6 +318,58 @@ export class PostgresCustomerAvailabilityRepository
 			return {
 				organizationId,
 				festivalId,
+				customerId,
+				subjectType,
+				subjectId,
+				festivalDate,
+				availableHours,
+				updatedAtIso: row.updated_at as string,
+			};
+		});
+	}
+
+	async listFestivalAvailability(
+		organizationId: string,
+		festivalId: string,
+	): Promise<CustomerFestivalAvailabilityRecord[]> {
+		const rows = (await sql.unsafe(
+			`SELECT
+				organization_id,
+				festival_id,
+				customer_id,
+				subject_type,
+				subject_id,
+				festival_date::text AS festival_date,
+				available_hours,
+				updated_at::text AS updated_at
+			 FROM ${this.schema}.customer_festival_availability
+			 WHERE organization_id = $1 AND festival_id = $2
+			 ORDER BY subject_type, subject_id, festival_date`,
+			[organizationId, festivalId],
+		)) as Array<Record<string, unknown>>;
+
+		return rows.map((row) => {
+			const rowOrgId = row.organization_id as string;
+			const rowFestivalId = row.festival_id as string;
+			const customerId = row.customer_id as string;
+			const subjectType = row.subject_type as AvailabilitySubjectType;
+			const subjectId = row.subject_id as string;
+			const festivalDate = row.festival_date as string;
+			const rawPayload = row.available_hours;
+
+			const availableHours = parseAvailabilityHours(rawPayload, {
+				organizationId: rowOrgId,
+				festivalId: rowFestivalId,
+				customerId,
+				subjectType,
+				subjectId,
+				festivalDate,
+				rawPayload,
+			});
+
+			return {
+				organizationId: rowOrgId,
+				festivalId: rowFestivalId,
 				customerId,
 				subjectType,
 				subjectId,

@@ -26,6 +26,9 @@ export interface RawRegistrationReportRow {
 	offered_at: string | Date | null;
 	registered_at: string | Date | null;
 	withdrawn_at: string | Date | null;
+	organization_timezone: string | null;
+	published_section_start_local: string | null;
+	published_room_name: string | null;
 }
 
 interface RoleFlagsSqlRow {
@@ -134,8 +137,13 @@ export async function queryParentRegistrationReportSql(
 			r.queued_at,
 			r.offered_at,
 			r.registered_at,
-			r.withdrawn_at
+			r.withdrawn_at,
+			o.timezone AS organization_timezone,
+			sa.section_start_local AS published_section_start_local,
+			rm.name AS published_room_name
 		FROM ${schema}.class_registrations r
+		INNER JOIN ${schema}.organizations o
+			ON o.id = r.organization_id
 		INNER JOIN ${schema}.festival_children ch
 			ON ch.id = r.child_id
 			AND ch.organization_id = r.organization_id
@@ -191,6 +199,18 @@ export async function queryParentRegistrationReportSql(
 		LEFT JOIN ${schema}.festival_customers ac
 			ON ac.organization_id = r.organization_id
 			AND ac.id = ame.customer_id
+		LEFT JOIN ${schema}.schedule_versions sv
+			ON sv.organization_id = r.organization_id
+			AND sv.festival_id = r.festival_id
+			AND sv.status = 'published'
+		LEFT JOIN ${schema}.schedule_assignments sa
+			ON sa.schedule_version_id = sv.id
+			AND sa.class_registration_id = r.id
+			AND r.state = 'registered'
+		LEFT JOIN ${schema}.rooms rm
+			ON rm.id = sa.room_id
+			AND rm.organization_id = sa.organization_id
+			AND rm.festival_id = sa.festival_id
 		WHERE r.organization_id = $1
 		  AND r.parent_customer_id = $2
 		  AND r.state <> 'discarded'
@@ -232,8 +252,13 @@ async function queryTeacherRegistrationReportSql(
 			r.queued_at,
 			r.offered_at,
 			r.registered_at,
-			r.withdrawn_at
+			r.withdrawn_at,
+			o.timezone AS organization_timezone,
+			sa.section_start_local AS published_section_start_local,
+			rm.name AS published_room_name
 		FROM ${schema}.class_registrations r
+		INNER JOIN ${schema}.organizations o
+			ON o.id = r.organization_id
 		INNER JOIN ${schema}.festival_children ch
 			ON ch.id = r.child_id
 			AND ch.organization_id = r.organization_id
@@ -290,6 +315,18 @@ async function queryTeacherRegistrationReportSql(
 		LEFT JOIN ${schema}.festival_customers ac
 			ON ac.organization_id = r.organization_id
 			AND ac.id = ame.customer_id
+		LEFT JOIN ${schema}.schedule_versions sv
+			ON sv.organization_id = r.organization_id
+			AND sv.festival_id = r.festival_id
+			AND sv.status = 'published'
+		LEFT JOIN ${schema}.schedule_assignments sa
+			ON sa.schedule_version_id = sv.id
+			AND sa.class_registration_id = r.id
+			AND r.state = 'registered'
+		LEFT JOIN ${schema}.rooms rm
+			ON rm.id = sa.room_id
+			AND rm.organization_id = sa.organization_id
+			AND rm.festival_id = sa.festival_id
 		WHERE r.organization_id = $1
 		  AND (r.state = 'registered' OR (r.state = 'withdrawn' AND r.registered_at IS NOT NULL))
 		  AND ($3::text IS NULL OR r.festival_id = $3)
@@ -330,8 +367,13 @@ async function queryAccompanistRegistrationReportSql(
 			r.queued_at,
 			r.offered_at,
 			r.registered_at,
-			r.withdrawn_at
+			r.withdrawn_at,
+			o.timezone AS organization_timezone,
+			sa.section_start_local AS published_section_start_local,
+			rm.name AS published_room_name
 		FROM ${schema}.class_registrations r
+		INNER JOIN ${schema}.organizations o
+			ON o.id = r.organization_id
 		INNER JOIN ${schema}.festival_children ch
 			ON ch.id = r.child_id
 			AND ch.organization_id = r.organization_id
@@ -388,6 +430,18 @@ async function queryAccompanistRegistrationReportSql(
 		LEFT JOIN ${schema}.festival_customers tc
 			ON tc.organization_id = r.organization_id
 			AND tc.id = tme.customer_id
+		LEFT JOIN ${schema}.schedule_versions sv
+			ON sv.organization_id = r.organization_id
+			AND sv.festival_id = r.festival_id
+			AND sv.status = 'published'
+		LEFT JOIN ${schema}.schedule_assignments sa
+			ON sa.schedule_version_id = sv.id
+			AND sa.class_registration_id = r.id
+			AND r.state = 'registered'
+		LEFT JOIN ${schema}.rooms rm
+			ON rm.id = sa.room_id
+			AND rm.organization_id = sa.organization_id
+			AND rm.festival_id = sa.festival_id
 		WHERE r.organization_id = $1
 		  AND (r.state = 'registered' OR (r.state = 'withdrawn' AND r.registered_at IS NOT NULL))
 		  AND ($3::text IS NULL OR r.festival_id = $3)

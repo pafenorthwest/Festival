@@ -17,6 +17,7 @@ import type { PendingClassCheckoutService } from "../domains/class-checkout/pend
 import type { ClassRegistrationService } from "../domains/class-registration/index.js";
 import type { RegistrationChangeRepository } from "../registration/registration-change-repository.js";
 import type { RepertoireRepository } from "../repertoire/index.js";
+import type { ScheduleService } from "../scheduling/schedule-service.js";
 import type { AccompanistMembershipService } from "../services/accompanist-membership-service.js";
 import type { OrganizationService } from "../services/organization-service.js";
 import type { ParticipantProfileService } from "../services/participant-profile-service.js";
@@ -57,5 +58,6 @@ export interface ApiRouterOptions {
 	checkoutRecoveryService?: CheckoutRecoveryService;
 	participantProfileService?: ParticipantProfileService;
 	waitlistService?: WaitlistService;
+	scheduleService?: ScheduleService;
 	publicOrigin?: string;
 }

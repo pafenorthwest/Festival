@@ -58,6 +58,12 @@ import type { RepertoireRepository } from "./repertoire/index.js";
 import type { AppUserRepository } from "./repo/app-user-repository.js";
 import type { OrganizationRepository } from "./repo/organization-repository.js";
 import type { RoomRepository } from "./rooms/room-repository.js";
+import { PostgresScheduleRepository } from "./scheduling/postgres-schedule-repository.js";
+import {
+	InMemoryScheduleRepository,
+	type ScheduleRepository,
+} from "./scheduling/schedule-repository.js";
+import { ScheduleService } from "./scheduling/schedule-service.js";
 import type { AdminClassCatalogService } from "./services/admin-class-catalog.service.js";
 import type { ParticipantProfileService } from "./services/participant-profile-service.js";
 import type { PublicMembershipProductService } from "./shopify/public-membership-product-service.js";
@@ -109,6 +115,8 @@ export interface CreateAppOptions {
 	participantProfileService?: ParticipantProfileService;
 	waitlistRepository?: WaitlistRepository;
 	waitlistService?: WaitlistService;
+	scheduleRepository?: ScheduleRepository;
+	scheduleService?: ScheduleService;
 	cacheInvalidator?: DomainCacheInvalidator;
 }
 
@@ -140,6 +148,14 @@ async function composeAppDependencies(
 	const checkoutRepos = await createClassCheckoutRepositories(options, env);
 	const customerRepos = await createCustomerIdentityRepositories(options, env);
 	const repertoireRepository = await createRepertoireRepository(options, env);
+	const scheduleRepository: ScheduleRepository =
+		options.scheduleRepository ??
+		(env.databaseSchema
+			? new PostgresScheduleRepository(env.databaseSchema)
+			: new InMemoryScheduleRepository());
+	if (scheduleRepository instanceof PostgresScheduleRepository) {
+		await scheduleRepository.ensureReady();
+	}
 
 	const commerceProjection = await createCommerceProjectionComposition({
 		options,
@@ -172,6 +188,8 @@ async function composeAppDependencies(
 		commerceRepository: commerceProjection.commerceRepository,
 		checkoutRepository: checkoutRepos.checkoutRepository,
 		repertoireRepository: catalogRepertoire.repertoireRepository,
+		scheduleRepository,
+		roomRepository: tenantOrgRepos.roomRepository,
 	});
 	const teacherDirectory = createTeacherDirectoryComposition({
 		options,
@@ -190,6 +208,16 @@ async function composeAppDependencies(
 			commerceProjection.publicMembershipProductService,
 	});
 	const volunteersComms = await createVolunteersCommsComposition(options, env);
+	const scheduleService =
+		options.scheduleService ??
+		new ScheduleService({
+			repository: scheduleRepository,
+			organizations: tenantOrg.repository,
+			rooms: tenantOrgRepos.roomRepository,
+			availability: customerRepos.customerAvailabilityRepository,
+			customers: customerRepos.customerAccountRepository,
+			classRegistrations: classCheckout.classRegistrationService,
+		});
 	const cacheInvalidator =
 		options.cacheInvalidator ?? new DomainCacheInvalidator();
 
@@ -204,6 +232,7 @@ async function composeAppDependencies(
 		commerceProjection,
 		classCheckout,
 		volunteersComms,
+		scheduleService,
 	};
 }
 

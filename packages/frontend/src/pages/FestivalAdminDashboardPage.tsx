@@ -6,6 +6,7 @@ import { getAdminFestival } from "../lib/api.js";
 import { readSafeResource } from "../lib/readSafeResource.js";
 import {
 	buildFestivalAdminClassesPath,
+	buildFestivalAdminSchedulingPath,
 	buildFestivalRegistrarLookupPath,
 	buildOrgBillingPath,
 	buildOrgCommunicationsPath,
@@ -87,6 +88,28 @@ export function FestivalAdminDashboardPage(props: {
 						>
 							<strong>Classes</strong>
 							<span>Manage this Festival’s class catalog.</span>
+						</button>
+						<button
+							type="button"
+							class="admin-workflow-card"
+							data-preload-path={buildFestivalAdminSchedulingPath(
+								props.slug,
+								props.festivalSlug,
+							)}
+							onClick={() =>
+								props.app.navigate(
+									buildFestivalAdminSchedulingPath(
+										props.slug,
+										props.festivalSlug,
+									),
+								)
+							}
+						>
+							<strong>Scheduling</strong>
+							<span>
+								Export eligible Solo &amp; Concerto rosters, dry-run assignment
+								CSVs, and publish schedule versions.
+							</span>
 						</button>
 						<button
 							type="button"

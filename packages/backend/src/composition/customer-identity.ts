@@ -13,6 +13,8 @@ import { CustomerAvailabilityService } from "../customer/customer-availability-s
 import { PostgresCustomerAccountRepository } from "../customer/postgres-customer-account-repository.js";
 import type { RepertoireRepository } from "../repertoire/index.js";
 import type { OrganizationRepository } from "../repo/organization-repository.js";
+import type { RoomRepository } from "../rooms/room-repository.js";
+import type { ScheduleRepository } from "../scheduling/schedule-repository.js";
 import { ParticipantProfileService } from "../services/participant-profile-service.js";
 import type { ShopifySecretKeyring } from "../shopify/encryption.js";
 
@@ -87,6 +89,8 @@ export function createCustomerIdentityComposition(params: {
 	commerceRepository: MembershipCommerceRepository;
 	checkoutRepository: CheckoutRepository;
 	repertoireRepository: RepertoireRepository;
+	scheduleRepository?: ScheduleRepository;
+	roomRepository?: RoomRepository;
 }): CustomerIdentityComposition {
 	const {
 		options,
@@ -97,6 +101,8 @@ export function createCustomerIdentityComposition(params: {
 		commerceRepository,
 		checkoutRepository,
 		repertoireRepository,
+		scheduleRepository,
+		roomRepository,
 	} = params;
 	const { customerAccountRepository, customerAvailabilityRepository } =
 		repositories;
@@ -108,7 +114,11 @@ export function createCustomerIdentityComposition(params: {
 					customerAccountRepository,
 					repository,
 					secretKeyring,
-					buildCustomerAccountServiceOptions(env, env.publicOrigin),
+					{
+						...buildCustomerAccountServiceOptions(env, env.publicOrigin),
+						scheduleRepository,
+						roomRepository,
+					},
 					commerceRepository,
 					checkoutRepository,
 					repertoireRepository,

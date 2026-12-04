@@ -1,6 +1,7 @@
 import {
 	AppError,
 	type FestivalRecord,
+	formatPublishedSectionStart,
 	formatRegistrationReportStatus,
 	isRegistrationReportRole,
 	type RegistrationReportResponse,
@@ -10,6 +11,8 @@ import {
 } from "@festival/common";
 import type { CustomerOAuthSessionService } from "../domains/customer-identity/index.js";
 import type { OrganizationRepository } from "../repo/organization-repository.js";
+import type { RoomRepository } from "../rooms/room-repository.js";
+import type { ScheduleRepository } from "../scheduling/schedule-repository.js";
 import type { CustomerAccountRepository } from "./customer-account-repository.js";
 import type { ClassRegistrationReader } from "./customer-registration-canonical-mappers.js";
 import {
@@ -45,6 +48,8 @@ export interface CustomerRegistrationReportServiceDeps {
 	organizations: OrganizationRepository;
 	oauth: ReportSessionPort;
 	classRegistrations?: ClassRegistrationReader;
+	scheduleRepository?: ScheduleRepository;
+	roomRepository?: RoomRepository;
 }
 
 function toIsoOrNull(value: string | Date | null | undefined): string | null {
@@ -94,6 +99,21 @@ function mapSqlRowToReportRow(
 	activeRole: RegistrationReportRole,
 ): RegistrationReportRow {
 	const state = raw.state;
+	const hasPublishedSchedule =
+		state === "registered" &&
+		Boolean(raw.published_section_start_local) &&
+		Boolean(raw.published_room_name);
+	const classTime =
+		hasPublishedSchedule && raw.published_section_start_local
+			? formatPublishedSectionStart(
+					raw.published_section_start_local,
+					raw.organization_timezone ?? "UTC",
+				)
+			: SCHEDULE_NOT_YET_AVAILABLE;
+	const room =
+		hasPublishedSchedule && raw.published_room_name
+			? raw.published_room_name
+			: SCHEDULE_NOT_YET_AVAILABLE;
 	return {
 		registrationId: raw.registration_id,
 		festivalId: raw.festival_id,
@@ -108,8 +128,8 @@ function mapSqlRowToReportRow(
 		statusLabel: formatRegistrationReportStatus(state),
 		accompanistName: normalizeDisplayName(raw.accompanist_name),
 		teacherName: normalizeDisplayName(raw.teacher_name),
-		classTime: SCHEDULE_NOT_YET_AVAILABLE,
-		room: SCHEDULE_NOT_YET_AVAILABLE,
+		classTime,
+		room,
 		isCollaborativeDraft: activeRole === "parent" && state === "draft",
 		repertoireSummary: formatRepertoireSummary(raw.repertoire_json),
 		queuedAt: toIsoOrNull(raw.queued_at),

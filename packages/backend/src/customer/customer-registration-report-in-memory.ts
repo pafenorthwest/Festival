@@ -3,6 +3,7 @@ import {
 	type ClassRegistrationState,
 	type FestivalClassConfiguration,
 	type FestivalRecord,
+	formatPublishedSectionStart,
 	formatRegistrationReportStatus,
 	type RegistrationReportRole,
 	type RegistrationReportRow,
@@ -10,6 +11,8 @@ import {
 	SCHEDULE_NOT_YET_AVAILABLE,
 } from "@festival/common";
 import type { OrganizationRepository } from "../repo/organization-repository.js";
+import type { RoomRepository } from "../rooms/room-repository.js";
+import type { ScheduleRepository } from "../scheduling/schedule-repository.js";
 import type { CustomerAccountRepository } from "./customer-account-repository.js";
 import type { ClassRegistrationReader } from "./customer-registration-canonical-mappers.js";
 import type { CustomerReportRoleFlags } from "./customer-registration-report-queries.js";
@@ -17,6 +20,8 @@ import type { CustomerReportRoleFlags } from "./customer-registration-report-que
 export interface InMemoryReportDeps {
 	repository: CustomerAccountRepository;
 	organizations: OrganizationRepository;
+	scheduleRepository?: ScheduleRepository;
+	roomRepository?: RoomRepository;
 }
 
 export interface InMemoryReportRoleContext {
@@ -44,6 +49,12 @@ interface InMemoryNameLookups {
 	accompanistCustomerByGrantId: Map<string, string>;
 	teacherProfileNameByCustomerId: Map<string, string>;
 	accompanistProfileNameByCustomerId: Map<string, string>;
+	organizationTimezone: string;
+	publishedAssignmentsByFestivalId: Map<
+		string,
+		Map<string, { sectionStartLocal: string; roomId: string }>
+	>;
+	roomNamesByKey: Map<string, string>;
 }
 
 export function normalizeDisplayName(
@@ -88,10 +99,11 @@ function isProfessionalVisibleRegistration(
 }
 
 async function buildInMemoryLookups(
-	organizations: OrganizationRepository,
+	deps: InMemoryReportDeps,
 	organizationId: string,
 	festivals: readonly FestivalRecord[],
 ): Promise<InMemoryNameLookups> {
+	const { organizations, scheduleRepository, roomRepository } = deps;
 	const [
 		divisions,
 		classLists,
@@ -99,6 +111,9 @@ async function buildInMemoryLookups(
 		accompanistGrants,
 		teacherProfiles,
 		accompanistProfiles,
+		organizationTimezone,
+		scheduleLists,
+		roomLists,
 	] = await Promise.all([
 		organizations.listDivisions(organizationId),
 		Promise.all(
@@ -110,10 +125,43 @@ async function buildInMemoryLookups(
 		organizations.listAccompanistMembershipGrants({ organizationId }),
 		organizations.listTeacherProfiles(organizationId),
 		organizations.listAccompanistProfiles(organizationId),
+		organizations.getOrganizationTimezone(organizationId),
+		scheduleRepository
+			? Promise.all(
+					festivals.map(async (f) => ({
+						festivalId: f.id,
+						assignments: await scheduleRepository.getPublishedAssignments(
+							organizationId,
+							f.id,
+						),
+					})),
+				)
+			: Promise.resolve([]),
+		roomRepository
+			? Promise.all(
+					festivals.map(async (f) => ({
+						festivalId: f.id,
+						rooms: await roomRepository.listRooms(organizationId, f.id),
+					})),
+				)
+			: Promise.resolve([]),
 	]);
 	const classesByKey = new Map<string, FestivalClassConfiguration>();
 	for (const list of classLists) {
 		for (const fc of list) classesByKey.set(`${fc.festivalId}:${fc.id}`, fc);
+	}
+	const publishedAssignmentsByFestivalId = new Map<
+		string,
+		Map<string, { sectionStartLocal: string; roomId: string }>
+	>();
+	for (const entry of scheduleLists) {
+		publishedAssignmentsByFestivalId.set(entry.festivalId, entry.assignments);
+	}
+	const roomNamesByKey = new Map<string, string>();
+	for (const entry of roomLists) {
+		for (const room of entry.rooms) {
+			roomNamesByKey.set(`${entry.festivalId}:${room.id}`, room.name);
+		}
 	}
 	return {
 		festivalsById: new Map(festivals.map((f) => [f.id, f])),
@@ -133,6 +181,9 @@ async function buildInMemoryLookups(
 		accompanistProfileNameByCustomerId: new Map(
 			accompanistProfiles.map((p) => [p.customer_id, p.display_name]),
 		),
+		organizationTimezone,
+		publishedAssignmentsByFestivalId,
+		roomNamesByKey,
 	};
 }
 
@@ -237,7 +288,7 @@ async function buildInMemoryRows(
 		roleContext,
 	} = input;
 	const lookups = await buildInMemoryLookups(
-		deps.organizations,
+		deps,
 		organizationId,
 		festival ? [festival] : festivals,
 	);
@@ -302,6 +353,28 @@ async function buildInMemoryRows(
 			customerNameCache,
 		);
 		const state = reg.state as Exclude<ClassRegistrationState, "discarded">;
+		const publishedAssignment =
+			state === "registered"
+				? lookups.publishedAssignmentsByFestivalId
+						.get(reg.festivalId)
+						?.get(reg.id)
+				: undefined;
+		const publishedRoomName = publishedAssignment
+			? lookups.roomNamesByKey.get(
+					`${reg.festivalId}:${publishedAssignment.roomId}`,
+				)
+			: undefined;
+		const classTime =
+			publishedAssignment && publishedRoomName
+				? formatPublishedSectionStart(
+						publishedAssignment.sectionStartLocal,
+						lookups.organizationTimezone,
+					)
+				: SCHEDULE_NOT_YET_AVAILABLE;
+		const room =
+			publishedAssignment && publishedRoomName
+				? publishedRoomName
+				: SCHEDULE_NOT_YET_AVAILABLE;
 		rows.push({
 			registrationId: reg.id,
 			festivalId: reg.festivalId,
@@ -316,8 +389,8 @@ async function buildInMemoryRows(
 			statusLabel: formatRegistrationReportStatus(state),
 			accompanistName,
 			teacherName,
-			classTime: SCHEDULE_NOT_YET_AVAILABLE,
-			room: SCHEDULE_NOT_YET_AVAILABLE,
+			classTime,
+			room,
 			isCollaborativeDraft: activeRole === "parent" && state === "draft",
 			repertoireSummary: formatRepertoireSummary(details?.repertoireJson),
 			queuedAt: reg.queuedAt,

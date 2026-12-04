@@ -10,6 +10,7 @@ import {
 } from "../routes/private-runtime.routes.js";
 import { assertRouteSecurityInventory } from "../routes/route-security.js";
 import { PeriodicLeaseReaper } from "../runtime/periodic-lease-reaper.js";
+import type { ScheduleService } from "../scheduling/schedule-service.js";
 import { apiRequestSecurity } from "../security/request-security.js";
 import type { AuthComposition } from "./auth.js";
 import type { CatalogRepertoireComposition } from "./catalog-repertoire.js";
@@ -31,6 +32,7 @@ export interface RuntimeDependencies {
 	commerceProjection: CommerceProjectionComposition;
 	classCheckout: ClassCheckoutComposition;
 	volunteersComms: VolunteersCommsComposition;
+	scheduleService: ScheduleService;
 }
 
 export function bindDomainCacheInvalidators(deps: RuntimeDependencies): void {
@@ -103,6 +105,7 @@ function mountApiRouter(app: Hono, deps: RuntimeDependencies): void {
 		commerceProjection,
 		classCheckout,
 		volunteersComms,
+		scheduleService,
 	} = deps;
 	app.route(
 		"/api",
@@ -140,6 +143,7 @@ function mountApiRouter(app: Hono, deps: RuntimeDependencies): void {
 			checkoutRecoveryService: classCheckout.checkoutRecoveryService,
 			participantProfileService: customerIdentity.participantProfileService,
 			waitlistService: classCheckout.waitlistService,
+			scheduleService,
 			publicOrigin: env.publicOrigin,
 		}),
 	);

@@ -9,6 +9,10 @@ import {
 	buildAdminFestivalCatalogRoutes,
 } from "./admin-org/admin-festival-catalog.routes.js";
 import {
+	ADMIN_FESTIVAL_SCHEDULING_ROUTE_SECURITY,
+	createAdminFestivalSchedulingRoutes,
+} from "./admin-org/admin-festival-scheduling.routes.js";
+import {
 	ADMIN_ORG_CORE_ROUTE_SECURITY,
 	buildAdminOrgCoreRoutes,
 } from "./admin-org/admin-org.routes.js";
@@ -106,6 +110,7 @@ export { buildCommerceGroupRoutes, COMMERCE_GROUP_ROUTE_SECURITY };
 
 export const ORG_ADMIN_GROUP_ROUTE_SECURITY = [
 	...ADMIN_ORG_CORE_ROUTE_SECURITY,
+	...ADMIN_FESTIVAL_SCHEDULING_ROUTE_SECURITY,
 	...IDENTITY_ROUTE_SECURITY,
 	...STAFF_ROUTE_SECURITY,
 	...withRouteSecurity("/organizations/:slug", ORG_INFO_TENANT_ROUTE_SECURITY),
@@ -117,11 +122,20 @@ export function buildOrgAdminGroupRoutes(options: ApiRouterOptions) {
 		authVerifier,
 		customClaimsWriter,
 		accompanistMembershipService,
+		scheduleService,
 	} = options;
 	const repository = organizationService.repository;
 
 	return new Hono<ApiEnv>()
 		.route("/", buildAdminOrgCoreRoutes({ organizationService, authVerifier }))
+		.route(
+			"/",
+			createAdminFestivalSchedulingRoutes({
+				organizationService,
+				authVerifier,
+				scheduleService,
+			}),
+		)
 		.route(
 			"/",
 			buildIdentityRoutes({

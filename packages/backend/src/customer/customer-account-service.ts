@@ -19,6 +19,8 @@ import type { CacheMetrics } from "../lib/bounded-async-cache.js";
 import type { DomainCacheInvalidator } from "../lib/domain-cache-invalidator.js";
 import type { RepertoireRepository } from "../repertoire/repertoire-repository.js";
 import type { OrganizationRepository } from "../repo/organization-repository.js";
+import type { RoomRepository } from "../rooms/room-repository.js";
+import type { ScheduleRepository } from "../scheduling/schedule-repository.js";
 import type { ShopifySecretKeyring } from "../shopify/encryption.js";
 import type { CustomerAccountRepository } from "./customer-account-repository.js";
 import type { ClassRegistrationReader } from "./customer-registration-canonical-mappers.js";
@@ -41,6 +43,8 @@ export interface CustomerAccountServiceOptions
 	extends CustomerOAuthSessionServiceOptions {
 	repertoire?: RepertoireRepository;
 	classRegistrations?: ClassRegistrationReader;
+	scheduleRepository?: ScheduleRepository;
+	roomRepository?: RoomRepository;
 }
 
 /** Thin delegating facade preserving legacy CustomerAccountService API until S14. */
@@ -106,6 +110,8 @@ export class CustomerAccountService {
 			organizations,
 			oauth: this.oauth,
 			classRegistrations: options.classRegistrations,
+			scheduleRepository: options.scheduleRepository,
+			roomRepository: options.roomRepository,
 		});
 	}
 

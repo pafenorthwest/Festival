@@ -1354,6 +1354,67 @@ CREATE TABLE orgs.rooms (
 
 
 --
+-- Name: schedule_assignments; Type: TABLE; Schema: orgs; Owner: -
+--
+
+CREATE TABLE orgs.schedule_assignments (
+    id text NOT NULL,
+    organization_id text NOT NULL,
+    festival_id text NOT NULL,
+    schedule_version_id text NOT NULL,
+    class_registration_id text NOT NULL,
+    room_id text NOT NULL,
+    section_start_at timestamp with time zone NOT NULL,
+    section_start_local text NOT NULL,
+    row_number integer NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT schedule_assignments_row_number_check CHECK ((row_number > 0))
+);
+
+
+--
+-- Name: schedule_draft_rows; Type: TABLE; Schema: orgs; Owner: -
+--
+
+CREATE TABLE orgs.schedule_draft_rows (
+    id text NOT NULL,
+    organization_id text NOT NULL,
+    festival_id text NOT NULL,
+    schedule_version_id text NOT NULL,
+    row_number integer NOT NULL,
+    registration_id text NOT NULL,
+    section_start_raw text NOT NULL,
+    room_raw text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT schedule_draft_rows_row_number_check CHECK ((row_number > 0))
+);
+
+
+--
+-- Name: schedule_versions; Type: TABLE; Schema: orgs; Owner: -
+--
+
+CREATE TABLE orgs.schedule_versions (
+    id text NOT NULL,
+    organization_id text NOT NULL,
+    festival_id text NOT NULL,
+    version_number integer NOT NULL,
+    status text NOT NULL,
+    source_filename text,
+    idempotency_key text,
+    publish_idempotency_key text,
+    created_by_uid text NOT NULL,
+    published_by_uid text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    published_at timestamp with time zone,
+    superseded_at timestamp with time zone,
+    CONSTRAINT schedule_versions_status_check CHECK ((status = ANY (ARRAY['draft'::text, 'published'::text, 'superseded'::text]))),
+    CONSTRAINT schedule_versions_version_number_check CHECK ((version_number > 0))
+);
+
+
+--
 -- Name: schema_migrations; Type: TABLE; Schema: orgs; Owner: -
 --
 
@@ -2541,6 +2602,54 @@ ALTER TABLE ONLY orgs.rooms
 
 
 --
+-- Name: schedule_assignments schedule_assignments_pkey; Type: CONSTRAINT; Schema: orgs; Owner: -
+--
+
+ALTER TABLE ONLY orgs.schedule_assignments
+    ADD CONSTRAINT schedule_assignments_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: schedule_assignments schedule_assignments_version_registration_unique; Type: CONSTRAINT; Schema: orgs; Owner: -
+--
+
+ALTER TABLE ONLY orgs.schedule_assignments
+    ADD CONSTRAINT schedule_assignments_version_registration_unique UNIQUE (schedule_version_id, class_registration_id);
+
+
+--
+-- Name: schedule_draft_rows schedule_draft_rows_pkey; Type: CONSTRAINT; Schema: orgs; Owner: -
+--
+
+ALTER TABLE ONLY orgs.schedule_draft_rows
+    ADD CONSTRAINT schedule_draft_rows_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: schedule_draft_rows schedule_draft_rows_version_row_number_unique; Type: CONSTRAINT; Schema: orgs; Owner: -
+--
+
+ALTER TABLE ONLY orgs.schedule_draft_rows
+    ADD CONSTRAINT schedule_draft_rows_version_row_number_unique UNIQUE (schedule_version_id, row_number);
+
+
+--
+-- Name: schedule_versions schedule_versions_org_festival_version_unique; Type: CONSTRAINT; Schema: orgs; Owner: -
+--
+
+ALTER TABLE ONLY orgs.schedule_versions
+    ADD CONSTRAINT schedule_versions_org_festival_version_unique UNIQUE (organization_id, festival_id, version_number);
+
+
+--
+-- Name: schedule_versions schedule_versions_pkey; Type: CONSTRAINT; Schema: orgs; Owner: -
+--
+
+ALTER TABLE ONLY orgs.schedule_versions
+    ADD CONSTRAINT schedule_versions_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: schema_migrations schema_migrations_pkey; Type: CONSTRAINT; Schema: orgs; Owner: -
 --
 
@@ -3236,6 +3345,55 @@ CREATE INDEX idx_repertoire_review_items_org_status ON orgs.repertoire_review_it
 --
 
 CREATE INDEX idx_repertoire_works_active_title_trgm ON orgs.repertoire_works USING gin (normalized_title public.gin_trgm_ops) WHERE is_active;
+
+
+--
+-- Name: idx_schedule_assignments_org_festival_registration; Type: INDEX; Schema: orgs; Owner: -
+--
+
+CREATE INDEX idx_schedule_assignments_org_festival_registration ON orgs.schedule_assignments USING btree (organization_id, festival_id, class_registration_id);
+
+
+--
+-- Name: idx_schedule_assignments_org_festival_version; Type: INDEX; Schema: orgs; Owner: -
+--
+
+CREATE INDEX idx_schedule_assignments_org_festival_version ON orgs.schedule_assignments USING btree (organization_id, festival_id, schedule_version_id);
+
+
+--
+-- Name: idx_schedule_draft_rows_org_festival_version; Type: INDEX; Schema: orgs; Owner: -
+--
+
+CREATE INDEX idx_schedule_draft_rows_org_festival_version ON orgs.schedule_draft_rows USING btree (organization_id, festival_id, schedule_version_id, row_number);
+
+
+--
+-- Name: idx_schedule_versions_one_published_per_festival; Type: INDEX; Schema: orgs; Owner: -
+--
+
+CREATE UNIQUE INDEX idx_schedule_versions_one_published_per_festival ON orgs.schedule_versions USING btree (organization_id, festival_id) WHERE (status = 'published'::text);
+
+
+--
+-- Name: idx_schedule_versions_org_festival_idempotency; Type: INDEX; Schema: orgs; Owner: -
+--
+
+CREATE UNIQUE INDEX idx_schedule_versions_org_festival_idempotency ON orgs.schedule_versions USING btree (organization_id, festival_id, idempotency_key) WHERE (idempotency_key IS NOT NULL);
+
+
+--
+-- Name: idx_schedule_versions_org_festival_publish_idempotency; Type: INDEX; Schema: orgs; Owner: -
+--
+
+CREATE UNIQUE INDEX idx_schedule_versions_org_festival_publish_idempotency ON orgs.schedule_versions USING btree (organization_id, festival_id, publish_idempotency_key) WHERE (publish_idempotency_key IS NOT NULL);
+
+
+--
+-- Name: idx_schedule_versions_org_festival_status; Type: INDEX; Schema: orgs; Owner: -
+--
+
+CREATE INDEX idx_schedule_versions_org_festival_status ON orgs.schedule_versions USING btree (organization_id, festival_id, status, version_number DESC);
 
 
 --
@@ -5008,6 +5166,86 @@ ALTER TABLE ONLY orgs.rooms
 
 ALTER TABLE ONLY orgs.rooms
     ADD CONSTRAINT rooms_organization_id_fkey FOREIGN KEY (organization_id) REFERENCES orgs.organizations(id) ON DELETE CASCADE;
+
+
+--
+-- Name: schedule_assignments schedule_assignments_class_registration_id_fkey; Type: FK CONSTRAINT; Schema: orgs; Owner: -
+--
+
+ALTER TABLE ONLY orgs.schedule_assignments
+    ADD CONSTRAINT schedule_assignments_class_registration_id_fkey FOREIGN KEY (class_registration_id) REFERENCES orgs.class_registrations(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: schedule_assignments schedule_assignments_festival_id_fkey; Type: FK CONSTRAINT; Schema: orgs; Owner: -
+--
+
+ALTER TABLE ONLY orgs.schedule_assignments
+    ADD CONSTRAINT schedule_assignments_festival_id_fkey FOREIGN KEY (festival_id) REFERENCES orgs.festivals(id) ON DELETE CASCADE;
+
+
+--
+-- Name: schedule_assignments schedule_assignments_organization_id_fkey; Type: FK CONSTRAINT; Schema: orgs; Owner: -
+--
+
+ALTER TABLE ONLY orgs.schedule_assignments
+    ADD CONSTRAINT schedule_assignments_organization_id_fkey FOREIGN KEY (organization_id) REFERENCES orgs.organizations(id) ON DELETE CASCADE;
+
+
+--
+-- Name: schedule_assignments schedule_assignments_room_id_fkey; Type: FK CONSTRAINT; Schema: orgs; Owner: -
+--
+
+ALTER TABLE ONLY orgs.schedule_assignments
+    ADD CONSTRAINT schedule_assignments_room_id_fkey FOREIGN KEY (room_id) REFERENCES orgs.rooms(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: schedule_assignments schedule_assignments_schedule_version_id_fkey; Type: FK CONSTRAINT; Schema: orgs; Owner: -
+--
+
+ALTER TABLE ONLY orgs.schedule_assignments
+    ADD CONSTRAINT schedule_assignments_schedule_version_id_fkey FOREIGN KEY (schedule_version_id) REFERENCES orgs.schedule_versions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: schedule_draft_rows schedule_draft_rows_festival_id_fkey; Type: FK CONSTRAINT; Schema: orgs; Owner: -
+--
+
+ALTER TABLE ONLY orgs.schedule_draft_rows
+    ADD CONSTRAINT schedule_draft_rows_festival_id_fkey FOREIGN KEY (festival_id) REFERENCES orgs.festivals(id) ON DELETE CASCADE;
+
+
+--
+-- Name: schedule_draft_rows schedule_draft_rows_organization_id_fkey; Type: FK CONSTRAINT; Schema: orgs; Owner: -
+--
+
+ALTER TABLE ONLY orgs.schedule_draft_rows
+    ADD CONSTRAINT schedule_draft_rows_organization_id_fkey FOREIGN KEY (organization_id) REFERENCES orgs.organizations(id) ON DELETE CASCADE;
+
+
+--
+-- Name: schedule_draft_rows schedule_draft_rows_schedule_version_id_fkey; Type: FK CONSTRAINT; Schema: orgs; Owner: -
+--
+
+ALTER TABLE ONLY orgs.schedule_draft_rows
+    ADD CONSTRAINT schedule_draft_rows_schedule_version_id_fkey FOREIGN KEY (schedule_version_id) REFERENCES orgs.schedule_versions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: schedule_versions schedule_versions_festival_id_fkey; Type: FK CONSTRAINT; Schema: orgs; Owner: -
+--
+
+ALTER TABLE ONLY orgs.schedule_versions
+    ADD CONSTRAINT schedule_versions_festival_id_fkey FOREIGN KEY (festival_id) REFERENCES orgs.festivals(id) ON DELETE CASCADE;
+
+
+--
+-- Name: schedule_versions schedule_versions_organization_id_fkey; Type: FK CONSTRAINT; Schema: orgs; Owner: -
+--
+
+ALTER TABLE ONLY orgs.schedule_versions
+    ADD CONSTRAINT schedule_versions_organization_id_fkey FOREIGN KEY (organization_id) REFERENCES orgs.organizations(id) ON DELETE CASCADE;
 
 
 --
