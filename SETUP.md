@@ -81,39 +81,25 @@ The checked-in script currently creates:
 - role `festivaladmin`
 - database `festival_sepv2_db`
 
-### 3.2 Create the application schema
+### 3.2 Initialize and migrate the database
 
-The backend creates tables inside `${DB_SCHEMA}`, but it does not create the schema itself. Create the schema before starting the backend.
-
-Example using the default local values in the env files:
-
-```bash
-psql -U festivaladmin -d festival_sepv2_db -c 'CREATE SCHEMA IF NOT EXISTS orgs AUTHORIZATION festivaladmin;'
-```
-
-If you change `DB_SCHEMA`, change the SQL command to use the same schema name.
-
-This alignment is mandatory:
-- `DB_SCHEMA=orgs` means you must create schema `orgs`.
-- `DB_SCHEMA=festival_local` means you must create schema `festival_local`.
-
-Do not rely on `public`. The repository explicitly treats the schema as operator-managed.
-
-### 3.3 Apply table setup and updates
-
-There is not a separate migration script for table changes right now. After the role, database, and schema exist, start the backend:
-
-```bash
-bun run dev:backend
-```
-
-Backend startup creates and updates the tables inside `DB_SCHEMA`. In the current backend flow, `createApp()` calls `repository.ensureReady()`, and `packages/backend/src/repo/postgres-organization-repository.ts` runs the `CREATE TABLE IF NOT EXISTS ...` and `ALTER TABLE ...` setup.
-
-The schema name must match your `.env` exactly:
+After creating the role and database, set the local connection values in
+`.env` as described in section 4. Use the default schema for automatic
+initialization:
 
 ```dotenv
 DB_SCHEMA=orgs
 ```
+
+From the repository root, run the migrations before starting the backend:
+
+```bash
+bun run migrate
+```
+
+On a fresh database, the migration runner loads the same PostgreSQL 17 schema
+snapshot used by Docker and then applies versioned migrations. If you use a
+custom `DB_SCHEMA`, provision its base tables before running migrations.
 
 ## 4. Align the env files
 
