@@ -32,10 +32,14 @@ bun run migrate
 [`scripts/migrate.ts`](../../scripts/migrate.ts) acquires a PostgreSQL advisory
 lock, creates `orgs.schema_migrations` if missing, verifies SHA-256 checksums
 for previously applied files, and applies each pending `.sql` file in its own
-transaction. The snapshot contains the current schema and an empty
-`orgs.schema_migrations` table. Run `bun run migrate` against the bootstrapped
-database before adding application data to apply pending files and populate the
-ledger. Continue using `bun run migrate` to upgrade retained databases.
+transaction.
+
+For a fresh PostgreSQL database with `DB_SCHEMA=orgs`, `bun run migrate`
+loads the snapshot before applying versioned migrations. This also works when
+a failed first run left only an empty `orgs.schema_migrations` table. The role
+must be able to create the schema and install the snapshot's PostgreSQL
+extensions. On an initialized database, including a Docker database with the
+snapshot already loaded, the same command applies pending migrations.
 
 ## PAFE concerto catalog
 
