@@ -107,6 +107,48 @@ The legacy workflow treated group formation, placement, section timing, and stud
 - A new generation never silently replaces the active version. A failed generation has a run report but no schedule version. Store who published which version and when.
 - Publishing and export are staff-authorized operations. Export reads a specific published version, not live mutable configuration or registration state.
 
+### 6.1 Scheduling lock (follow-up)
+
+The scheduling lock tells staff when a festival's scheduling inputs are protected, who is changing them, and when it is safe to start a run. Implement it after the basic scheduling workflow is proven end to end. Staff must first be able to configure inputs, generate a simple draft from confirmed registrations, review it, and publish it. End-to-end verification must cover a failed run and rejection of a stale draft at publication. Continue to use configuration revisions, immutable versions, and publish-time freshness checks in that first release.
+
+#### When the lock takes effect
+
+- Before a festival has a protected schedule, authorized staff can edit scheduling inputs directly while the scheduler is idle. Generating an exploratory draft alone does not lock subsequent editing.
+- While generation, rescheduling, or publication is running, the festival's scheduling inputs are temporarily locked against edits. This applies to the first run as well as later runs.
+- After staff publish a schedule or explicitly select **Lock schedule** on a reviewed draft they intend to use, protect that festival's scheduling inputs against direct edits even while idle. Later changes require **Unlock for changes**. If lock enforcement is enabled for a festival that already has a published schedule, it starts in this protected state.
+- Protect scheduling settings that can change placements, including class target date ranges, timings, room-day windows, and adjudicator assignments. Registration and other source workflows keep their existing permissions. If those workflows change a captured input, flag the affected schedule for review and apply the existing snapshot freshness checks.
+
+#### Permissions and server enforcement
+
+While locked, authorized staff can view the grid, capacity report, run status, version differences, and audit history. They can export the active published version, subject to the existing export rules. When idle, authorized staff may generate or regenerate a draft from the saved inputs and may publish a reviewed, current candidate. The server rejects direct writes to protected inputs, publication of a stale candidate, and operations that conflict with a running job or an active edit session.
+
+**Unlock for changes** requires scheduling edit permission. The server must acquire exclusive permission to edit for that festival and reserve any downstream scheduling operations that must pause for the change. Unlock and job startup must coordinate atomically through the same server-side guard. If a job is busy or any required reservation cannot be acquired, keep the prior state, release any partial reservations, and tell the admin what blocked the unlock. A browser dialog or a disabled button does not enforce the lock.
+
+Only the holder of an active edit session can save protected changes. Each save must verify the session and expected configuration revision. Other admins and jobs cannot write through that session, and requests from an expired or closed session cannot save. Reopening the editor after a revision conflict reloads the current state across the grid, summary, and capacity report.
+
+#### Scheduling Admin Panel and transitions
+
+Show the current state in text beside the festival and relevant schedule version. Show the operation and its progress when busy, and show the edit-session holder, start time, and expiration when open for changes. Give a visible reason for unavailable actions and announce state changes to assistive technology. Reflect server state across browser sessions.
+
+| Current state | Event | Result |
+| --- | --- | --- |
+| **Ready to edit** | Staff start the first or an exploratory generation run | **Scheduling in progress**. On success, failure, or cancellation, return to **Ready to edit** unless staff subsequently protect a reviewed version. |
+| **Ready to edit** | Staff explicitly lock a reviewed draft | **Locked**. |
+| **Ready to edit** | Staff start publication | **Scheduling in progress**. Return to **Ready to edit** on failure or cancellation. Enter **Locked** on success. |
+| **Locked** | An authorized admin requests an unlock and all reservations are acquired | **Open for changes**. If the request is blocked, keep the existing state and show the reason. |
+| **Open for changes** | Holder finishes, cancels, or the session expires | **Locked**. Release reservations and discard unsaved edits. If saved changes affect the protected schedule, also show **Review required**. |
+| **Locked** | Staff start generation, rescheduling, or publication | **Scheduling in progress**. When the operation ends, return to **Locked**. A failed or cancelled operation preserves the active version and any outstanding review status. |
+
+**Review required** is a schedule status, independent of edit-session ownership. Show it as soon as saved inputs affect the protected schedule. Before saving, identify the affected classes and sections where the system can determine them. Keep the current published version active while staff review and, where needed, regenerate a replacement draft. Clear the status when staff confirm a current replacement as the protected working draft for an unpublished festival, or explicitly publish a current replacement when there is already a published version. Record lock, unlock, save, finish, expiration, and publication events with the festival, actor, time, and relevant revision or version.
+
+#### Follow-up acceptance criteria
+
+1. The basic end-to-end workflow succeeds before lock enforcement is introduced. With enforcement enabled, a new festival remains editable while idle and locks during its first run. Protecting a reviewed draft or publishing a version enables the idle lock.
+2. Concurrent unlock and job-start requests cannot both succeed. A blocked unlock identifies the blocker and leaves no partial reservations. Two admins cannot hold the same festival's edit session.
+3. A direct write while locked and a write from a closed or expired session are both rejected server-side. Authorized staff can still inspect the protected schedule and export the active published version.
+4. Finishing, cancelling, and expiring a session all restore the lock. Unsaved edits are discarded. Saved changes retain their audit history and any review status. A rejected stale save refreshes all views of scheduling capacity.
+5. Moving a class's latest finish date before an existing section flags that section for review. A failed regeneration leaves the old published version active. Publishing a reviewed, current replacement clears the review status.
+
 ## 7. JSON and XML export
 
 Both formats must represent the same published version and preserve stable identifiers, exact local date/time with time-zone context, class code, section and placement-group IDs, room and adjudicator IDs, scheduled entry/registration IDs, ensemble links, performer order, performance start/end, pooled oral period, and calculated durations. Include version ID, festival ID, generated/published timestamps, schema version, and a checksum wherever the importer contract permits. Validate that an exported file round-trips to the same canonical schedule before download.
