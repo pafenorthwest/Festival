@@ -75,6 +75,26 @@ function capacityAt(
 const byText = (root: DNode, tag: string, text: string) =>
 	allEls(root).find((el) => el.tag === tag && textOf(el).includes(text));
 
+async function submitDefaultHours(root: DNode) {
+	const dialog = byText(root, "dialog", "") as DNode;
+	Object.assign(dialog, {
+		showModal: () => undefined,
+		close: () => undefined,
+	});
+	(dialog as unknown as { open: boolean }).open = false;
+
+	const edit = byText(root, "button", "Edit festival default hours") as DNode;
+	(edit.props.onClick as (event: unknown) => void)({ currentTarget: edit });
+	await flush();
+
+	const form = allEls(dialog).find((el) => el.tag === "form") as DNode;
+	(form.props.onSubmit as (event: unknown) => void)({
+		preventDefault: () => undefined,
+	});
+	await flush();
+	await flush();
+}
+
 describe("scheduling capacity stale save", () => {
 	it("hands the latest capacity to the page when a save is rejected as stale", async () => {
 		installBrowserStubs("/org/slug/festival/f/admin/scheduling");
@@ -97,23 +117,7 @@ describe("scheduling capacity stale save", () => {
 		);
 		await flush();
 
-		const dialog = byText(root, "dialog", "") as DNode;
-		Object.assign(dialog, {
-			showModal: () => undefined,
-			close: () => undefined,
-		});
-		(dialog as unknown as { open: boolean }).open = false;
-
-		const edit = byText(root, "button", "Edit festival default hours") as DNode;
-		(edit.props.onClick as (event: unknown) => void)({ currentTarget: edit });
-		await flush();
-
-		const form = allEls(dialog).find((el) => el.tag === "form") as DNode;
-		(form.props.onSubmit as (event: unknown) => void)({
-			preventDefault: () => undefined,
-		});
-		await flush();
-		await flush();
+		await submitDefaultHours(root);
 
 		expect(boundaryErrors).toEqual([]);
 		expect(textOf(root)).toContain("Capacity settings changed");
@@ -121,6 +125,46 @@ describe("scheduling capacity stale save", () => {
 		expect(refreshed).toHaveLength(1);
 		expect(refreshed[0]?.revision).toBe(2);
 		expect(refreshed[0]?.config.defaultHours?.startTime).toBe("09:00");
+	});
+
+	it("hands the latest capacity to the page after retrying a failed conflict refresh", async () => {
+		installBrowserStubs("/org/slug/festival/f/admin/scheduling");
+		const stale = capacityAt(1, "08:30");
+		const latest = capacityAt(2, "09:00");
+		let loads = 0;
+		const api = {
+			getCapacity: async () => {
+				loads++;
+				if (loads === 1) return stale;
+				if (loads === 2) throw new Error("Temporary load failure");
+				return latest;
+			},
+			saveCapacity: async () => {
+				throw new ApiError("Capacity settings changed.", 409);
+			},
+		};
+		const refreshed: SchedulingCapacityResponse[] = [];
+		const { root, boundaryErrors } = mountInBoundary(() =>
+			createComponent(FestivalSchedulingCapacityPanel, {
+				api: async () => api,
+				refresh: 0,
+				onRefresh: (data: SchedulingCapacityResponse) => refreshed.push(data),
+			}),
+		);
+		await flush();
+		await submitDefaultHours(root);
+
+		expect(textOf(root)).toContain("Could not load scheduling capacity.");
+		expect(refreshed).toEqual([]);
+
+		const retry = byText(root, "button", "Retry") as DNode;
+		(retry.props.onClick as () => void)();
+		await flush();
+
+		expect(boundaryErrors).toEqual([]);
+		expect(loads).toBe(3);
+		expect(textOf(root)).not.toContain("Could not load scheduling capacity.");
+		expect(refreshed).toEqual([latest]);
 	});
 });
 
