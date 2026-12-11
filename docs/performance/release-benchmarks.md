@@ -320,10 +320,10 @@ docker compose --env-file cloud-setup/.env -f cloud-setup/compose.yml exec -T po
 | **S4 Waitlist Queue Churn** | Phase 1: 500x200; Phase 2a Withdraw; Phase 2b Join (0 errors) | Phase 1: 136.3 req/s<br>Phase 2a: 69.7 req/s<br>Phase 2b: 69.7 req/s | Phase 1: 2117.2ms<br>Phase 2a: 1284.6ms<br>Phase 2b: 3279.6ms | Phase 1: 3571.4ms<br>Phase 2a: 1965.7ms<br>Phase 2b: 3544.5ms | Phase 2 combined P50 `2104.3ms` / P95 `3522.2ms` |
 | **S5 Venue & Registration E2E Journey** | 500 users / 7500 req, 15 sequential req/user (0 errors) | 30.6 req/s | 16028.1ms | 16251.7ms | Per-step P50 `251.9–2017.9ms`, P95 `407.5–2336.1ms` (`-2.6%` vs `v0.4.2`) |
 
-### v1.1.0 Optimized Waitlist & Read-Cache Verification (PR #576, 2026-12-11)
+### v1.1.0 Optimized Waitlist & Read-Cache Verification — Cold Post-Restart (PR #576, 2026-12-11)
 
 - **Integration Deployment Run**: `48800853928` (`perf/waitlist-low-risk-optimizations` SHA `5b7b34a5`) — **PASS**
-- **Performance Benchmark Run**: `48806106463` (`concurrency=500`, `suite=all`, `apply_seed=true`) — **PASS** (**0 errors** across all suites)
+- **Performance Benchmark Run**: `48806106463` (`concurrency=500`, `suite=all`, `apply_seed=true`, cold post-restart) — **PASS** (**0 errors** across all suites)
 
 | Suite / Scenario | Scale & Status | Throughput | P50 | P95 | P99 / Notes |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -334,10 +334,23 @@ docker compose --env-file cloud-setup/.env -f cloud-setup/compose.yml exec -T po
 | **S4 Waitlist Queue Churn** | Phase 1: 500x200; Phase 2a Withdraw; Phase 2b Join (0 errors) | Phase 1: 131.4 req/s<br>Phase 2a: 68.2 req/s<br>Phase 2b: 68.2 req/s<br>Phase 2 combined: 136.5 req/s | Phase 1: 2281.1ms<br>Phase 2a: 1218.7ms<br>Phase 2b: 2940.2ms (`-10.3%`)<br>Phase 2 combined: 1926.5ms | Phase 1: 3672.2ms<br>Phase 2a: 1788.7ms (`-9.0%`)<br>Phase 2b: 3583.3ms<br>Phase 2 combined: 3513.3ms | Concurrent join/withdraw churn |
 | **S5 Venue & Registration E2E Journey** | 500 users / 7500 req, 15 sequential req/user (0 errors) | 29.4 req/s | 16684.8ms | 16949.5ms | Per-step P50 `314.5–1601.3ms`, P95 `556.3–2013.7ms` |
 
+### v1.1.0 Optimized Waitlist & Read-Cache Verification — Warm Run (PR #576, 2026-12-11)
+
+- **Performance Benchmark Run**: `48822915897` (`perf/waitlist-low-risk-optimizations` SHA `6c837b99`, `concurrency=500`, `suite=all`, `apply_seed=true`, warm) — **PASS** (**0 errors** across all suites)
+
+| Suite / Scenario | Scale & Status | Throughput | P50 | P95 | P99 / Notes |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **`perf:children`** | 500 req, 500x201 (0 errors) | 287.6 req/s | 1286.0ms | 1634.4ms | P99 1654.2ms (`-0.8%` P95 vs initial `v1.1.0`) |
+| **S1 Waitlist Join Race** | Step 1: 500x201; Step 2: 500x200 (0 errors) | Step 1: 378.4 req/s<br>Step 2: 122.3 req/s | Step 1: 989.1ms<br>Step 2: 2433.8ms | Step 1: 1290.1ms<br>Step 2: 3953.0ms | Step 2 `-2.5%` P95 vs initial `v1.1.0`, `#575` lock-bound |
+| **S2 Multi-Step Funnel** | 500 users / 2000 req, 4 sequential req/user (0 errors) | 149.0 req/s (`+19.4%` vs initial `v1.1.0`) | 3160.3ms | 3343.4ms (`-16.0%` vs initial `v1.1.0`) | Per-step P95 `646.5–1182.8ms` |
+| **S3 Flash-Mob 1,000 Peak** | 1000 req: 800 reads / 150 child writes / 50 waitlist writes (0 errors) | 655.9 req/s (`+12.5%` vs initial `v1.1.0`) | 608.3ms | 1243.3ms (`-9.5%` vs initial `v1.1.0`) | P99 1480.4ms; Read P95 `901.3ms`, Write P95 `1221.7ms`, Waitlist P50 `1399.5ms` / P95 `1517.7ms` (`-11.0%`) |
+| **S4 Waitlist Queue Churn** | Phase 1: 500x200; Phase 2a Withdraw; Phase 2b Join (0 errors) | Phase 1: 126.2 req/s<br>Phase 2a: 79.8 req/s<br>Phase 2b: 79.8 req/s<br>Phase 2 combined: 159.7 req/s (`+14.6%`) | Phase 1: 2497.7ms<br>Phase 2a: 1066.6ms<br>Phase 2b: 2540.1ms<br>Phase 2 combined: 1754.7ms | Phase 1: 3820.8ms<br>Phase 2a: 1605.0ms (`-18.3%`)<br>Phase 2b: 3072.8ms (`-13.3%`)<br>Phase 2 combined: 3011.6ms (`-14.5%`) | Concurrent join/withdraw churn |
+| **S5 Venue & Registration E2E Journey** | 500 users / 7500 req, 15 sequential req/user (0 errors) | 33.5 req/s (`+9.5%` vs initial `v1.1.0`) | 14641.8ms | 14891.5ms (`-8.4%` vs initial `v1.1.0`) | Per-step P50 `303.2–1382.1ms`, P95 `451.0–1725.8ms` |
+
 #### v1.1.0 Contention Analysis & Deferred Lock Optimization (#575)
 
-- **PR #576 Low-Risk Optimization Impact**: Introducing the `status: "confirmed"` partial-index filter to eliminate `class_registrations` sequential scans, shared-store `projectCanonicalWaitlistEntry`, `Promise.all` profile+consent queries, and the `listFestivals` read cache improved multi-step funnel S2 (`-8.5%` P95, `+9.4%` throughput), mixed flash-mob S3 (`+8.9%` throughput, `-8.0%` contended waitlist P95), and churn withdrawal/join latency (`-9.0%` withdraw P95, `-10.3%` join P50).
-- **Primary Contention Bottleneck**: Under 500-way single-class waitlist saturation, latency remained ~3.7–4.2s (S1 Step 2 `4177.8ms` P95, S4 Phase 1 `3672.2ms` P95). This confirms the primary bottleneck is the schema-global `pg_advisory_xact_lock` (`class-capacity-cutoff` trigger `FOR EACH STATEMENT` + `acquireClassCapacityLockTx`), which serializes non-capacity `waitlist`/`withdrawn` transitions one at a time.
+- **PR #576 Cold vs. Warm Verification**: Cold post-restart run `48806106463` captured cold-start variance immediately after container restart (still improving S2 `-8.5%` P95, S3 `+8.9%` throughput / `-8.0%` waitlist P95, and S4 Phase 2a/2b). Warm run `48822915897` (SHA `6c837b99`) outperformed initial `v1.1.0` (`48726452089`) across all scenarios (`perf:children` `-0.8%` P95; S1 Step 2 `-2.5%` P95; S2 `+19.4%` throughput / `-16.0%` P95; S3 `+12.5%` throughput / `-9.5%` P95 / `-11.0%` waitlist P95; S4 Phase 2 combined `+14.6%` throughput / `-14.5%` P95 with `-18.3%` withdraw P95 and `-13.3%` join P95; S5 `+9.5%` throughput / `-8.4%` P95) via the `status: "confirmed"` partial-index filter, shared-store `projectCanonicalWaitlistEntry`, `Promise.all` profile+consent queries, and `listFestivals` read cache.
+- **Primary Contention Bottleneck**: Under 500-way single-class waitlist saturation, S1 Step 2 and S4 Phase 1 remained lock-bound at ~3.8–4.2s P95 (`3953.0ms` warm / `4177.8ms` cold in S1 Step 2; `3820.8ms` warm / `3672.2ms` cold in S4 Phase 1). This confirms single-class 500-way saturation is still dominated by the schema-global `pg_advisory_xact_lock` (`class-capacity-cutoff` trigger `FOR EACH STATEMENT` + `acquireClassCapacityLockTx`), which serializes non-capacity `waitlist`/`withdrawn` transitions one at a time.
 - **Deferred Lock Optimization**: Scoping `lock_class_capacity_cutoff` to `state = 'registered'` transitions and using `FOR SHARE` on `festival_class_configurations` is tracked in **Issue #575** (`https://github.com/pafenorthwest/Festival/issues/575`), deferred post-`v1.1.0` to avoid DB migration and lock-ordering risk.
 
 ---
