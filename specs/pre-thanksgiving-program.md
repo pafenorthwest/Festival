@@ -52,7 +52,7 @@ Reconciling [Phase1-Account-Memberships.md](./Phase1-Account-Memberships.md), [P
 
 ### 1B.2 Stateless Session Handoff & Context-Hygiene Protocol (`goals/` + `tasks/` + `.agents/skills/festival-session/SKILL.md`)
 Every Antigravity session follows 4 strict context-management commitments plus the repo's SDD contract:
-- **Context Commitments**: (1) **1 Packet (`S01`–`S14`) = 1 Fresh Conversation** using Git as durable memory once `S00` merges; (2) **Thin Coordinator + Subagent Delegation** so main chat never ingests giant files or raw logs; (3) **Progressive Disclosure** by placing the SDD/DDD runbook in `.agents/skills/festival-session/SKILL.md` while leaving [AGENTS.md](../AGENTS.md) lean and untouched; and (4) **`/compact` & `@` Mentions** as mid-session safety valves.
+- **Context Commitments**: (1) **1 Packet (`S01`–`S15`) = 1 Fresh Conversation** using Git as durable memory once `S00` merges; (2) **Thin Coordinator + Subagent Delegation** so main chat never ingests giant files or raw logs; (3) **Progressive Disclosure** by placing the SDD/DDD runbook in `.agents/skills/festival-session/SKILL.md` while leaving [AGENTS.md](../AGENTS.md) lean and untouched; and (4) **`/compact` & `@` Mentions** as mid-session safety valves.
 1. **Preflight (<60s)**: Activate `festival-session` skill; read `specs/pre-thanksgiving-program.md` (ledger) + [bounded-contexts-2026.md](./bounded-contexts-2026.md) + packet `goals/<slug>/goals.v0.md` (`State: locked`, `[G1..GN]` criteria) + `tasks/<slug>/spec.md` (`In scope` owned files, `Out of scope` locked files, exact `pwsh` verification commands).
 2. **Isolated Branch / Worktree**: Create branch `refactor/<slug>` (or `feat/<slug>` / `fix/<slug>`). Touch **only** paths listed under `In scope` so parallel sessions merge with `exit=0`. Never stage or delete unrelated `goals/` or `tasks/` directories.
 3. **Red-Green Implementation & Unified Gate**: Write/update deterministic tests first; implement (`<=500`L file, `<=250`L class, `<=60`L fn); pass full gate (`bun run verify:toolchain`, `bun run format:check`, `bun run lint`, `bun run build`, `bun run --cwd packages/frontend check:types`, `bun run test` with `POSTGRES_INTEGRATION_URL`, `bun run check:sql`).
@@ -63,7 +63,7 @@ Every Antigravity session follows 4 strict context-management commitments plus t
    - `/teamwork`: For Wave 3 (`S09`–`S13`), dispatching parallel subagents across disjoint bounded contexts simultaneously.
    - `/compact`: Mid-session if test logs grow context window.
 
-### 1B.3 Master 15-Session Packet Matrix (`S00`–`S14`, Pre-Thanksgiving Stateless Ledger)
+### 1B.3 Master 16-Session Packet Matrix (`S00`–`S15`, Pre-Thanksgiving Stateless Ledger)
 
 | ID | Packet Slug | Status | Wave / Dates | Bounded Context | Owned Paths (Disjoint Lock) | Depends On | Parallel Group | Deliverable / Exit Gate |
 |---|---|---|---|---|---|---|---|---|
@@ -82,6 +82,7 @@ Every Antigravity session follows 4 strict context-management commitments plus t
 | **`S12`** | `s12-common-schemas-and-typed-hono-rpc` | `READY` | Wave 3 (`Nov 19–22`) | `@festival/common` & API RPC | `packages/common/src/**`, `route-security.ts`, route builders, `packages/frontend/src/lib/api/**` (splitting `api.ts` `2,783`L) | `S09`–`S11` *(or incrementally per domain)* | **Group W3 / W3+** | **Track 6**: `valibot`/`zod` schemas in `common`, typed `hc<AppType>` domain clients, declarative route-security metadata. |
 | **`S13`** | `s13-frontend-route-scoped-contexts` | `READY` | Wave 3 (`Nov 18–22`) | Frontend UI / State | `packages/frontend/src/app/**`, `lib/routes.ts`, `VolunteerRolesPage.tsx`, `MusicReviewModal.tsx`, `useFestivalRegistrationPage.ts` | `S04` *(disjoint from backend `S09`–`S11`)* | **Group W3 (5x Parallel Worktrees)** | **Track 7**: `createFestivalAppState` (`589`L) + `Actions` (`755`L) split into route-scoped SolidJS contexts; `@solidjs/router` unified. |
 | **`S14`** | `s14-release-v0-4-0-freeze-and-cutover` | `READY` | Wave 4 (`Nov 23–25`) | Release `v0.4.0` Cutover | `app.ts` final DI cleanup, 5 `package.json` (`0.4.0`), `CHANGELOG.md`, `release` PR, tag `v0.4.0`, live prod deploy & smoke | `S05`, `S09`–`S13` (**Nov 23 Freeze**) | Milestone Gate | **Release `v0.4.0` live in production before Thanksgiving**; 500-parent benchmark + live E2E smoke green. |
+| **`S15`** | `s15-solo-concerto-waitlist-prerequisite` | `READY` | Post-v0.4.0 (Dec Hardening) | Class Checkout & Waitlist | `packages/common/src/purchase-eligibility.ts`, `packages/backend/src/domains/class-checkout/**`, `packages/frontend/src/pages/**`, `specs/festival_registration_ui_spec.md` | `S14` | Serial | Solo waitlist unlocks Concerto waitlist (open & full), waitlist prerequisite & promotion guards, Ensemble isolation tests |
 
 ---
 

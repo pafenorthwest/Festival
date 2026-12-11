@@ -1,7 +1,7 @@
 ---
 name: festival-session
 description: >-
-  Executes, reviews, and hands off stateless multi-session SDD packets (s00–s14)
+  Executes, reviews, and hands off stateless multi-session SDD packets (s00–s15)
   defined in specs/pre-thanksgiving-program.md. Activate this skill whenever
   starting, implementing, validating, reviewing, or handing off a packet in
   specs/pre-thanksgiving-program.md.
@@ -9,11 +9,11 @@ description: >-
 
 # Festival Multi-Session Packet Runbook
 
-Execute pre-Thanksgiving program packets (`s00`–`s14`) deterministically with bounded context windows, strict scope isolation, and native Windows PowerShell (`pwsh`) tooling.
+Execute pre-Thanksgiving program packets (`s00`–`s15`) deterministically with bounded context windows, strict scope isolation, and native Windows PowerShell (`pwsh`) tooling.
 
 ## Context-Hygiene Rules
 
-- **1 Packet = 1 Fresh Conversation**: Execute a single packet (`s00`–`s14`) per conversation. End the session cleanly after Step 4 handoff so downstream packets start with zero context carryover.
+- **1 Packet = 1 Fresh Conversation**: Execute a single packet (`s00`–`s15`) per conversation. End the session cleanly after Step 4 handoff so downstream packets start with zero context carryover.
 - **Thin Coordinator + Subagents**: Keep the root conversation strictly as an orchestrator. Delegate codebase scans, scoped edits, verification commands, diff reviews, and git operations to bounded single-purpose subagents.
 - **`AGENTS.md` Untouched**: Never edit `AGENTS.md`. Workflow mechanics live in this on-demand skill to avoid permanent prompt bloat.
 - **`/compact` & `@` Safety Valves**: Recommend `/compact` if multi-round debugging expands context mid-packet. Read targeted line ranges (`StartLine`/`EndLine`) and reference exact `@` file paths instead of dumping full files or unconstrained logs.
