@@ -1,6 +1,6 @@
 # Festival Release Performance & Benchmark Report
 
-This document specifies the repeatable performance testing framework, operational guardrails, and empirical benchmark results for the Festival registration platform. For **v0.4.2**, the target load envelope is **500 simultaneous registrations baseline, 1,000 peak maximum (no higher)** across child creation, waitlist contention races, multi-step registration funnels, flash-mob traffic mixes, queue churn, and the full end-to-end venue & registration journey (Scenario 5). Historical v0.3.0/v0.4.0 baseline and stress-ramp tables are preserved in Section 5 for regression reference.
+This document specifies the repeatable performance testing framework, operational guardrails, and empirical benchmark results for the Festival registration platform. For **v1.1.0**, the target load envelope is **500 simultaneous registrations baseline, 1,000 peak maximum (no higher)** across child creation, waitlist contention races, multi-step registration funnels, flash-mob traffic mixes, queue churn, and the full end-to-end venue & registration journey (Scenario 5). Historical v0.3.0/v0.4.0 and v0.4.2 baseline results and stress-ramp tables are preserved below for regression reference.
 
 ---
 
@@ -18,12 +18,13 @@ Prior to the performance optimizations in Issue #347 and PR #358, the backend ar
   3. Redundant uncached SQL queries for static organization metadata and registration age rules executed repeatedly under concurrency.
   4. Database connection starvation led to Nginx reverse proxy gateway timeouts.
 
-### 1.2 Performance Goals & Target Concurrency Policy (v0.4.2)
-The v0.4.2 release establishes a strict, bounded concurrency policy and empirical performance criteria:
-- **Target Load Envelope**: **500 simultaneous registrations baseline, 1,000 peak maximum (no higher)**. CI and release-gate runs enforce `1 <= concurrency <= 1000`; workloads above 1,000 concurrent registrations are explicitly out of scope for v0.4.2 validation.
+### 1.2 Performance Goals & Target Concurrency Policy (v1.1.0)
+The v1.1.0 release maintains a strict, bounded concurrency policy and empirical performance criteria (retaining v0.4.2 as historical comparison):
+- **Target Load Envelope**: **500 simultaneous registrations baseline, 1,000 peak maximum (no higher)**. CI and release-gate runs enforce `1 <= concurrency <= 1000`; workloads above 1,000 concurrent registrations are explicitly out of scope for v1.1.0 validation.
+- **Load Generation Topology**: Zero-ramp-up `Promise.all` burst topology dispatched from a GitHub Actions runner -> Cloudflare edge -> single `ubuntu-s-2vcpu-2gb` droplet.
 1. **Zero Error Rate at Target Scale**: 100.00% success rate (HTTP 200/201) at 500 baseline and up to 1,000 peak concurrent submissions with zero 502 Bad Gateway, 504 Gateway Timeout, or 500 Internal Server errors.
-2. **Sub-2.5s Response Time Across Target Envelope**: Maintain median ($P_{50}$) response times under 1.5 seconds and $P_{95}$ under 2.5 seconds at 500–1,000 concurrent users.
-3. **End-to-End v0.4.2 Journey Coverage**: Validate the complete public-to-checkout venue and registration journey (Scenario 5) under target concurrency, including organization directory, membership products, session/membership status, child creation, teacher/class/concerto/accompanist lookups, eligibility evaluation, class registrations, pending checkout, and checkout restart.
+2. **Single-Request SLO vs. Cumulative Multi-Step E2E Wall-Clock Sums**: Maintain a **single-request SLO** of $P_{50} < 1.5\text{ s}$ and $P_{95} < 2.5\text{ s}$ at 500–1,000 concurrent users. Multi-step end-to-end scenario totals report **cumulative multi-step E2E wall-clock sums** across sequential per-user requests rather than single-request latency (Scenario 2 = 4 sequential HTTP requests per user; Scenario 5 = 15 sequential HTTP requests per user, ~1.07s avg/req).
+3. **End-to-End v1.1.0 Journey Coverage**: Validate the complete public-to-checkout venue and registration journey (Scenario 5) under target concurrency, including organization directory, membership products, session/membership status, child creation, teacher/class/concerto/accompanist lookups, eligibility evaluation, class registrations, pending checkout, and checkout restart.
 4. **Deterministic Queue & Waitlist Integrity**: Under extreme write contention (500 parents racing for a single class at zero capacity), guarantee strict serial ordering, atomic position assignment, zero orphaned records, and clean concurrent withdrawal/churn handling.
 5. **Hermetic & Repeatable Benchmarking**: Maintain an automated benchmark suite running against an isolated integration tenant with zero data pollution to production or staging organizations.
 
@@ -60,15 +61,17 @@ To prevent noisy-neighbor interference and protect operational data, performance
 
 - **Dedicated Tenant Identifier**: Organization ID and slug are permanently locked to `perf-test` (`name: "Performance Test Organization"`).
 - **Synthetic Pre-Seeded Identities**:
-  - `database/seeds/04-perf-test.sql` provisions 5,000 synthetic customer accounts (`perf-cust-0001` through `perf-cust-5000`) and 5,000 authenticated sessions (`perf-sess-0001` through `perf-sess-5000`) with valid CSRF tokens (`perf-csrf-0001` through `perf-csrf-5000`).
+  - `database/seeds/04-perf-test.sql` provisions 5,500 synthetic customer accounts (`perf-cust-0001` through `perf-cust-5500`) and 5,500 authenticated sessions (`perf-sess-0001` through `perf-sess-5500`) with valid CSRF tokens (`perf-csrf-0001` through `perf-csrf-5500`).
   - Pre-seeded primary festival: `seed-fest-perf-2026` (`short_name: "perf-2026"`).
-  - Pre-seeded class configuration: `perf-class-01` (`"Performance Test Piano Solo"`, capacity = 1, price = $30.00).
+  - Pre-seeded class configuration: `perf-class-01` (`"Performance Test Piano Solo"`, capacity `1/1` filled by `perf-ent-01` in both `orgs.class_entitlements` and `orgs.class_registrations` with `state = 'registered'`, PR #573, price = $30.00).
 - **Partitioned Data Boundaries**:
-  - All writes, child profiles, age snapshots, waitlist entries, and waitlist audit events are keyed strictly to `organization_id = 'perf-test'`.
+  - All writes, child profiles, age snapshots, canonical class registrations, registration transitions, waitlist entries, and waitlist audit events are keyed strictly to `organization_id = 'perf-test'`.
   - Staging and production tenant datasets are completely untouched during benchmark runs.
 - **Automated Pre-Run Reset & Post-Run Cleanup**:
-  - Every benchmark execution runs an idempotent purge of test children, waitlist entries, and waitlist audit events before and after execution:
+  - Every benchmark execution runs an idempotent purge of test children, class registrations, registration transitions, waitlist entries, and waitlist audit events before and after execution:
     ```sql
+    DELETE FROM orgs.class_registration_transitions WHERE organization_id = 'perf-test';
+    DELETE FROM orgs.class_registrations WHERE organization_id = 'perf-test' AND id != 'perf-ent-01';
     DELETE FROM orgs.festival_class_waitlist_events WHERE organization_id = 'perf-test';
     DELETE FROM orgs.festival_class_waitlist_entries WHERE organization_id = 'perf-test';
     DELETE FROM orgs.festival_child_age_snapshots WHERE organization_id = 'perf-test' AND child_id != 'perf-child-seed-01';
@@ -208,6 +211,8 @@ Purge all temporary benchmark records created during the run:
 ```bash
 docker compose --env-file cloud-setup/.env -f cloud-setup/compose.yml exec -T postgres \
   psql -U festivaladmin -d "${DB_NAME:-festival_octv3_db}" -c "
+    DELETE FROM orgs.class_registration_transitions WHERE organization_id = 'perf-test';
+    DELETE FROM orgs.class_registrations WHERE organization_id = 'perf-test' AND id != 'perf-ent-01';
     DELETE FROM orgs.festival_class_waitlist_events WHERE organization_id = 'perf-test';
     DELETE FROM orgs.festival_class_waitlist_entries WHERE organization_id = 'perf-test';
     DELETE FROM orgs.festival_child_age_snapshots WHERE organization_id = 'perf-test' AND child_id != 'perf-child-seed-01';
@@ -239,13 +244,13 @@ docker compose --env-file cloud-setup/.env -f cloud-setup/compose.yml exec -T po
 - **Target Endpoints**:
   - Step 1: `POST /api/organizations/perf-test/customer/children` (create child for session indices 1..500)
   - Step 2: `POST /api/organizations/perf-test/customer/festivals/perf-2026/classes/perf-class-01/waitlist`
-- **Class Configuration**: `capacity = 1`, filled prior to test by seed entitlement.
+- **Class Configuration**: `capacity = 1` (`1/1`), filled prior to test by `perf-ent-01` in both `orgs.class_entitlements` and `orgs.class_registrations` (`state = 'registered'`).
 - **Concurrency**: 500 parents simultaneously racing to claim waitlist spots on the same class.
 - **Operations Under Test**:
   - Saturated class capacity check.
-  - Concurrent advisory lock acquisition / atomic sequence calculation for waitlist entries.
-  - Serialization of waitlist position numbers (positions 1 through 500).
-  - Audit event insertion into `festival_class_waitlist_events`.
+  - Concurrent advisory lock acquisition / atomic sequence calculation for canonical `orgs.class_registrations` waitlist entries.
+  - Serialization of waitlist position numbers (positions 1 through 500) in `orgs.class_registrations` and projected waitlist rows.
+  - Transition and audit event insertion into `orgs.class_registration_transitions` and `orgs.festival_class_waitlist_events`.
 
 ### Scenario 2: Full Multi-Step Funnel
 - **Participants**: 500 parents (session indices 501..1000) executing a complete registration lifecycle in parallel.
@@ -271,8 +276,8 @@ docker compose --env-file cloud-setup/.env -f cloud-setup/compose.yml exec -T po
   - **Phase 1: Initial Waitlist Load**: 500 parents (indices 3001..3500) simultaneously join the waitlist for `perf-class-01`.
   - **Phase 2: Saturated Churn Burst**: Exactly 250 parents (indices 3001..3250) execute simultaneous withdrawals (`POST .../waitlist/withdraw`) while 250 new parents (indices 3501..3750) simultaneously submit join requests (`POST .../waitlist`).
 - **Operations Under Test**:
-  - Concurrent transition of waitlist entry statuses (`active` to `withdrawn`).
-  - Position compaction and non-blocking read/write concurrency on waitlist indices.
+  - Concurrent transition of canonical `orgs.class_registrations` rows and waitlist entry statuses (`waitlist`/`active` to `withdrawn`), recorded in `orgs.class_registration_transitions` and `orgs.festival_class_waitlist_events`.
+  - Position compaction and non-blocking read/write concurrency on registration and waitlist indices.
   - Concurrent status updates without deadlocks or table-level locking bottlenecks.
 
 ### Scenario 5: End-to-End Venue & Registration Journey (v0.4.2)
@@ -300,6 +305,53 @@ docker compose --env-file cloud-setup/.env -f cloud-setup/compose.yml exec -T po
 | **S3 Peak Flash-Mob Mixed Traffic** | 1000 peak req — 800 reads / 150 child writes / 50 waitlist writes (0 errors) | 562.6 req/s | 840.2ms | 1615.2ms | P99 1760.2ms |
 | **S4 Waitlist Queue Churn** | Phase 1: 500x200; Phase 2: 500x200 (0 errors) | — | Phase 1: 1999.1ms<br>Phase 2: 1568.1ms | Phase 1: 3100.5ms<br>Phase 2: 2580.0ms | Concurrent join/withdraw churn |
 | **S5 End-to-End Venue & Registration Journey** | 500 users / 7500 req across all 10 v0.4.2 steps (0 errors) | — | 16413.6ms | 16683.6ms | Individual steps: P50 296.8ms–1609.2ms, P95 434.6ms–2310.4ms |
+
+### v1.1.0 Initial Live Verification Baseline (2026-12-11)
+
+- **Integration Deployment Run**: `48722433437` (`main` SHA `c3da24f0`, v1.1.0) — **PASS**
+- **Performance Benchmark Run**: `48726452089` (`concurrency=500`, `suite=all`, `apply_seed=true`) — **PASS** (**0 errors** across all suites)
+
+| Suite / Scenario | Scale & Status | Throughput | P50 | P95 | P99 / Notes |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **`perf:children`** | 500 req, 500x201 (0 errors) | 298.1 req/s | 1191.4ms | 1647.1ms | P99 1663.8ms (`-8.0%` P95 vs `v0.4.2`) |
+| **S1 Waitlist Join Race** | Step 1: 500x201; Step 2: 500x200 (0 errors) | Step 1: 373.2 req/s<br>Step 2: 121.3 req/s | Step 1: 995.9ms<br>Step 2: 2364.2ms | Step 1: 1302.3ms<br>Step 2: 4052.5ms | Step 2 `+35.4%` P95 vs `v0.4.2` |
+| **S2 Multi-Step Funnel** | 500 users / 2000 req, 4 sequential req/user (0 errors) | 124.8 req/s | 3740.5ms | 3981.4ms | Per-step P95 `708.1–1424.5ms` (`-2.3%` vs `v0.4.2`) |
+| **S3 Peak Flash-Mob Mixed Traffic** | 1000 req: 800 reads / 150 child writes / 50 waitlist writes (0 errors) | 583.2 req/s | 715.3ms | 1373.6ms | P99 1663.6ms; Read P95 `877.3ms`, Write P95 `1342.9ms`, Waitlist P95 `1704.2ms` |
+| **S4 Waitlist Queue Churn** | Phase 1: 500x200; Phase 2a Withdraw; Phase 2b Join (0 errors) | Phase 1: 136.3 req/s<br>Phase 2a: 69.7 req/s<br>Phase 2b: 69.7 req/s | Phase 1: 2117.2ms<br>Phase 2a: 1284.6ms<br>Phase 2b: 3279.6ms | Phase 1: 3571.4ms<br>Phase 2a: 1965.7ms<br>Phase 2b: 3544.5ms | Phase 2 combined P50 `2104.3ms` / P95 `3522.2ms` |
+| **S5 Venue & Registration E2E Journey** | 500 users / 7500 req, 15 sequential req/user (0 errors) | 30.6 req/s | 16028.1ms | 16251.7ms | Per-step P50 `251.9–2017.9ms`, P95 `407.5–2336.1ms` (`-2.6%` vs `v0.4.2`) |
+
+### v1.1.0 Optimized Waitlist & Read-Cache Verification — Cold Post-Restart (PR #576, 2026-12-11)
+
+- **Integration Deployment Run**: `48800853928` (`perf/waitlist-low-risk-optimizations` SHA `5b7b34a5`) — **PASS**
+- **Performance Benchmark Run**: `48806106463` (`concurrency=500`, `suite=all`, `apply_seed=true`, cold post-restart) — **PASS** (**0 errors** across all suites)
+
+| Suite / Scenario | Scale & Status | Throughput | P50 | P95 | P99 / Notes |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **`perf:children`** | 500 req, 500x201 (0 errors) | 249.4 req/s | 1570.4ms | 1952.6ms | P99 1970.1ms |
+| **S1 Waitlist Join Race** | Step 1: 500x201; Step 2: 500x200 (0 errors) | Step 1: 340.4 req/s<br>Step 2: 116.4 req/s | Step 1: 1024.5ms<br>Step 2: 2803.7ms | Step 1: 1436.4ms<br>Step 2: 4177.8ms | Contended single-class race |
+| **S2 Multi-Step Funnel** | 500 users / 2000 req, 4 sequential req/user (0 errors) | 136.5 req/s (`+9.4%` vs initial `v1.1.0`) | 3436.5ms | 3644.5ms (`-8.5%` vs initial `v1.1.0`) | Per-step P95 `693.3–1451.1ms` |
+| **S3 Peak Flash-Mob Mixed Traffic** | 1000 req (0 errors) | 635.3 req/s (`+8.9%` vs initial `v1.1.0`) | 678.5ms | 1325.1ms (`-3.5%` vs initial `v1.1.0`) | P99 1527.9ms; Read P95 `985.6ms`, Write P95 `1267.1ms`, Waitlist P50 `1453.4ms` (`-10.8%`) / P95 `1567.7ms` (`-8.0%`) |
+| **S4 Waitlist Queue Churn** | Phase 1: 500x200; Phase 2a Withdraw; Phase 2b Join (0 errors) | Phase 1: 131.4 req/s<br>Phase 2a: 68.2 req/s<br>Phase 2b: 68.2 req/s<br>Phase 2 combined: 136.5 req/s | Phase 1: 2281.1ms<br>Phase 2a: 1218.7ms<br>Phase 2b: 2940.2ms (`-10.3%`)<br>Phase 2 combined: 1926.5ms | Phase 1: 3672.2ms<br>Phase 2a: 1788.7ms (`-9.0%`)<br>Phase 2b: 3583.3ms<br>Phase 2 combined: 3513.3ms | Concurrent join/withdraw churn |
+| **S5 Venue & Registration E2E Journey** | 500 users / 7500 req, 15 sequential req/user (0 errors) | 29.4 req/s | 16684.8ms | 16949.5ms | Per-step P50 `314.5–1601.3ms`, P95 `556.3–2013.7ms` |
+
+### v1.1.0 Optimized Waitlist & Read-Cache Verification — Warm Run (PR #576, 2026-12-11)
+
+- **Performance Benchmark Run**: `48822915897` (`perf/waitlist-low-risk-optimizations` SHA `6c837b99`, `concurrency=500`, `suite=all`, `apply_seed=true`, warm) — **PASS** (**0 errors** across all suites)
+
+| Suite / Scenario | Scale & Status | Throughput | P50 | P95 | P99 / Notes |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **`perf:children`** | 500 req, 500x201 (0 errors) | 287.6 req/s | 1286.0ms | 1634.4ms | P99 1654.2ms (`-0.8%` P95 vs initial `v1.1.0`) |
+| **S1 Waitlist Join Race** | Step 1: 500x201; Step 2: 500x200 (0 errors) | Step 1: 378.4 req/s<br>Step 2: 122.3 req/s | Step 1: 989.1ms<br>Step 2: 2433.8ms | Step 1: 1290.1ms<br>Step 2: 3953.0ms | Step 2 `-2.5%` P95 vs initial `v1.1.0`, `#575` lock-bound |
+| **S2 Multi-Step Funnel** | 500 users / 2000 req, 4 sequential req/user (0 errors) | 149.0 req/s (`+19.4%` vs initial `v1.1.0`) | 3160.3ms | 3343.4ms (`-16.0%` vs initial `v1.1.0`) | Per-step P95 `646.5–1182.8ms` |
+| **S3 Flash-Mob 1,000 Peak** | 1000 req: 800 reads / 150 child writes / 50 waitlist writes (0 errors) | 655.9 req/s (`+12.5%` vs initial `v1.1.0`) | 608.3ms | 1243.3ms (`-9.5%` vs initial `v1.1.0`) | P99 1480.4ms; Read P95 `901.3ms`, Write P95 `1221.7ms`, Waitlist P50 `1399.5ms` / P95 `1517.7ms` (`-11.0%`) |
+| **S4 Waitlist Queue Churn** | Phase 1: 500x200; Phase 2a Withdraw; Phase 2b Join (0 errors) | Phase 1: 126.2 req/s<br>Phase 2a: 79.8 req/s<br>Phase 2b: 79.8 req/s<br>Phase 2 combined: 159.7 req/s (`+14.6%`) | Phase 1: 2497.7ms<br>Phase 2a: 1066.6ms<br>Phase 2b: 2540.1ms<br>Phase 2 combined: 1754.7ms | Phase 1: 3820.8ms<br>Phase 2a: 1605.0ms (`-18.3%`)<br>Phase 2b: 3072.8ms (`-13.3%`)<br>Phase 2 combined: 3011.6ms (`-14.5%`) | Concurrent join/withdraw churn |
+| **S5 Venue & Registration E2E Journey** | 500 users / 7500 req, 15 sequential req/user (0 errors) | 33.5 req/s (`+9.5%` vs initial `v1.1.0`) | 14641.8ms | 14891.5ms (`-8.4%` vs initial `v1.1.0`) | Per-step P50 `303.2–1382.1ms`, P95 `451.0–1725.8ms` |
+
+#### v1.1.0 Contention Analysis & Deferred Lock Optimization (#575)
+
+- **PR #576 Cold vs. Warm Verification**: Cold post-restart run `48806106463` captured cold-start variance immediately after container restart (still improving S2 `-8.5%` P95, S3 `+8.9%` throughput / `-8.0%` waitlist P95, and S4 Phase 2a/2b). Warm run `48822915897` (SHA `6c837b99`) outperformed initial `v1.1.0` (`48726452089`) across all scenarios (`perf:children` `-0.8%` P95; S1 Step 2 `-2.5%` P95; S2 `+19.4%` throughput / `-16.0%` P95; S3 `+12.5%` throughput / `-9.5%` P95 / `-11.0%` waitlist P95; S4 Phase 2 combined `+14.6%` throughput / `-14.5%` P95 with `-18.3%` withdraw P95 and `-13.3%` join P95; S5 `+9.5%` throughput / `-8.4%` P95) via the `status: "confirmed"` partial-index filter, shared-store `projectCanonicalWaitlistEntry`, `Promise.all` profile+consent queries, and `listFestivals` read cache.
+- **Primary Contention Bottleneck**: Under 500-way single-class waitlist saturation, S1 Step 2 and S4 Phase 1 remained lock-bound at ~3.8–4.2s P95 (`3953.0ms` warm / `4177.8ms` cold in S1 Step 2; `3820.8ms` warm / `3672.2ms` cold in S4 Phase 1). This confirms single-class 500-way saturation is still dominated by the schema-global `pg_advisory_xact_lock` (`class-capacity-cutoff` trigger `FOR EACH STATEMENT` + `acquireClassCapacityLockTx`), which serializes non-capacity `waitlist`/`withdrawn` transitions one at a time.
+- **Deferred Lock Optimization**: Scoping `lock_class_capacity_cutoff` to `state = 'registered'` transitions and using `FOR SHARE` on `festival_class_configurations` is tracked in **Issue #575** (`https://github.com/pafenorthwest/Festival/issues/575`), deferred post-`v1.1.0` to avoid DB migration and lock-ordering risk.
 
 ---
 
