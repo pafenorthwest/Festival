@@ -119,9 +119,7 @@ export class AdminClassCatalogService {
 		);
 		const protectsWaitlist = subtypes.some(
 			(subtype) =>
-				subtype.requiredSubtypeId === existing.classSubtypeId ||
-				(subtype.id === existing.classSubtypeId &&
-					subtype.displayName.trim().toLowerCase() === "solo"),
+				subtype.requiredSubtypeId?.trim() === existing.classSubtypeId,
 		);
 		if (!protectsWaitlist) return;
 		return async () => {

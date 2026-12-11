@@ -1011,7 +1011,7 @@ describe("class-registration lifecycle integration (Postgres 17)", () => {
 	);
 
 	integrationTest(
-		"serializes Solo waitlist joins against class deactivation",
+		"serializes waitlist joins against deactivation of a configured prerequisite",
 		async () => {
 			const ctx = await seedFixture();
 			try {
@@ -1032,6 +1032,12 @@ describe("class-registration lifecycle integration (Postgres 17)", () => {
 					childId: ctx.childA1Id,
 					actor: { actorType: "parent" as const, actorId: ctx.parentAId },
 				};
+				await ctx.orgRepo.updateRegistrationCatalogValue({
+					organizationId: ctx.orgId,
+					kind: "class_subtype",
+					id: ctx.duetSubtypeId,
+					requiredSubtypeId: ctx.soloSubtypeId,
+				});
 				await ctx.orgRepo.updateRegistrationCatalogValue({
 					organizationId: ctx.orgId,
 					kind: "class_subtype",

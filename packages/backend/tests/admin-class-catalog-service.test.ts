@@ -425,27 +425,56 @@ describe("Live Shopify Lifecycle Sync", () => {
 		expect((await getSaved(created.id))?.price).toBe("45.00");
 	});
 
-	it("requires clearing Solo waitlist entries and offers before deactivation", async () => {
-		const { classRegistrations, createValid, update, getSaved, shopifyClient } =
-			await setupFixture(true);
-		const solo = await createValid();
+	it("requires clearing waitlist entries and offers for a configured prerequisite before deactivation", async () => {
+		const {
+			classRegistrations,
+			createValid,
+			festival,
+			getSaved,
+			org,
+			repo,
+			shopifyClient,
+			update,
+		} = await setupFixture(true);
+		const foundation = await repo.createRegistrationCatalogValue({
+			organizationId: org.id,
+			kind: "class_subtype",
+			displayName: "Foundation",
+			normalizedName: "foundation",
+		});
+		await repo.associateFestivalClassSubtype({
+			organizationId: org.id,
+			festivalId: festival.id,
+			classSubtypeId: foundation.id,
+		});
+		await repo.createRegistrationCatalogValue({
+			organizationId: org.id,
+			kind: "class_subtype",
+			displayName: "Advanced",
+			normalizedName: "advanced",
+			requiredSubtypeId: foundation.id,
+		});
+		const prerequisite = await createValid({
+			displayName: "Foundations in Piano",
+			classSubtypeId: foundation.id,
+		});
 		const parent = { actorType: "parent" as const, actorId: "parent-1" };
 		const admin = { actorType: "admin" as const, actorId: "admin-1" };
 		const { registration } =
 			await classRegistrations.createWaitlistRegistration({
-				organizationId: solo.organizationId,
-				festivalId: solo.festivalId,
-				festivalClassId: solo.id,
+				organizationId: prerequisite.organizationId,
+				festivalId: prerequisite.festivalId,
+				festivalClassId: prerequisite.id,
 				parentCustomerId: parent.actorId,
 				childId: "child-1",
 				actor: parent,
 			});
 		const action = {
-			organizationId: solo.organizationId,
+			organizationId: prerequisite.organizationId,
 			registrationId: registration.id,
 			actor: admin,
 		};
-		const deactivate = () => update(solo.id, { isActive: false });
+		const deactivate = () => update(prerequisite.id, { isActive: false });
 		await expect(deactivate()).rejects.toMatchObject({
 			status: 409,
 			code: "class_waitlist_not_empty",
@@ -455,7 +484,7 @@ describe("Live Shopify Lifecycle Sync", () => {
 			status: 409,
 			code: "class_waitlist_not_empty",
 		});
-		expect((await getSaved(solo.id))?.isActive).toBe(true);
+		expect((await getSaved(prerequisite.id))?.isActive).toBe(true);
 		expect(shopifyClient.productUpdates).toHaveLength(0);
 
 		await classRegistrations.withdraw({
@@ -464,6 +493,23 @@ describe("Live Shopify Lifecycle Sync", () => {
 		});
 		expect((await deactivate()).isActive).toBe(false);
 		expect(shopifyClient.productUpdates.at(-1)?.status).toBe("ARCHIVED");
+	});
+
+	it("allows deactivation of a waitlisted Solo subtype with no configured dependency", async () => {
+		const { classRegistrations, createValid, deactivate, getSaved } =
+			await setupFixture();
+		const solo = await createValid();
+		await classRegistrations.createWaitlistRegistration({
+			organizationId: solo.organizationId,
+			festivalId: solo.festivalId,
+			festivalClassId: solo.id,
+			parentCustomerId: "parent-1",
+			childId: "child-1",
+			actor: { actorType: "parent", actorId: "parent-1" },
+		});
+
+		expect((await deactivate(solo.id)).isActive).toBe(false);
+		expect((await getSaved(solo.id))?.isActive).toBe(false);
 	});
 
 	it("deactivates and reactivates class syncing ARCHIVED and ACTIVE status to Shopify", async () => {
