@@ -124,6 +124,7 @@ jobs:
             test "$(git rev-parse HEAD)" = "$DEPLOY_SHA"
             git diff --quiet
             git diff --cached --quiet
+            docker compose --env-file cloud-setup/.env -f cloud-setup/compose.yml stop backend frontend postgres || true
             bash cloud-setup/03-prepare-images.sh
             docker compose --env-file cloud-setup/.env -f cloud-setup/compose.yml up -d postgres --wait
             docker run --rm --network festival-cloud_default --env-file cloud-setup/.env \
