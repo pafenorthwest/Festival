@@ -30,6 +30,11 @@ async function expectErr(p: Promise<unknown>, status: number, code: string) {
 
 async function createFixture(
 	caps: { solo?: number; concerto?: number; ensemble?: number } = {},
+	options: {
+		prerequisiteName?: string;
+		dependentName?: string;
+		dependencyConfigured?: boolean;
+	} = {},
 ) {
 	const now = new Date("2026-09-21T12:00:00.000Z");
 	const nowIso = now.toISOString();
@@ -73,8 +78,11 @@ async function createFixture(
 			normalizedName: name.toLowerCase(),
 			requiredSubtypeId,
 		});
-	const soloSub = await mkSub("Solo Piano");
-	const concertoSub = await mkSub("Concerto", soloSub.id);
+	const soloSub = await mkSub(options.prerequisiteName ?? "Solo Piano");
+	const concertoSub = await mkSub(
+		options.dependentName ?? "Concerto",
+		options.dependencyConfigured === false ? undefined : soloSub.id,
+	);
 	const ensembleSub = await mkSub("Ensemble");
 
 	const festival = await orgs.createFestival({
@@ -106,9 +114,13 @@ async function createFixture(
 			shopifyProductGid: `gid://shopify/Product/${name}`,
 			shopifyVariantGid: `gid://shopify/ProductVariant/${name}`,
 		});
-	const solo = await mkClass("Solo", soloSub.id, caps.solo ?? 1);
+	const solo = await mkClass(
+		options.prerequisiteName ?? "Solo",
+		soloSub.id,
+		caps.solo ?? 1,
+	);
 	const concerto = await mkClass(
-		"Concerto",
+		options.dependentName ?? "Concerto",
 		concertoSub.id,
 		caps.concerto ?? 2,
 	);
@@ -415,6 +427,40 @@ describe("Waitlist, Ensemble & Capacity Scenarios", () => {
 		expect((await f.withdraw(f.solo.id)).entry?.status).toBe("withdrawn");
 		expect(await f.activeWait(f.solo.id)).toBeNull();
 		expect((await f.activeWait(f.concerto.id))?.status).toBe("active");
+	});
+
+	it("uses a configured prerequisite with arbitrary class and subtype names", async () => {
+		const f = await createFixture(
+			{ solo: 1, concerto: 2 },
+			{ prerequisiteName: "Foundation", dependentName: "Advanced" },
+		);
+		const { solo: prerequisite, concerto: dependent } = f;
+		await f.fill(prerequisite.id);
+
+		await expectErr(f.join(dependent.id), 400, "missing_prerequisite");
+		expect((await f.join(prerequisite.id)).entry.status).toBe("active");
+
+		const eligibility = await f.evaluateElig(dependent.id);
+		expect(eligibility.results[0]).toMatchObject({
+			reasonCode: "MISSING_PREREQUISITE",
+			waitlistEligible: true,
+			missingPrerequisite: { requiredSubtypeName: "Foundation" },
+		});
+		await expectErr(f.checkoutOne(dependent.id), 400, "missing_prerequisite");
+		expect((await f.join(dependent.id)).entry.status).toBe("active");
+	});
+
+	it("lets Solo and Concerto act independently without a configured prerequisite", async () => {
+		const f = await createFixture(
+			{ concerto: 1 },
+			{ prerequisiteName: "Solo", dependencyConfigured: false },
+		);
+
+		expect((await f.checkoutOne(f.concerto.id)).checkoutUrl).toBeTruthy();
+		await f.fill(f.concerto.id);
+		expect((await f.join(f.concerto.id, f.childB.id)).entry.status).toBe(
+			"active",
+		);
 	});
 
 	it("5: Withdraw + rejoin idempotency reactivates cleanly without duplicate active entries", async () => {
