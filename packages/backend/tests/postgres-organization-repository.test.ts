@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { AppError, isFestivalRegistrationOpen } from "@festival/common";
 import { sql } from "bun";
+import { DomainCacheInvalidator } from "../src/lib/domain-cache-invalidator.js";
+import { PostgresOrgReadCache } from "../src/repo/postgres-org-read-cache.js";
 import { PostgresOrganizationRepository } from "../src/repo/postgres-organization-repository.js";
 
 async function source(
@@ -1226,6 +1228,99 @@ describe("PostgresOrganizationRepository", () => {
 				),
 				["org-1"],
 			);
+		});
+	});
+
+	describe("listFestivals read cache", () => {
+		let unsafeSpy: ReturnType<typeof spyOn> | undefined;
+
+		afterEach(() => {
+			unsafeSpy?.mockRestore();
+			unsafeSpy = undefined;
+		});
+
+		it("PostgresOrgReadCache.getOrLoadFestivals caches across calls and reloads after invalidateCatalog", async () => {
+			const cache = new PostgresOrgReadCache();
+			const invalidator = new DomainCacheInvalidator();
+			cache.bind(invalidator);
+
+			const festival = {
+				id: "fest-1",
+				organizationId: "org-1",
+				code: "2026-spring",
+				shortName: "spring-2026",
+				isPrimary: true,
+				name: "Spring Festival 2026",
+				startDate: "2026-04-01",
+				endDate: "2026-04-03",
+				registrationOpensAt: null,
+				registrationClosesAt: null,
+				createdAtIso: "2026-01-01T00:00:00.000Z",
+			};
+			let loaderCalls = 0;
+			const loader = async () => {
+				loaderCalls += 1;
+				return [festival];
+			};
+
+			expect(await cache.getOrLoadFestivals("org-1", loader)).toEqual([
+				festival,
+			]);
+			expect(await cache.getOrLoadFestivals("org-1", loader)).toEqual([
+				festival,
+			]);
+			expect(loaderCalls).toBe(1);
+
+			cache.invalidateCatalog("org-1");
+			expect(await cache.getOrLoadFestivals("org-1", loader)).toEqual([
+				festival,
+			]);
+			expect(loaderCalls).toBe(2);
+		});
+
+		it("caches listFestivals SQL queries when bound and invalidates on FestivalCatalogUpdated", async () => {
+			const repo = new PostgresOrganizationRepository("test_schema");
+			spyOn(repo, "ensureReady").mockResolvedValue();
+			unsafeSpy = spyOn(sql, "unsafe");
+
+			const invalidator = new DomainCacheInvalidator();
+			repo.bindCacheInvalidator(invalidator);
+
+			const row1 = {
+				id: "fest-1",
+				organization_id: "org-1",
+				code: "2026-spring",
+				short_name: "spring-2026",
+				is_primary: true,
+				name: "Spring Festival 2026",
+				start_date: "2026-04-01",
+				end_date: "2026-04-03",
+				registration_opens_at: null,
+				registration_closes_at: null,
+				created_at: "2026-01-01T00:00:00.000Z",
+			};
+			const row2 = {
+				...row1,
+				name: "Spring Festival 2026 Updated",
+			};
+			unsafeSpy.mockResolvedValueOnce([row1]).mockResolvedValueOnce([row2]);
+
+			const first = await repo.listFestivals("org-1");
+			const second = await repo.listFestivals("org-1");
+
+			expect(first).toHaveLength(1);
+			expect(first[0]?.name).toBe("Spring Festival 2026");
+			expect(second).toEqual(first);
+			expect(unsafeSpy).toHaveBeenCalledTimes(1);
+
+			invalidator.emit({
+				type: "FestivalCatalogUpdated",
+				organizationId: "org-1",
+			});
+
+			const third = await repo.listFestivals("org-1");
+			expect(third[0]?.name).toBe("Spring Festival 2026 Updated");
+			expect(unsafeSpy).toHaveBeenCalledTimes(2);
 		});
 	});
 });

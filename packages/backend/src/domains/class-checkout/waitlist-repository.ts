@@ -35,6 +35,7 @@ export interface WithdrawWaitlistEntryResult {
 }
 
 export interface WaitlistRepository {
+	readonly sharesCanonicalRegistrationStore?: boolean;
 	findEntryById?(
 		organizationId: string,
 		waitlistEntryId: string,
@@ -71,6 +72,7 @@ export interface WaitlistRepository {
 }
 
 export class PostgresWaitlistRepository implements WaitlistRepository {
+	readonly sharesCanonicalRegistrationStore = true;
 	private readonly schema: string;
 
 	constructor(schema: string) {
