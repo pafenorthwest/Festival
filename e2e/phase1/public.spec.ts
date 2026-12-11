@@ -9,12 +9,30 @@ async function resolveTargetOrgSlug(
 		return LOCAL_ORG_SLUG;
 	}
 	await page.goto("/");
-	const firstTile = page.locator("a.home-organization-tile").first();
+	const tiles = page.locator("a.home-organization-tile");
+	const firstTile = tiles.first();
 	await expect(firstTile).toBeVisible();
-	const href = await firstTile.getAttribute("href");
-	const match = href?.match(/^\/org\/([^/?#]+)/);
-	expect(match?.[1], `Unexpected org tile href: ${href ?? "(null)"}`).toBeTruthy();
-	return match?.[1] ?? LOCAL_ORG_SLUG;
+	const hrefs = await tiles.evaluateAll((els) =>
+		els.map((el) => el.getAttribute("href")),
+	);
+	const slugs = hrefs.map((href) => {
+		const match = href?.match(/^\/org\/([^/?#]+)/);
+		expect(
+			match?.[1],
+			`Unexpected org tile href: ${href ?? "(null)"}`,
+		).toBeTruthy();
+		return match?.[1] ?? LOCAL_ORG_SLUG;
+	});
+	for (const slug of slugs) {
+		const response = await page.request.get(`/api/organizations/${slug}/landing`);
+		if (response.ok()) {
+			const payload = (await response.json()) as { festivals?: unknown[] } | null;
+			if (payload && Array.isArray(payload.festivals) && payload.festivals.length > 0) {
+				return slug;
+			}
+		}
+	}
+	return slugs[0] ?? LOCAL_ORG_SLUG;
 }
 
 async function openAndAssertTooltip(

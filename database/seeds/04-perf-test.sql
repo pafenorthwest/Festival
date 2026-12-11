@@ -2,6 +2,8 @@
 -- Idempotent: safe to run multiple times without duplication or errors.
 
 -- Reset previous test children and snapshots for isolated perf runs
+DELETE FROM orgs.class_registration_transitions WHERE organization_id = 'perf-test';
+DELETE FROM orgs.class_registrations WHERE organization_id = 'perf-test' AND id != 'perf-ent-01';
 DELETE FROM orgs.festival_class_waitlist_events WHERE organization_id = 'perf-test';
 DELETE FROM orgs.festival_class_waitlist_entries WHERE organization_id = 'perf-test';
 DELETE FROM orgs.festival_child_age_snapshots WHERE organization_id = 'perf-test' AND child_id != 'perf-child-seed-01';
@@ -294,6 +296,25 @@ VALUES (
 )
 ON CONFLICT (id) DO UPDATE SET
   status = EXCLUDED.status,
+  updated_at = now();
+
+INSERT INTO orgs.class_registrations (
+  id, organization_id, festival_id, festival_class_id, parent_customer_id, child_id,
+  state, registered_at, checkout_intent_id, checkout_intent_line_id,
+  shopify_order_gid, shopify_order_line_gid, paid_amount_cents, paid_currency_code,
+  capacity_at_allocation, placed_count_before_allocation, created_at, updated_at
+)
+VALUES (
+  'perf-ent-01', 'perf-test', 'seed-fest-perf-2026', 'perf-class-01', 'perf-cust-0001', 'perf-child-seed-01',
+  'registered', now(), 'seed-intent-01', 'seed-intent-line-01',
+  'gid://shopify/Order/99009901', 'gid://shopify/OrderLine/9900990101', 3000, 'USD',
+  1, 0, now(), now()
+)
+ON CONFLICT (id) DO UPDATE SET
+  state = EXCLUDED.state,
+  registered_at = COALESCE(orgs.class_registrations.registered_at, EXCLUDED.registered_at),
+  withdrawn_at = NULL,
+  discarded_at = NULL,
   updated_at = now();
 
 -- 5. 5,500 Festival Customers
