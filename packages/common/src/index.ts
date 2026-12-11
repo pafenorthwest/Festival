@@ -2,6 +2,7 @@ export * from "./accompanist.js";
 export * from "./availability.js";
 export * from "./billing.js";
 export * from "./catalog.js";
+export * from "./catalog-prerequisite-warnings.js";
 export * from "./class-checkout-recovery.js";
 export * from "./class-registration-lifecycle.js";
 export * from "./commerce.js";

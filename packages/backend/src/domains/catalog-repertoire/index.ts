@@ -8,6 +8,7 @@ export {
 	toFestivalSummary,
 	type UpdateFestivalClassConfigurationInput,
 } from "./catalog-mappers.js";
+export { attachCatalogPrerequisiteWarnings } from "./catalog-prerequisite-warnings.js";
 export {
 	ConcertoCatalogCsvService,
 	compareCCollation,

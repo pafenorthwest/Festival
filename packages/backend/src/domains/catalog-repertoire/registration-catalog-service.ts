@@ -12,6 +12,7 @@ import type {
 	CreateFestivalClassConfigurationInput,
 	RegistrationCatalogKind,
 } from "./catalog-mappers.js";
+import { attachCatalogPrerequisiteWarnings } from "./catalog-prerequisite-warnings.js";
 import type { DivisionFestivalRepository } from "./division-festival-repository.js";
 import type { RegistrationCatalogRepository } from "./registration-catalog-repository.js";
 import {
@@ -130,9 +131,16 @@ export class RegistrationCatalogService {
 			orgSlug,
 			festivalShortName,
 		);
-		return this.catalog.listFestivalClassConfigurations(
+		const classes = await this.catalog.listFestivalClassConfigurations(
 			organization.id,
 			festival.id,
+		);
+		return attachCatalogPrerequisiteWarnings(
+			this.catalog,
+			organization.id,
+			festival.id,
+			classes,
+			classes,
 		);
 	}
 
@@ -212,8 +220,14 @@ export class RegistrationCatalogService {
 			input,
 			actorUid,
 		);
+		const [withWarning] = await attachCatalogPrerequisiteWarnings(
+			this.catalog,
+			organization.id,
+			festival.id,
+			[created],
+		);
 		this.emitUpdated(created.organizationId, orgSlug, created.festivalId);
-		return created;
+		return withWarning ?? created;
 	}
 
 	async updateFestivalClass(
@@ -247,8 +261,14 @@ export class RegistrationCatalogService {
 			input,
 			actorUid,
 		);
+		const [withWarning] = await attachCatalogPrerequisiteWarnings(
+			this.catalog,
+			organization.id,
+			festival.id,
+			[updated],
+		);
 		this.emitUpdated(updated.organizationId, orgSlug, updated.festivalId);
-		return updated;
+		return withWarning ?? updated;
 	}
 
 	private async requireOrgAndFestival(

@@ -1,4 +1,5 @@
 import * as v from "valibot";
+import type { CatalogPrerequisiteWarning } from "./catalog-prerequisite-warnings.js";
 import type { FestivalClass } from "./domain.js";
 import { REPERTOIRE_RESOLVE_FLAG_TARGET_STATUSES } from "./repertoire.js";
 import { nonEmptyText } from "./schema-utils.js";
@@ -44,6 +45,24 @@ export const MaximumPerformancePiecesSchema = v.union([
 	v.literal(3),
 ]);
 
+export const CatalogPrerequisiteNearMatchSchema = v.object({
+	classId: v.string(),
+	displayName: v.string(),
+	minimumAge: v.pipe(v.number(), v.integer(), v.minValue(0)),
+	maximumAge: v.pipe(v.number(), v.integer(), v.minValue(0)),
+	isActive: v.boolean(),
+});
+
+export const CatalogPrerequisiteWarningSchema = v.object({
+	festivalClassId: v.string(),
+	requiredSubtypeId: v.string(),
+	requiredSubtypeName: v.string(),
+	minimumAge: v.pipe(v.number(), v.integer(), v.minValue(0)),
+	maximumAge: v.pipe(v.number(), v.integer(), v.minValue(0)),
+	message: v.string(),
+	nearMatches: v.array(CatalogPrerequisiteNearMatchSchema),
+});
+
 export const FestivalClassConfigurationDtoSchema = v.object({
 	id: v.string(),
 	organizationId: v.string(),
@@ -62,6 +81,7 @@ export const FestivalClassConfigurationDtoSchema = v.object({
 	shopifyVariantGid: v.string(),
 	createdAt: v.date(),
 	updatedAt: v.date(),
+	prerequisiteWarning: v.optional(v.nullable(CatalogPrerequisiteWarningSchema)),
 });
 
 export interface FestivalClassConfigurationDto {
@@ -82,6 +102,7 @@ export interface FestivalClassConfigurationDto {
 	shopifyVariantGid: string;
 	createdAt: Date;
 	updatedAt: Date;
+	prerequisiteWarning?: CatalogPrerequisiteWarning | null;
 }
 
 export const CreateFestivalClassInputSchema = v.object({

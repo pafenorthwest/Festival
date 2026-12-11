@@ -1,6 +1,7 @@
 import {
 	AppError,
 	type FestivalClassConfiguration,
+	matchesDivisionAndAge,
 	type RegistrationCatalogValue,
 } from "@festival/common";
 import type { WaitlistServiceDependencies } from "./waitlist-service-helpers.js";
@@ -17,9 +18,7 @@ function matchesPrerequisiteClass(
 ): boolean {
 	return (
 		candidate.classSubtypeId === requiredSubtypeId &&
-		candidate.divisionId === target.divisionId &&
-		candidate.minimumAge === target.minimumAge &&
-		candidate.maximumAge === target.maximumAge
+		matchesDivisionAndAge(candidate, target)
 	);
 }
 

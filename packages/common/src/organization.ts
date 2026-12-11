@@ -1,3 +1,4 @@
+import type { CatalogPrerequisiteWarning } from "./catalog-prerequisite-warnings.js";
 import type { CustomerChildNameParts } from "./customer.js";
 
 export const ORGANIZATION_ROLES = [
@@ -139,6 +140,7 @@ export interface FestivalClassConfiguration {
 	shopifyVariantGid: string;
 	createdAtIso: string;
 	updatedAtIso: string;
+	prerequisiteWarning?: CatalogPrerequisiteWarning | null;
 }
 
 export interface FestivalChildRecord {

@@ -342,6 +342,8 @@ html.high-contrast
 	:is(
 		.badge-review,
 		.badge-warning,
+		.class-prereq-warning-trigger,
+		.class-prereq-warning-detail,
 		.customer-membership-review .customer-membership-badge,
 		.shopify-warning-banner,
 		.membership-prerequisite,
@@ -359,6 +361,11 @@ html.high-contrast
 	color: var(--bullet-status-warning-ink);
 	border-color: var(--bullet-gold);
 	box-shadow: inset 0 0 0 1px var(--bullet-gold);
+}
+
+html.high-contrast .class-prereq-warning-trigger:focus-visible {
+	outline: 2px solid var(--bullet-gold);
+	outline-offset: 2px;
 }
 
 html.high-contrast button.availability-hour-slot.is-unavailable {

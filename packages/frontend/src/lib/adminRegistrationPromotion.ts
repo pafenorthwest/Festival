@@ -1,6 +1,7 @@
-import type {
-	FestivalClassConfigurationDto,
-	RegistrationCatalogValue,
+import {
+	type FestivalClassConfigurationDto,
+	matchesDivisionAndAge,
+	type RegistrationCatalogValue,
 } from "@festival/common";
 import { listAdminClassRegistrations } from "./api.js";
 
@@ -27,9 +28,7 @@ export async function verifyAdminPromotionPrerequisite(input: {
 			item.organizationId === classItem.organizationId &&
 			item.festivalId === classItem.festivalId &&
 			item.classSubtypeId === requiredSubtypeId &&
-			item.divisionId === classItem.divisionId &&
-			item.minimumAge === classItem.minimumAge &&
-			item.maximumAge === classItem.maximumAge,
+			matchesDivisionAndAge(item, classItem),
 	);
 	const rosters = await Promise.all(
 		matchingClasses.map((item) =>

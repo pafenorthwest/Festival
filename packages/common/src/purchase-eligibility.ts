@@ -189,9 +189,15 @@ export function countPlacedEntitlementsForClass(
 	).length;
 }
 
-function matchesDivisionAndAge(
-	candidate: FestivalClassConfiguration,
-	target: FestivalClassConfiguration,
+export function matchesDivisionAndAge(
+	candidate: Pick<
+		FestivalClassConfiguration,
+		"divisionId" | "minimumAge" | "maximumAge"
+	>,
+	target: Pick<
+		FestivalClassConfiguration,
+		"divisionId" | "minimumAge" | "maximumAge"
+	>,
 ): boolean {
 	return (
 		candidate.divisionId === target.divisionId &&
@@ -706,3 +712,5 @@ export function evaluatePurchaseEligibility(
 	}
 	return evaluateCartPurchaseEligibility(input);
 }
+
+export * from "./catalog-prerequisite-warnings.js";

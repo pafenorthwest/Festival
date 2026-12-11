@@ -5,6 +5,7 @@ import {
 	type FestivalClassCapacityAuditRecord,
 	type FestivalClassConfiguration,
 } from "@festival/common";
+import { attachCatalogPrerequisiteWarnings } from "../domains/catalog-repertoire/index.js";
 import type { ClassRegistrationRepository } from "../domains/class-registration/index.js";
 import { AppError } from "../errors/app-error.js";
 import type { OrganizationRepository } from "../repo/organization-repository.js";
@@ -154,10 +155,20 @@ export class AdminClassCatalogService {
 			orgSlug,
 			festivalShortName,
 		);
-		return this.repository.listFestivalClassConfigurations(
+		const allClasses = await this.repository.listFestivalClassConfigurations(
 			org.id,
 			festival.id,
-			!includeInactive,
+			false,
+		);
+		const visibleClasses = includeInactive
+			? allClasses
+			: allClasses.filter((cls) => cls.isActive);
+		return attachCatalogPrerequisiteWarnings(
+			this.repository,
+			org.id,
+			festival.id,
+			visibleClasses,
+			allClasses,
 		);
 	}
 
@@ -200,7 +211,13 @@ export class AdminClassCatalogService {
 					},
 					actorUid,
 				);
-			return created;
+			const [withWarning] = await attachCatalogPrerequisiteWarnings(
+				this.repository,
+				org.id,
+				festival.id,
+				[created],
+			);
+			return withWarning ?? created;
 		} catch (error) {
 			await this.shopifySync.tryCleanupProductGid(
 				org.id,
@@ -251,20 +268,22 @@ export class AdminClassCatalogService {
 			actorUid,
 		);
 		const commerce = this.commerce;
+		let updated: FestivalClassConfiguration;
 		try {
-			return await this.repository.updateFestivalClassConfigurationWithCapacityAudit(
-				{
-					...input,
-					id: classId,
-					organizationId: org.id,
-					festivalId: festival.id,
-				},
-				actorUid,
-				commerce
-					? () => commerce.countConfirmedClassEntitlements(org.id, classId)
-					: undefined,
-				assertEmptyWaitlist,
-			);
+			updated =
+				await this.repository.updateFestivalClassConfigurationWithCapacityAudit(
+					{
+						...input,
+						id: classId,
+						organizationId: org.id,
+						festivalId: festival.id,
+					},
+					actorUid,
+					commerce
+						? () => commerce.countConfirmedClassEntitlements(org.id, classId)
+						: undefined,
+					assertEmptyWaitlist,
+				);
 		} catch (error) {
 			if (
 				error instanceof AppError &&
@@ -284,6 +303,13 @@ export class AdminClassCatalogService {
 			}
 			throw error;
 		}
+		const [withWarning] = await attachCatalogPrerequisiteWarnings(
+			this.repository,
+			org.id,
+			festival.id,
+			[updated],
+		);
+		return withWarning ?? updated;
 	}
 
 	async getClassCapacityStatus(
