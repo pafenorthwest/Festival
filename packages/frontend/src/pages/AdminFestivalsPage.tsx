@@ -17,7 +17,10 @@ import {
 	updateAdminClassSubtype,
 	updateFestivalRegistrationWindow,
 } from "../lib/api.js";
-import { buildFestivalAdminClassesPath } from "../lib/routes.js";
+import {
+	buildFestivalAdminClassesPath,
+	buildFestivalAdminPath,
+} from "../lib/routes.js";
 import {
 	formatAdminFestivalWindow,
 	resolveAppOrganizationTimezone,
@@ -128,6 +131,8 @@ export function AdminFestivalsPage(props: AdminFestivalsPageProps) {
 							const hasClassSubtypes = () =>
 								(classSubtypesByFestival()[festival.shortName] ?? []).length >
 								0;
+							const dashboardPath = () =>
+								buildFestivalAdminPath(currentSlug(), festival.shortName);
 							const classesPath = () =>
 								buildFestivalAdminClassesPath(
 									currentSlug(),
@@ -148,6 +153,13 @@ export function AdminFestivalsPage(props: AdminFestivalsPageProps) {
 										windowSummary={windowSummary()}
 									/>
 									<div class="festival-row-actions">
+										<Button
+											type="button"
+											data-preload-path={dashboardPath()}
+											onClick={() => props.app.navigate(dashboardPath())}
+										>
+											Festival dashboard
+										</Button>
 										<Button
 											type="button"
 											variant="secondary"
