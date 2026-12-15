@@ -5,10 +5,9 @@ import { AdminBlockingDraftsPanel } from "../components/AdminBlockingDraftsPanel
 import { Button } from "../components/Button.js";
 import {
 	CreateFestivalForm,
-	FestivalDetailsSection,
-	FestivalRegistrationWindowEditor,
 	OrganizationTimezoneErrorBanner,
 } from "../components/FestivalRegistrationWindowEditor.js";
+import { FestivalRow } from "../components/FestivalRow.js";
 import { useCatalogRepertoire } from "../domains/catalog/CatalogRepertoireContext.js";
 import {
 	createFestivalClassSubtype,
@@ -17,10 +16,6 @@ import {
 	updateAdminClassSubtype,
 	updateFestivalRegistrationWindow,
 } from "../lib/api.js";
-import {
-	buildFestivalAdminClassesPath,
-	buildFestivalAdminPath,
-} from "../lib/routes.js";
 import {
 	formatAdminFestivalWindow,
 	resolveAppOrganizationTimezone,
@@ -131,13 +126,6 @@ export function AdminFestivalsPage(props: AdminFestivalsPageProps) {
 							const hasClassSubtypes = () =>
 								(classSubtypesByFestival()[festival.shortName] ?? []).length >
 								0;
-							const dashboardPath = () =>
-								buildFestivalAdminPath(currentSlug(), festival.shortName);
-							const classesPath = () =>
-								buildFestivalAdminClassesPath(
-									currentSlug(),
-									festival.shortName,
-								);
 							const windowSummary = () =>
 								festival.registrationOpensAt && festival.registrationClosesAt
 									? formatAdminFestivalWindow(
@@ -147,89 +135,32 @@ export function AdminFestivalsPage(props: AdminFestivalsPageProps) {
 										)
 									: "Registration window not set (Closed)";
 							return (
-								<article class="festival-row">
-									<FestivalDetailsSection
-										festival={festival}
-										windowSummary={windowSummary()}
-									/>
-									<div class="festival-row-actions">
-										<Button
-											type="button"
-											data-preload-path={dashboardPath()}
-											onClick={() => props.app.navigate(dashboardPath())}
-										>
-											Festival dashboard
-										</Button>
-										<Button
-											type="button"
-											variant="secondary"
-											disabled={!orgTimezone()}
-											onClick={() => setEditingWindowSlug(festival.shortName)}
-										>
-											Registration window
-										</Button>
-										<Button
-											type="button"
-											class="festival-classes-button"
-											disabled={!hasClassSubtypes()}
-											title={
-												hasClassSubtypes()
-													? undefined
-													: "Create class subtypes first"
-											}
-											aria-describedby={
-												hasClassSubtypes()
-													? undefined
-													: `class-subtypes-required-${festival.shortName}`
-											}
-											data-preload-path={classesPath()}
-											onClick={() => props.app.navigate(classesPath())}
-										>
-											<span aria-hidden="true">🎓</span> Classes
-										</Button>
-										<Show when={!hasClassSubtypes()}>
-											<span
-												id={`class-subtypes-required-${festival.shortName}`}
-												class="sr-only"
-											>
-												Create class subtypes first
-											</span>
-										</Show>
-										<Show when={!festival.isPrimary}>
-											<Button
-												type="button"
-												disabled={props.app.isBusy()}
-												onClick={() =>
-													void handleSetPrimary(
-														festival.shortName,
-														festival.name,
-													)
-												}
-											>
-												Make primary
-											</Button>
-										</Show>
-									</div>
-									<Show when={editingWindowSlug() === festival.shortName}>
-										<FestivalRegistrationWindowEditor
-											festival={festival}
-											slug={currentSlug()}
-											timezone={orgTimezone()}
-											getIdToken={getToken}
-											onSaved={(updated) => {
-												catalog.setFestivals((current) =>
-													current.map((item) =>
-														item.shortName === festival.shortName
-															? updated
-															: item,
-													),
-												);
-												setEditingWindowSlug(null);
-											}}
-											onCancel={() => setEditingWindowSlug(null)}
-										/>
-									</Show>
-								</article>
+								<FestivalRow
+									festival={festival}
+									organizationSlug={currentSlug()}
+									windowSummary={windowSummary()}
+									hasClassSubtypes={hasClassSubtypes()}
+									orgTimezone={orgTimezone()}
+									isBusy={props.app.isBusy()}
+									isEditingWindow={editingWindowSlug() === festival.shortName}
+									getIdToken={getToken}
+									onNavigate={(path) => props.app.navigate(path)}
+									onOpenWindowEditor={() =>
+										setEditingWindowSlug(festival.shortName)
+									}
+									onSetPrimary={() =>
+										void handleSetPrimary(festival.shortName, festival.name)
+									}
+									onWindowSaved={(updated) => {
+										catalog.setFestivals((current) =>
+											current.map((item) =>
+												item.shortName === festival.shortName ? updated : item,
+											),
+										);
+										setEditingWindowSlug(null);
+									}}
+									onWindowCancel={() => setEditingWindowSlug(null)}
+								/>
 							);
 						}}
 					</For>

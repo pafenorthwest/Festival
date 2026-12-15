@@ -14,6 +14,9 @@ import {
 const page = await Bun.file(
 	new URL("../src/pages/AdminFestivalsPage.tsx", import.meta.url),
 ).text();
+const festivalRow = await Bun.file(
+	new URL("../src/components/FestivalRow.tsx", import.meta.url),
+).text();
 const windowEditor = await Bun.file(
 	new URL(
 		"../src/components/FestivalRegistrationWindowEditor.tsx",
@@ -192,11 +195,13 @@ describe("Festival Admin class subtype setup", () => {
 	});
 
 	it("keeps the per-festival Classes link unavailable until a subtype exists", () => {
-		expect(page).toContain("buildFestivalAdminClassesPath");
-		expect(page).toContain("🎓");
-		expect(page).toContain("Classes");
-		expect(page).toContain("Create class subtypes first");
-		expect(page).toContain("disabled={!hasClassSubtypes()}");
+		expect(festivalRow).toContain("buildFestivalAdminClassesPath");
+		expect(festivalRow).toContain("🎓");
+		expect(festivalRow).toContain("Classes");
+		expect(festivalRow).toContain("Create class subtypes first");
+		expect(festivalRow).toContain("disabled={!props.hasClassSubtypes}");
+		expect(festivalRow).toContain("buildFestivalAdminPath");
+		expect(festivalRow).toContain("Open dashboard");
 	});
 
 	it("uses the festival-scoped subtype API in the builder", () => {
@@ -248,7 +253,7 @@ describe("Festival Admin class subtype setup", () => {
 	it("displays and edits festival registration windows and keeps AdminFestivalsPage under 500 lines", async () => {
 		expect(page.split("\n").length).toBeLessThan(500);
 		expect(page).toContain("Registration window not set (Closed)");
-		expect(page).toContain("FestivalRegistrationWindowEditor");
+		expect(festivalRow).toContain("FestivalRegistrationWindowEditor");
 		expect(windowEditor).toContain("Registration opens at");
 		expect(windowEditor).toContain("Registration closes at");
 		expect(windowEditor).toContain("Save registration window");
