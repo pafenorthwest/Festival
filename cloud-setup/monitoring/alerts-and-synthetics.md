@@ -172,6 +172,10 @@ Configure two HTTP checks in **Grafana Cloud -> Testing & synthetics -> Syntheti
    - **TLS**: Validate SSL certificate enabled
    - **Probes**: 2 North America probes
 
+### Auto-Provisioned Default Rule (`ProbeFailedExecutionsTooHigh [5m]`)
+
+Grafana Cloud Synthetic Monitoring auto-provisions a default alert rule named `ProbeFailedExecutionsTooHigh [5m]` in the `Grafana Synthetic Monitoring` folder. Because it fires on a single probe failure within 5 minutes, transient single-region probe hiccups or Cloudflare edge blips cause noisy Firing/Resolved bursts even when custom Rules 1 & 2 (`for: 2m`) remain `Normal`. Either tune the rule to require multi-probe failures or `>= 2–3` failures in the window, or unroute/mute it from Telegram and email contact points in favor of custom Rules 1 & 2.
+
 ---
 
 ## 3. Core Grafana Dashboard Panel Queries
@@ -339,6 +343,18 @@ Security alert rules are versioned in `cloud-setup/monitoring/security-alert-rul
   curl -i --max-time 10 https://artsfestival.online/api/organizations/pafe/landing
   ```
 - **Resolution / recovery steps**: Inspect backend stack traces and Postgres readiness. Restart `festival-cloud-backend-1` (or `festival-cloud-postgres-1` if down), or roll back the latest release if a regression introduced the failure.
+
+### Single-Region / Cloudflare Edge Timeout Triage
+
+When `ProbeFailedExecutionsTooHigh [5m]` fires or a single probe region times out while other regions stay healthy (or custom Rules 1 & 2 remain `Normal`), verify whether requests reached origin or stalled on the probe/Cloudflare edge path:
+
+- **Loki synthetic logs**: Query synthetic probe logs with `probe_success="0"` and inspect `probe` location, `err`, and phase timings (`dnsDone`, `connectDone`, `tlsDone`, `responseStart`) to identify which stage timed out and whether failures are isolated to one region.
+- **Origin correlation**:
+  ```
+  docker logs --since 15m festival-cloud-frontend-1 | grep -E '/healthz|/api/organizations/pafe/landing'
+  stat -c '%y %n' /var/log/nginx/error.log
+  ```
+  If `festival-cloud-frontend-1` has no errors or elevated latency at the probe failure timestamp and host `/var/log/nginx/error.log` mtime did not change, the request stalled between the synthetic probe and Cloudflare edge rather than at origin.
 
 ### Runbook 3: HTTP 5xx Error Ratio High
 
