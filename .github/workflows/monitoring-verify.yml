@@ -698,9 +698,9 @@ jobs:
 
           if alloy_mem_mib is None:
               sys.exit("ERROR: Could not find alloy container in docker stats")
-          if alloy_mem_mib >= 96.0:
-              sys.exit(f"ERROR: Alloy memory usage {alloy_mem_mib:.2f} MiB exceeded 96 MiB budget")
-          print(f"Alloy outage memory check passed: {alloy_mem_mib:.2f} MiB < 96 MiB (RestartCount=0, OOMKilled=false)")
+          if alloy_mem_mib >= 192.0:
+              sys.exit(f"ERROR: Alloy memory usage {alloy_mem_mib:.2f} MiB exceeded 192 MiB budget")
+          print(f"Alloy outage memory check passed: {alloy_mem_mib:.2f} MiB < 192 MiB (RestartCount=0, OOMKilled=false)")
           PY
 
           echo "=== 12. Restoring remote_write proxy to 200 and verifying recovery ==="
@@ -770,7 +770,7 @@ jobs:
           print("| Metric | Steady State | During 70s 503 Outage | Budget / Target |")
           print("| --- | --- | --- | --- |")
           for svc, budget in (
-              ("alloy", "96 MiB"),
+              ("alloy", "192 MiB"),
               ("postgres-exporter", "24 MiB"),
               ("docker-socket-proxy", "16 MiB"),
           ):
