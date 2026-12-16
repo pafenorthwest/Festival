@@ -52,6 +52,7 @@ export function FestivalSchedulingCapacityPanel(props: {
 	refresh: number;
 	roomDayRequest?: { date: string; roomId: string; button: HTMLButtonElement };
 	onSave?: (saved: SchedulingCapacityResponse) => void;
+	onRefresh?: (latest: SchedulingCapacityResponse) => void;
 }) {
 	const [capacity, { mutate, refetch }] = createResource(
 		() => props.refresh,
@@ -220,6 +221,18 @@ export function FestivalSchedulingCapacityPanel(props: {
 		closeEditor();
 	}
 
+	async function refreshAfterConflict() {
+		try {
+			const latest = await refetch();
+			// A newer load can supersede this one while it is pending. refetch()
+			// still returns the superseded response, so only publish the panel's
+			// current capacity.
+			if (latest && latest === data()) props.onRefresh?.(latest);
+		} catch {
+			// The panel already shows its own load error with a Retry button.
+		}
+	}
+
 	async function saveEditor() {
 		const draft = editor();
 		if (!draft || saving() || conflict()) return;
@@ -255,7 +268,7 @@ export function FestivalSchedulingCapacityPanel(props: {
 				setError(
 					"Capacity settings changed. Reopen this editor to use the latest settings.",
 				);
-				void refetch();
+				void refreshAfterConflict();
 			} else {
 				setError(
 					err instanceof Error
