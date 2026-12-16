@@ -938,4 +938,103 @@ describe("Issue #333: Festival admin card layout and expanded window editor stru
 			dispose();
 		}
 	});
+
+	it("renders Open dashboard as primary and enabled even when no class subtypes exist, with ordered secondary actions", async () => {
+		const festival = makeFestival({
+			isPrimary: false,
+			shortName: "spring-27",
+		});
+		const navigatedPaths: string[] = [];
+
+		globalThis.fetch = ((input: string | URL | Request) => {
+			const url =
+				typeof input === "string"
+					? input
+					: input instanceof URL
+						? input.toString()
+						: input.url;
+			if (url.endsWith("/admin/festivals")) {
+				return Promise.resolve(
+					new Response(JSON.stringify({ festivals: [festival] }), {
+						status: 200,
+						headers: { "Content-Type": "application/json" },
+					}),
+				);
+			}
+			return Promise.resolve(
+				new Response(JSON.stringify({ classSubtypes: [] }), {
+					status: 200,
+					headers: { "Content-Type": "application/json" },
+				}),
+			);
+		}) as typeof fetch;
+
+		const app = createHarnessApp(makeOrg("America/Los_Angeles"));
+		(app as unknown as { navigate: (path: string) => void }).navigate = (
+			path: string,
+		) => {
+			navigatedPaths.push(path);
+		};
+
+		const root = mkNode("div");
+		const dispose = solidDom.render(
+			() =>
+				FestivalShellProvider({
+					value: app,
+					children: () =>
+						CatalogRepertoireProvider({
+							children: () => RenderedAdminFestivalsPage({ app }),
+						}),
+				}),
+			root,
+		);
+
+		try {
+			await flushUi();
+
+			const actions = allEls(root).find((el) =>
+				String(el.props.class ?? "").includes("festival-row-actions"),
+			);
+			expect(actions).toBeDefined();
+
+			const buttons = allEls(actions as DNode).filter(
+				(el) => el.tag === "button",
+			);
+			expect(
+				buttons.map((btn) =>
+					textOf(btn).replace(/🎓/g, "").replace(/\s+/g, " ").trim(),
+				),
+			).toEqual([
+				"Open dashboard",
+				"Classes",
+				"Registration window",
+				"Make primary",
+			]);
+
+			const [dashboardBtn, classesBtn, windowBtn, primaryBtn] = buttons;
+			expect(dashboardBtn?.props.disabled).toBeFalsy();
+			expect(dashboardBtn?.props["data-preload-path"]).toBe(
+				"/org/pafe/festival/spring-27/admin",
+			);
+			expect(String(dashboardBtn?.props.class ?? "")).not.toContain(
+				"secondary-button",
+			);
+
+			(dashboardBtn?.props.onClick as (() => void) | undefined)?.();
+			expect(navigatedPaths).toEqual(["/org/pafe/festival/spring-27/admin"]);
+
+			expect(classesBtn?.props.disabled).toBe(true);
+			expect(String(classesBtn?.props.class ?? "")).toContain(
+				"secondary-button",
+			);
+			expect(String(windowBtn?.props.class ?? "")).toContain(
+				"secondary-button",
+			);
+			expect(String(primaryBtn?.props.class ?? "")).toContain(
+				"secondary-button",
+			);
+		} finally {
+			dispose();
+		}
+	});
 });
