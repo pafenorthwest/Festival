@@ -52,6 +52,7 @@ export function FestivalSchedulingCapacityPanel(props: {
 	refresh: number;
 	roomDayRequest?: { date: string; roomId: string; button: HTMLButtonElement };
 	onSave?: (saved: SchedulingCapacityResponse) => void;
+	onRefresh?: (latest: SchedulingCapacityResponse) => void;
 }) {
 	const [capacity, { mutate, refetch }] = createResource(
 		() => props.refresh,
@@ -220,6 +221,15 @@ export function FestivalSchedulingCapacityPanel(props: {
 		closeEditor();
 	}
 
+	async function refreshCapacity() {
+		try {
+			const latest = await refetch();
+			if (latest) props.onRefresh?.(latest);
+		} catch {
+			// The panel already shows its own load error with a Retry button.
+		}
+	}
+
 	async function saveEditor() {
 		const draft = editor();
 		if (!draft || saving() || conflict()) return;
@@ -255,7 +265,7 @@ export function FestivalSchedulingCapacityPanel(props: {
 				setError(
 					"Capacity settings changed. Reopen this editor to use the latest settings.",
 				);
-				void refetch();
+				void refreshCapacity();
 			} else {
 				setError(
 					err instanceof Error
@@ -286,7 +296,7 @@ export function FestivalSchedulingCapacityPanel(props: {
 				<Button
 					type="button"
 					variant="secondary"
-					onClick={() => void refetch()}
+					onClick={() => void refreshCapacity()}
 				>
 					Retry
 				</Button>
