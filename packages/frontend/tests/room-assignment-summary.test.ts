@@ -11,6 +11,7 @@ import {
 	formatMinutes,
 	summarizeAdjudicationMinutes,
 	summarizeAssignmentCoverage,
+	withEffectiveSchedulingDates,
 } from "../src/pages/room-assignment-summary.js";
 
 const hall = { id: "hall", name: "Hall", pianoConfigurations: [] };
@@ -140,5 +141,20 @@ describe("room assignment summary", () => {
 			assignedRoomDays: 1,
 		});
 		expect(formatMinutes(1_234)).toBe("1,234 min");
+	});
+
+	it("uses only effective scheduling dates for coverage without changing source assignments", () => {
+		const data = capacity({
+			festivalDates: { startDate: "2027-04-14", endDate: "2027-04-14" },
+			classRules: [rule],
+			roomDays: [],
+		});
+		const effective = withEffectiveSchedulingDates(data.schedule, data.config);
+		expect(summarizeAssignmentCoverage(effective)).toEqual({
+			totalRoomDays: 1,
+			assignedRoomDays: 0,
+		});
+		expect(data.schedule.dates).toEqual(["2027-04-13", "2027-04-14"]);
+		expect(effective.assignments).toEqual(data.schedule.assignments);
 	});
 });

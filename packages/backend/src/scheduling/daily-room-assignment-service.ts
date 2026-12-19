@@ -105,12 +105,20 @@ export class DailyRoomAssignmentService {
 		return {
 			schedule,
 			classes: classes.map(
-				({ id, displayName, divisionId, classSubtypeId, isActive }) => ({
+				({
+					id,
+					displayName,
+					divisionId,
+					classSubtypeId,
+					performanceMinutes,
+					isActive,
+				}) => ({
 					id,
 					displayName,
 					divisionId,
 					divisionName: divisionNames.get(divisionId),
 					classSubtypeName: subtypeNames.get(classSubtypeId),
+					performanceMinutes,
 					isActive,
 				}),
 			),

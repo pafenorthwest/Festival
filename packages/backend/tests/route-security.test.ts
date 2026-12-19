@@ -36,7 +36,7 @@ async function createInventoryTestApp() {
 }
 
 describe("co-located route security inventory", () => {
-	it("places GET /health private-health at index 0 and keeps complete metadata for all 217 routes", async () => {
+	it("places GET /health private-health at index 0 and keeps complete metadata for all 218 routes", async () => {
 		expect(CURRENT_ROUTE_SECURITY[0]).toEqual({
 			method: "GET",
 			path: "/health",
@@ -44,7 +44,7 @@ describe("co-located route security inventory", () => {
 			csrfRequired: false,
 			browserAllowed: false,
 		});
-		expect(CURRENT_ROUTE_SECURITY).toHaveLength(217);
+		expect(CURRENT_ROUTE_SECURITY).toHaveLength(218);
 
 		const { app } = await createInventoryTestApp();
 		assertRouteSecurityInventory(app.routes, CURRENT_ROUTE_SECURITY);
@@ -64,13 +64,13 @@ describe("co-located route security inventory", () => {
 
 	it("aggregates all 7 backend route groups plus auth and private runtime modules without gaps", () => {
 		expect(ORG_ADMIN_GROUP_ROUTE_SECURITY).toHaveLength(34);
-		expect(CATALOG_GROUP_ROUTE_SECURITY).toHaveLength(44);
+		expect(CATALOG_GROUP_ROUTE_SECURITY).toHaveLength(45);
 		expect(CUSTOMER_GROUP_ROUTE_SECURITY).toHaveLength(13);
 		expect(DIRECTORY_GROUP_ROUTE_SECURITY).toHaveLength(10);
 		expect(REGISTRATION_GROUP_ROUTE_SECURITY).toHaveLength(43);
 		expect(COMMERCE_GROUP_ROUTE_SECURITY).toHaveLength(41);
 		expect(VOLUNTEERS_GROUP_ROUTE_SECURITY).toHaveLength(20);
-		expect(API_ROUTE_SECURITY).toHaveLength(205);
+		expect(API_ROUTE_SECURITY).toHaveLength(206);
 		expect(AUTH_ROUTE_SECURITY).toHaveLength(3);
 		expect(PRIVATE_RUNTIME_ROUTE_SECURITY).toHaveLength(7);
 
@@ -84,6 +84,16 @@ describe("co-located route security inventory", () => {
 		for (const route of mutatingCustomerRoutes) {
 			expect(route.csrfRequired).toBe(true);
 		}
+	});
+
+	it("requires Admin authentication for the scheduling capacity preview", () => {
+		expect(CURRENT_ROUTE_SECURITY).toContainEqual({
+			method: "POST",
+			path: "/api/organizations/:slug/admin/festivals/:festivalShortName/daily-room-assignments/capacity/preview",
+			authenticationClass: "admin",
+			csrfRequired: false,
+			browserAllowed: true,
+		});
 	});
 
 	it("declares public organization discovery and authenticated organization creation separately", () => {
