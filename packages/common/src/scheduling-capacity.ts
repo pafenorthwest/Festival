@@ -10,6 +10,11 @@ import {
 	schedulingEquipmentFingerprint,
 } from "./scheduling-capacity-resources.js";
 import {
+	effectiveSchedulingSectionLimits,
+	effectiveSchedulingWednesday,
+	schedulingCapacityDateIssues,
+} from "./scheduling-capacity-settings.js";
+import {
 	type ContiguousCapacityClaim,
 	checkContiguousCapacity,
 	checkWholeRoomDayCapacity,
@@ -27,9 +32,7 @@ import {
 	DEFAULT_BETWEEN_CLASS_GAP_MINUTES,
 	formatDurationSeconds,
 	isConcertoClassCode,
-	isWednesdayDate,
 	SCHEDULING_CLASS_DEFAULTS,
-	schedulingSectionLimits,
 	schedulingSectionPartition,
 	schedulingSectionSeconds,
 } from "./scheduling-defaults.js";
@@ -41,12 +44,10 @@ export {
 	schedulingCapacityHoursIssue,
 	schedulingEquipmentFingerprint,
 } from "./scheduling-capacity-resources.js";
+export * from "./scheduling-capacity-settings.js";
 export * from "./scheduling-capacity-types.js";
 
 const FORM_SECONDS = DEFAULT_BETWEEN_CLASS_GAP_MINUTES * 60;
-const appendixCodes = new Set(
-	SCHEDULING_CLASS_DEFAULTS.map(({ code }) => code),
-);
 
 interface ClassDemand {
 	review: SchedulingCapacityClassReview;
@@ -112,7 +113,7 @@ function evaluateClass(
 			message: `${displayName} is inactive and still has confirmed registrations.`,
 		});
 	}
-	if (!appendixCodes.has(rule.code)) {
+	if (!SCHEDULING_CLASS_DEFAULTS.some(({ code }) => code === rule.code)) {
 		review.issues.push({
 			code: "custom-class-code",
 			message: `${rule.code} is a custom code. Check its classification and whether the Wednesday Concerto deadline applies.`,
@@ -137,7 +138,7 @@ function evaluateClass(
 	}
 	const additionalParticipant =
 		rule.playingMinutes === 0 && rule.oralMinutes === 0;
-	const limits = schedulingSectionLimits(rule.playingMinutes);
+	const limits = effectiveSchedulingSectionLimits(rule);
 	const perEntrySeconds = schedulingSectionSeconds(
 		rule.playingMinutes,
 		rule.oralMinutes,
@@ -159,7 +160,7 @@ function evaluateClass(
 	if (!feasible) {
 		review.issues.push({
 			code: "section-partition-infeasible",
-			message: `${rule.code} has ${confirmedCount} confirmed entries; the default section size is ${limits.min}–${limits.max}.`,
+			message: `${rule.code} has ${confirmedCount} confirmed entries; the ${limits.source === "override" ? "configured" : "default"} section size is ${limits.min}–${limits.max}.`,
 		});
 	}
 
@@ -340,8 +341,10 @@ export function evaluateSchedulingCapacity(
 ): SchedulingCapacityReview {
 	const { schedule, classes, confirmedCounts, config } = input;
 	const resources = buildCapacityResources(input);
-	const wednesdayDeadlineDate =
-		[...schedule.dates].sort().find(isWednesdayDate) ?? null;
+	const wednesdayDeadlineDate = effectiveSchedulingWednesday(
+		schedule.dates,
+		config,
+	);
 	const rules = new Map(config.classRules.map((rule) => [rule.classId, rule]));
 	const demandByDivision = new Map<string, ClassDemand[]>();
 	const divisionNames = new Map<string, string>();
@@ -368,7 +371,7 @@ export function evaluateSchedulingCapacity(
 
 	const divisionReviews: SchedulingCapacityDivisionReview[] = [];
 	const allDemands = [...demandByDivision.values()].flat();
-	const issues: SchedulingCapacityReview["issues"] = [];
+	const issues = schedulingCapacityDateIssues(schedule.dates, config);
 	const intervals = new Map(
 		resources.map(({ key, availableIntervalMinutes }) => [
 			key,

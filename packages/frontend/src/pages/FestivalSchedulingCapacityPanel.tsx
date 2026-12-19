@@ -1,10 +1,4 @@
-import type {
-	DailyRoomAssignmentsResponse,
-	SchedulingCapacityCatalogClass,
-	SchedulingCapacityConfig,
-	SchedulingCapacityHours,
-	SchedulingCapacityResponse,
-} from "@festival/common";
+import type { SchedulingCapacityResponse } from "@festival/common";
 import {
 	createEffect,
 	createMemo,
@@ -19,34 +13,25 @@ import { Button } from "../components/Button.js";
 import { ApiError } from "../lib/api/client.js";
 import type { dailyRoomAssignmentsApi } from "../lib/api/daily-room-assignments.js";
 import { SchedulingCapacityClassEditor } from "./SchedulingCapacityClassEditor.js";
+import { SchedulingCapacityDatesEditor } from "./SchedulingCapacityDatesEditor.js";
 import { SchedulingCapacityReport } from "./SchedulingCapacityReport.js";
 import {
 	SchedulingCapacityHoursEditor,
 	SchedulingCapacityRoomDayEditor,
 } from "./SchedulingCapacityRoomDayEditor.js";
 
-type ClassRule = SchedulingCapacityConfig["classRules"][number];
-type RoomDay = SchedulingCapacityConfig["roomDays"][number];
-type Editor =
-	| {
-			mode: "defaults";
-			base: SchedulingCapacityResponse;
-			hours: SchedulingCapacityHours;
-	  }
-	| {
-			mode: "class";
-			base: SchedulingCapacityResponse;
-			catalogClass: SchedulingCapacityCatalogClass;
-			rule: ClassRule;
-	  }
-	| {
-			mode: "room";
-			base: SchedulingCapacityResponse;
-			assignedClassIds: string[];
-			room: DailyRoomAssignmentsResponse["rooms"][number];
-			roomDay: RoomDay;
-	  };
-
+import {
+	classDraft,
+	datesDraft,
+	defaultsDraft,
+	type Editor,
+	emptyHours,
+	roomDraft,
+	saveLabels,
+	saveNotices,
+	updatedConfig,
+	useEffectiveDefaultHours,
+} from "./scheduling-capacity-editor-state.js";
 export function FestivalSchedulingCapacityPanel(props: {
 	api: () => Promise<ReturnType<typeof dailyRoomAssignmentsApi>>;
 	refresh: number;
@@ -61,6 +46,7 @@ export function FestivalSchedulingCapacityPanel(props: {
 	const data = () => (capacity.error ? undefined : capacity.latest);
 	const [chosenClass, setChosenClass] = createSignal("");
 	const [editor, setEditor] = createSignal<Editor>();
+	const [preview, setPreview] = createSignal<SchedulingCapacityResponse>();
 	const [saving, setSaving] = createSignal(false);
 	const [conflict, setConflict] = createSignal(false);
 	const [error, setError] = createSignal("");
@@ -90,6 +76,7 @@ export function FestivalSchedulingCapacityPanel(props: {
 	});
 	const title = () => {
 		const draft = editor();
+		if (draft?.mode === "dates") return "Festival scheduling dates";
 		if (draft?.mode === "defaults") return "Festival default daily hours";
 		if (draft?.mode === "class") return draft.catalogClass.displayName;
 		if (draft?.mode === "room")
@@ -100,10 +87,27 @@ export function FestivalSchedulingCapacityPanel(props: {
 	function beginEdit(next: Editor, button: HTMLButtonElement) {
 		opener = button;
 		setConflict(false);
+		setPreview(undefined);
 		setError("");
 		setNotice("");
 		setEditor(next);
 		dialog.showModal();
+	}
+
+	function openDates(button: HTMLButtonElement) {
+		const snapshot = data();
+		if (!snapshot || capacity.loading) return;
+		beginEdit(
+			{
+				mode: "dates",
+				base: snapshot,
+				settings: {
+					festivalDates: snapshot.config.festivalDates,
+					wednesdayDeadline: snapshot.config.wednesdayDeadline,
+				},
+			},
+			button,
+		);
 	}
 
 	function openDefaults(button: HTMLButtonElement) {
@@ -205,6 +209,7 @@ export function FestivalSchedulingCapacityPanel(props: {
 		const target = opener;
 		opener = undefined;
 		setEditor(undefined);
+		setPreview(undefined);
 		if (target) {
 			requestAnimationFrame(() => {
 				if (dialog.open) return;
@@ -233,47 +238,53 @@ export function FestivalSchedulingCapacityPanel(props: {
 		}
 	}
 
-	async function saveEditor() {
+	function revisionConflict() {
+		setConflict(true);
+		setPreview(undefined);
+		setError(
+			"Capacity settings changed. Reopen this editor to use the latest settings and preview again.",
+		);
+		void refreshAfterConflict();
+	}
+
+	async function submitEditor() {
 		const draft = editor();
 		if (!draft || saving() || conflict()) return;
+		const proposed = preview();
+		const expectedRevision = proposed?.revision ?? draft.base.revision;
 		const snapshot = data();
-		if (snapshot && snapshot.revision !== draft.base.revision) {
-			setConflict(true);
-			setError(
-				"Capacity settings changed. Reopen this editor to use the latest settings.",
-			);
+		if (snapshot && snapshot.revision !== expectedRevision) {
+			revisionConflict();
 			return;
 		}
 		setSaving(true);
 		setError("");
 		try {
 			const client = await props.api();
+			if (!proposed) {
+				setPreview(
+					await client.previewCapacity(updatedConfig(draft), expectedRevision),
+				);
+				return;
+			}
 			const saved = await client.saveCapacity(
-				updatedConfig(draft),
-				draft.base.revision,
+				proposed.config,
+				proposed.revision,
 			);
 			mutate(saved);
 			props.onSave?.(saved);
-			setNotice(
-				draft.mode === "class"
-					? "Class requirements saved."
-					: draft.mode === "defaults"
-						? "Festival default hours saved."
-						: "Room hours and equipment review saved.",
-			);
+			setNotice(saveNotices[draft.mode]);
 			dismissEditor();
 		} catch (err) {
 			if (err instanceof ApiError && err.status === 409) {
-				setConflict(true);
-				setError(
-					"Capacity settings changed. Reopen this editor to use the latest settings.",
-				);
-				void refreshAfterConflict();
+				revisionConflict();
 			} else {
 				setError(
 					err instanceof Error
 						? err.message
-						: "Could not save capacity settings.",
+						: proposed
+							? "Could not save capacity settings."
+							: "Could not preview capacity settings.",
 				);
 			}
 		} finally {
@@ -308,6 +319,17 @@ export function FestivalSchedulingCapacityPanel(props: {
 				{(snapshot) => (
 					<>
 						<p role="status">{notice()}</p>
+						<p>Configuration revision {snapshot().revision}</p>
+						<Button
+							type="button"
+							variant="secondary"
+							disabled={
+								capacity.loading || snapshot().schedule.dates.length === 0
+							}
+							onClick={(event) => openDates(event.currentTarget)}
+						>
+							Edit scheduling dates
+						</Button>
 						<p>
 							Festival default daily hours:{" "}
 							{snapshot().config.defaultHours
@@ -366,6 +388,7 @@ export function FestivalSchedulingCapacityPanel(props: {
 			<dialog
 				ref={dialog}
 				class="panel room-assignment-dialog scheduling-capacity-editor"
+				classList={{ "scheduling-capacity-preview": Boolean(preview()) }}
 				aria-labelledby="scheduling-capacity-editor-title"
 				onClose={closeEditor}
 				onCancel={(event) => {
@@ -376,44 +399,76 @@ export function FestivalSchedulingCapacityPanel(props: {
 				<form
 					onSubmit={(event) => {
 						event.preventDefault();
-						void saveEditor();
+						void submitEditor();
 					}}
 				>
 					<fieldset disabled={saving()}>
-						<Switch>
-							<Match when={defaultsDraft(editor())}>
-								{(draft) => (
-									<SchedulingCapacityHoursEditor
-										hours={draft().hours}
-										onChange={(hours) => setEditor({ ...draft(), hours })}
-									/>
-								)}
-							</Match>
-							<Match when={classDraft(editor())}>
-								{(draft) => (
-									<SchedulingCapacityClassEditor
-										rule={draft().rule}
-										wednesdayDeadlineDate={
-											draft().base.review.wednesdayDeadlineDate
-										}
-										onChange={(rule) => setEditor({ ...draft(), rule })}
-									/>
-								)}
-							</Match>
-							<Match when={roomDraft(editor())}>
-								{(draft) => (
-									<SchedulingCapacityRoomDayEditor
-										room={draft().room}
-										roomDay={draft().roomDay}
-										classes={draft().base.classes}
-										classRules={draft().base.config.classRules}
-										defaultHours={draft().base.config.defaultHours}
-										assignedClassIds={draft().assignedClassIds}
-										onChange={(roomDay) => setEditor({ ...draft(), roomDay })}
-									/>
-								)}
-							</Match>
-						</Switch>
+						<Show
+							when={preview()}
+							fallback={
+								<Switch>
+									<Match when={datesDraft(editor())}>
+										{(draft) => (
+											<SchedulingCapacityDatesEditor
+												settings={draft().settings}
+												scheduleDates={draft().base.schedule.dates}
+												onChange={(settings) =>
+													setEditor({ ...draft(), settings })
+												}
+											/>
+										)}
+									</Match>
+									<Match when={defaultsDraft(editor())}>
+										{(draft) => (
+											<SchedulingCapacityHoursEditor
+												hours={draft().hours}
+												onChange={(hours) => setEditor({ ...draft(), hours })}
+											/>
+										)}
+									</Match>
+									<Match when={classDraft(editor())}>
+										{(draft) => (
+											<SchedulingCapacityClassEditor
+												rule={draft().rule}
+												performanceMinutes={
+													draft().catalogClass.performanceMinutes
+												}
+												wednesdayDeadlineDate={
+													draft().base.review.wednesdayDeadlineDate
+												}
+												onChange={(rule) => setEditor({ ...draft(), rule })}
+											/>
+										)}
+									</Match>
+									<Match when={roomDraft(editor())}>
+										{(draft) => (
+											<SchedulingCapacityRoomDayEditor
+												room={draft().room}
+												roomDay={draft().roomDay}
+												classes={draft().base.classes}
+												classRules={draft().base.config.classRules}
+												defaultHours={draft().base.config.defaultHours}
+												assignedClassIds={draft().assignedClassIds}
+												onChange={(roomDay) =>
+													setEditor({ ...draft(), roomDay })
+												}
+											/>
+										)}
+									</Match>
+								</Switch>
+							}
+						>
+							{(proposed) => (
+								<>
+									<h4>Capacity preview</h4>
+									<p role="status">
+										Preview of proposed settings at revision{" "}
+										{proposed().revision}. Changes have not been saved.
+									</p>
+									<SchedulingCapacityReport data={proposed()} />
+								</>
+							)}
+						</Show>
 						<Show when={error()}>
 							<p role="alert">{error()}</p>
 						</Show>
@@ -421,12 +476,22 @@ export function FestivalSchedulingCapacityPanel(props: {
 							<Button type="button" variant="secondary" onClick={dismissEditor}>
 								{conflict() ? "Close" : "Cancel"}
 							</Button>
+							<Show when={preview()}>
+								<Button
+									type="button"
+									variant="secondary"
+									onClick={() => {
+										setPreview(undefined);
+										setError("");
+									}}
+								>
+									Back to edit
+								</Button>
+							</Show>
 							<Button type="submit" disabled={conflict()}>
-								{editor()?.mode === "defaults"
-									? "Save default hours"
-									: editor()?.mode === "class"
-										? "Save class requirements"
-										: "Save hours and equipment"}
+								{preview()
+									? saveLabels[editor()?.mode ?? "room"]
+									: "Preview capacity"}
 							</Button>
 						</div>
 					</fieldset>
@@ -434,66 +499,4 @@ export function FestivalSchedulingCapacityPanel(props: {
 			</dialog>
 		</section>
 	);
-}
-
-function emptyHours(): SchedulingCapacityHours {
-	return {
-		startTime: "",
-		endTime: "",
-		dayType: "full",
-		lunch: { startTime: "", endTime: "" },
-		breaks: [
-			{ startTime: "", endTime: "" },
-			{ startTime: "", endTime: "" },
-		],
-	};
-}
-
-function defaultsDraft(editor: Editor | undefined) {
-	return editor?.mode === "defaults" ? editor : undefined;
-}
-
-function classDraft(editor: Editor | undefined) {
-	return editor?.mode === "class" ? editor : undefined;
-}
-
-function roomDraft(editor: Editor | undefined) {
-	return editor?.mode === "room" ? editor : undefined;
-}
-
-function useEffectiveDefaultHours(
-	roomDay: RoomDay,
-	defaultHours: SchedulingCapacityHours | undefined,
-): RoomDay {
-	return roomDay.useDefaultHours && defaultHours
-		? { ...roomDay, ...defaultHours }
-		: roomDay;
-}
-
-function updatedConfig(draft: Editor): SchedulingCapacityConfig {
-	const config = draft.base.config;
-	if (draft.mode === "defaults") {
-		return { ...config, defaultHours: draft.hours };
-	}
-	if (draft.mode === "class") {
-		return {
-			...config,
-			classRules: [
-				...config.classRules.filter(
-					(item) => item.classId !== draft.rule.classId,
-				),
-				{ ...draft.rule, code: draft.rule.code.trim().toUpperCase() },
-			],
-		};
-	}
-	const { date, roomId } = draft.roomDay;
-	return {
-		...config,
-		roomDays: [
-			...config.roomDays.filter(
-				(item) => item.date !== date || item.roomId !== roomId,
-			),
-			useEffectiveDefaultHours(draft.roomDay, config.defaultHours),
-		],
-	};
 }

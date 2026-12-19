@@ -83,6 +83,17 @@ function capacityAt(
 const byText = (root: DNode, tag: string, text: string) =>
 	allEls(root).find((el) => el.tag === tag && textOf(el).includes(text));
 
+/** Submits the editor form twice: once to preview, then to save. */
+async function previewThenSave(dialog: DNode) {
+	for (let step = 0; step < 2; step++) {
+		const form = allEls(dialog).find((el) => el.tag === "form") as DNode;
+		(form.props.onSubmit as (event: unknown) => void)({
+			preventDefault: () => undefined,
+		});
+		await flush();
+	}
+}
+
 /** Mounts the panel, opens the default hours editor, and submits a stale save. */
 async function mountAndSubmitStaleSave(
 	loadCapacity: (call: number) => Promise<SchedulingCapacityResponse>,
@@ -91,6 +102,10 @@ async function mountAndSubmitStaleSave(
 	let loads = 0;
 	const api = {
 		getCapacity: () => loadCapacity(loads++),
+		previewCapacity: async (
+			config: SchedulingCapacityResponse["config"],
+			expectedRevision: number,
+		) => ({ ...capacityAt(expectedRevision, "08:30"), config }),
 		saveCapacity: async () => {
 			throw new ApiError("Capacity settings changed.", 409);
 		},
@@ -119,11 +134,7 @@ async function mountAndSubmitStaleSave(
 	(edit.props.onClick as (event: unknown) => void)({ currentTarget: edit });
 	await flush();
 
-	const form = allEls(dialog).find((el) => el.tag === "form") as DNode;
-	(form.props.onSubmit as (event: unknown) => void)({
-		preventDefault: () => undefined,
-	});
-	await flush();
+	await previewThenSave(dialog);
 
 	return {
 		root,
@@ -193,6 +204,8 @@ it.each([
 	const summaryResponse = Promise.withResolvers<Response>();
 	let reads = 0;
 	globalThis.fetch = (async (input, init) => {
+		if (String(input).endsWith("/capacity/preview"))
+			return Response.json(stale);
 		if (!String(input).endsWith("/capacity"))
 			return Response.json(stale.schedule);
 		if (init?.method === "PUT")
@@ -232,11 +245,7 @@ it.each([
 	(edit.props.onClick as (event: unknown) => void)({ currentTarget: edit });
 	await flush();
 
-	const form = allEls(dialog).find((el) => el.tag === "form") as DNode;
-	(form.props.onSubmit as (event: unknown) => void)({
-		preventDefault: () => undefined,
-	});
-	await flush();
+	await previewThenSave(dialog);
 
 	const retry = byText(root, "button", "Retry minutes") as DNode;
 	(retry.props.onClick as () => void)();

@@ -14,6 +14,7 @@ import { FestivalRoomAssignmentGrid } from "./FestivalRoomAssignmentGrid.js";
 import { FestivalSchedulingCapacityPanel } from "./FestivalSchedulingCapacityPanel.js";
 import { RoomAssignmentHoursFieldset } from "./RoomAssignmentHoursFieldset.js";
 import { RoomAssignmentSummaryCards } from "./RoomAssignmentSummaryCards.js";
+import { withEffectiveSchedulingDates } from "./room-assignment-summary.js";
 
 type Room = DailyRoomAssignmentsResponse["rooms"][number];
 type Editor =
@@ -90,7 +91,12 @@ export function FestivalRoomAssignmentsPage(props: {
 	};
 	const capacityData = () =>
 		capacitySummary.error ? undefined : capacitySummary.latest;
-
+	const effectiveSetup = createMemo(() => {
+		const current = setup();
+		return (
+			current && withEffectiveSchedulingDates(current, capacityData()?.config)
+		);
+	});
 	function openEditor(draft: Editor, button: HTMLButtonElement) {
 		opener = button;
 		setError("");
@@ -257,7 +263,7 @@ export function FestivalRoomAssignmentsPage(props: {
 						Retry
 					</Button>
 				</Show>
-				<Show when={setup()}>
+				<Show when={effectiveSetup()}>
 					{(data) => (
 						<>
 							<p role="status">{notice()}</p>
