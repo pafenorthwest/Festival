@@ -1,4 +1,5 @@
 import {
+	effectiveSchedulingSectionLimits,
 	inferClassTypeFromCode,
 	isWednesdayDeadlineCode,
 	resolveSchedulingClassDateWindow,
@@ -16,6 +17,7 @@ function normalizeCode(code: string): string {
 
 export function SchedulingCapacityClassEditor(props: {
 	rule: ClassRule;
+	performanceMinutes?: number;
 	wednesdayDeadlineDate: string | null;
 	onChange: (rule: ClassRule) => void;
 }) {
@@ -26,6 +28,7 @@ export function SchedulingCapacityClassEditor(props: {
 		);
 	const dateWindow = () =>
 		resolveSchedulingClassDateWindow(props.rule, props.wednesdayDeadlineDate);
+	const sectionLimits = () => effectiveSchedulingSectionLimits(props.rule);
 
 	function changeCode(code: string) {
 		// Compare with the rule before typing so intermediate text cannot erase overrides.
@@ -107,6 +110,77 @@ export function SchedulingCapacityClassEditor(props: {
 					/>
 				</label>
 			</div>
+			<Show when={props.performanceMinutes !== undefined}>
+				<p>
+					Published performance minutes: {props.performanceMinutes} (read-only).
+					<Show when={props.performanceMinutes !== props.rule.playingMinutes}>
+						{" "}
+						Scheduling Playing differs from the published value.
+					</Show>
+				</p>
+			</Show>
+			<label class="class-checkbox-field">
+				<input
+					type="checkbox"
+					checked={props.rule.sectionLimits !== undefined}
+					onChange={(event) => {
+						const { min, max } = sectionLimits();
+						props.onChange({
+							...props.rule,
+							sectionLimits: event.currentTarget.checked
+								? { min, max }
+								: undefined,
+						});
+					}}
+				/>
+				<span>Override default section limits</span>
+			</label>
+			<div class="scheduling-capacity-fields">
+				<label class="field">
+					<span>Minimum entries per section</span>
+					<input
+						type="number"
+						required
+						min="1"
+						max={sectionLimits().max}
+						readOnly={sectionLimits().source === "default"}
+						value={sectionLimits().min}
+						onInput={(event) =>
+							props.onChange({
+								...props.rule,
+								sectionLimits: {
+									min: event.currentTarget.valueAsNumber,
+									max: sectionLimits().max,
+								},
+							})
+						}
+					/>
+				</label>
+				<label class="field">
+					<span>Maximum entries per section</span>
+					<input
+						type="number"
+						required
+						min={sectionLimits().min}
+						readOnly={sectionLimits().source === "default"}
+						value={sectionLimits().max}
+						onInput={(event) =>
+							props.onChange({
+								...props.rule,
+								sectionLimits: {
+									min: sectionLimits().min,
+									max: event.currentTarget.valueAsNumber,
+								},
+							})
+						}
+					/>
+				</label>
+			</div>
+			<p>
+				{sectionLimits().source === "default"
+					? "Default limits follow Scheduling Playing minutes."
+					: "Section limits use a staff override."}
+			</p>
 			<div class="scheduling-capacity-fields">
 				<label class="field">
 					<span>Earliest finish date</span>

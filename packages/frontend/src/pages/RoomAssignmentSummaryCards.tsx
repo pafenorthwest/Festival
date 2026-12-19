@@ -42,7 +42,7 @@ export function RoomAssignmentSummaryCards(props: {
 				<strong class="room-assignment-summary-value">
 					{coverage().totalRoomDays.toLocaleString()}
 				</strong>
-				<p>Listed rooms × festival dates.</p>
+				<p>Listed rooms × scheduling dates.</p>
 			</div>
 			<div class="room-assignment-summary-card" aria-busy={props.loading}>
 				<span class="room-assignment-summary-label">

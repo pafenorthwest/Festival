@@ -2881,6 +2881,10 @@ button.admin-performer-result[aria-pressed="true"] {
 	min-width: 0;
 }
 
+.scheduling-capacity-preview {
+	width: min(84rem, calc(100% - 2rem));
+}
+
 .scheduling-capacity-table {
 	width: 100%;
 	border-collapse: collapse;

@@ -1,4 +1,5 @@
 import type { DailyRoomAssignmentsResponse } from "./daily-room-assignments.js";
+import { effectiveSchedulingDates } from "./scheduling-capacity-settings.js";
 import type {
 	SchedulingCapacityCatalogClass,
 	SchedulingCapacityClassRule,
@@ -266,7 +267,7 @@ export function buildCapacityResources({
 		schedule.adjudicators.map((judge) => [judge.id, judge]),
 	);
 	const activeClassIds = new Set(schedule.classes.map(({ id }) => id));
-	return schedule.dates.flatMap((date) =>
+	return effectiveSchedulingDates(schedule.dates, config).flatMap((date) =>
 		schedule.rooms.map((room) => {
 			const key = roomDayKey(date, room.id);
 			const assignment = assignments.get(key);
