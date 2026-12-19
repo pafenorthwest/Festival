@@ -19,7 +19,7 @@ import {
 type CapacityResources = Omit<SchedulingCapacityInput, "config">;
 export type SchedulingCapacityRegistrationReader = Pick<
 	ClassRegistrationService,
-	"listSchedulingEligibleRegistrations"
+	"countRegisteredByClass"
 >;
 
 function getConfigScope({ schedule, classes }: CapacityResources) {
@@ -178,17 +178,13 @@ export class SchedulingCapacityService {
 	private async loadResources(
 		festival: FestivalRecord,
 	): Promise<CapacityResources> {
-		const [{ schedule, classes }, registrations] = await Promise.all([
+		const [{ schedule, classes }, confirmedCounts] = await Promise.all([
 			this.dailyRooms.getScheduleWithCatalog(festival, true),
-			this.registrations.listSchedulingEligibleRegistrations(
+			this.registrations.countRegisteredByClass(
 				festival.organizationId,
 				festival.id,
 			),
 		]);
-		const counts = new Map<string, number>();
-		for (const { festivalClassId } of registrations) {
-			counts.set(festivalClassId, (counts.get(festivalClassId) ?? 0) + 1);
-		}
-		return { schedule, classes, confirmedCounts: Object.fromEntries(counts) };
+		return { schedule, classes, confirmedCounts };
 	}
 }

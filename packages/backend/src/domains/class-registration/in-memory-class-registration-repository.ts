@@ -225,6 +225,24 @@ export class InMemoryClassRegistrationRepository
 		};
 	}
 
+	async countRegisteredByClass(
+		organizationId: string,
+		festivalId: string,
+	): Promise<Record<string, number>> {
+		const counts = new Map<string, number>();
+		for (const registration of this.store.records.values()) {
+			if (
+				registration.organizationId === organizationId &&
+				registration.festivalId === festivalId &&
+				registration.state === "registered"
+			) {
+				const classId = registration.festivalClassId;
+				counts.set(classId, (counts.get(classId) ?? 0) + 1);
+			}
+		}
+		return Object.fromEntries(counts);
+	}
+
 	async listSchedulingEligibleRegistrations(
 		organizationId: string,
 		festivalId: string,

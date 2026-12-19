@@ -33,6 +33,7 @@ import {
 	queryClassRegistrationsByClass,
 	queryClassRegistrationsByParent,
 	queryClassRegistrationTransitions,
+	queryRegisteredCountsByClass,
 	querySchedulingEligibleRegistrations,
 } from "./postgres-class-registration-read-queries.js";
 import type {
@@ -152,6 +153,18 @@ export class PostgresClassRegistrationRepository
 			this.schema,
 			organizationId,
 			festivalClassId,
+		);
+	}
+
+	countRegisteredByClass(
+		organizationId: string,
+		festivalId: string,
+	): Promise<Record<string, number>> {
+		return queryRegisteredCountsByClass(
+			sql,
+			this.schema,
+			organizationId,
+			festivalId,
 		);
 	}
 
