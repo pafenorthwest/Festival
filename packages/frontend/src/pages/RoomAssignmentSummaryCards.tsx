@@ -11,15 +11,24 @@ import {
 } from "./room-assignment-summary.js";
 
 export function RoomAssignmentSummaryCards(props: {
-	schedule: DailyRoomAssignmentsResponse;
+	schedule: DailyRoomAssignmentsResponse | undefined;
 	capacity: SchedulingCapacityResponse | undefined;
 	loading: boolean;
 	failed: boolean;
 	onRetry: () => void;
 }) {
-	const coverage = createMemo(() =>
-		summarizeAssignmentCoverage(props.schedule),
-	);
+	const coverage = createMemo(() => {
+		const schedule = props.schedule;
+		return schedule ? summarizeAssignmentCoverage(schedule) : undefined;
+	});
+	const unknownCoverage = () => (props.failed ? "Unavailable" : "—");
+	const coverageLabel = () => {
+		const summary = coverage();
+		if (!summary) return unknownCoverage();
+		const { totalRoomDays, assignedRoomDays } = summary;
+		if (!totalRoomDays) return "—";
+		return `${assignedRoomDays} / ${totalRoomDays} (${Math.round((assignedRoomDays / totalRoomDays) * 100)}%)`;
+	};
 	const minutes = createMemo(() => {
 		const data = props.capacity;
 		return data ? summarizeAdjudicationMinutes(data) : undefined;
@@ -40,7 +49,7 @@ export function RoomAssignmentSummaryCards(props: {
 			<div class="room-assignment-summary-card">
 				<span class="room-assignment-summary-label">Room-days</span>
 				<strong class="room-assignment-summary-value">
-					{coverage().totalRoomDays.toLocaleString()}
+					{coverage()?.totalRoomDays.toLocaleString() ?? unknownCoverage()}
 				</strong>
 				<p>Listed rooms × scheduling dates.</p>
 			</div>
@@ -83,14 +92,7 @@ export function RoomAssignmentSummaryCards(props: {
 			</div>
 			<div class="room-assignment-summary-card">
 				<span class="room-assignment-summary-label">Assignment coverage</span>
-				<strong class="room-assignment-summary-value">
-					<Show when={coverage().totalRoomDays} fallback="—">
-						{(total) => {
-							const assigned = coverage().assignedRoomDays;
-							return `${assigned} / ${total()} (${Math.round((assigned / total()) * 100)}%)`;
-						}}
-					</Show>
-				</strong>
+				<strong class="room-assignment-summary-value">{coverageLabel()}</strong>
 				<p>Unique room-days with a listed adjudicator.</p>
 			</div>
 		</section>

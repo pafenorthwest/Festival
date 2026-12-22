@@ -393,20 +393,22 @@ it.each([
 	(retry.props.onClick as () => void)();
 	await flush();
 
-	const grid = allEls(root).find(
-		(el) => el.props["aria-label"] === "Daily room assignments",
-	) as DNode;
+	const grid = () =>
+		allEls(root).find(
+			(el) => el.props["aria-label"] === "Daily room assignments",
+		) as DNode;
 	if (delayedRequest === "conflict") {
-		expect(textOf(grid)).toContain("09:30");
+		expect(textOf(grid())).toContain("09:30");
 		conflictResponse.resolve(Response.json(afterConflict));
 	} else {
+		expect(grid()).toBeUndefined();
 		conflictResponse.resolve(Response.json(latest));
 		await flush();
-		expect(textOf(grid)).toContain("09:30");
+		expect(textOf(grid())).toContain("09:30");
 		summaryResponse.resolve(Response.json(afterConflict));
 	}
 	await flush();
 
 	expect(boundaryErrors).toEqual([]);
-	expect(textOf(grid)).toContain("09:30");
+	expect(textOf(grid())).toContain("09:30");
 });

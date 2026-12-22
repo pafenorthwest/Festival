@@ -321,6 +321,85 @@ test("staff preview, cancel and save scheduling date ranges while preserving roo
 	await expect(mainAssignment).toBeVisible();
 });
 
+test("staff keep scheduling dates scoped when capacity loading fails", async ({ page, request, capacity }) => {
+	const soloId = capacity.classId(solo);
+	const { main, recital, adjudicator } = await seedAssignedRooms(request, soloId);
+	await capacity.save({
+		festivalDates: { startDate: firstDay, endDate: firstDay },
+		classRules: [soloRule(soloId)],
+		roomDays: [],
+	});
+	await page.addInitScript(() => {
+		let failCapacity = true;
+		window.addEventListener("e2e-capacity-fail", () => { failCapacity = true; });
+		window.addEventListener("e2e-capacity-recover", () => { failCapacity = false; });
+		const originalFetch = window.fetch.bind(window);
+		window.fetch = (input, init) => {
+			const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+			const method = init?.method ?? (input instanceof Request ? input.method : "GET");
+			if (failCapacity && method.toUpperCase() === "GET" && url.endsWith("/daily-room-assignments/capacity")) {
+				return Promise.reject(new TypeError("Simulated capacity request failure"));
+			}
+			return originalFetch(input, init);
+		};
+	});
+	await openRoomAssignments(page);
+	const grid = page.getByRole("table", { name: "Daily room assignments" });
+	const summary = page.getByRole("region", { name: "Scheduling summary" });
+	const coverage = summary.locator(".room-assignment-summary-card")
+		.filter({ has: page.getByText("Assignment coverage", { exact: true }) })
+		.locator(".room-assignment-summary-value");
+	const roomDays = summary.locator(".room-assignment-summary-card")
+		.filter({ has: page.getByText("Room-days", { exact: true }) })
+		.locator(".room-assignment-summary-value");
+	const retry = summary.getByRole("button", { name: "Retry minutes" });
+	const included = assignmentButton(page, main.name, firstDay, adjudicator);
+	const excluded = assignmentButton(page, recital.name, nextDay, adjudicator);
+	await expect(retry).toBeVisible();
+	await expect(coverage).toHaveText("Unavailable");
+	await expect(roomDays).toHaveText("Unavailable");
+	await expect(grid).toHaveCount(0);
+	await expect(page.getByRole("button", { name: "Add adjudicator" })).toBeEnabled();
+
+	await page.evaluate(() => window.dispatchEvent(new Event("e2e-capacity-recover")));
+	await retry.click();
+	await expect(grid).toBeVisible();
+	await expect(included).toBeEnabled();
+	await expect(excluded).toHaveCount(0);
+	await expect(grid.getByRole("columnheader")).toHaveText(["Room", firstDay]);
+	const savedCoverage = await coverage.innerText();
+	const savedRoomDays = await roomDays.innerText();
+	const roomCount = await grid.locator("tbody tr").count();
+	const assignedCount = await grid.getByRole("button", { name: /^Edit / }).count();
+	expect(roomCount).toBeGreaterThan(0);
+	expect(assignedCount).toBeGreaterThan(0);
+	expect(savedRoomDays).toBe(String(roomCount));
+	expect(savedCoverage).toBe(`${assignedCount} / ${roomCount} (${Math.round((assignedCount / roomCount) * 100)}%)`);
+
+	await page.evaluate(() => window.dispatchEvent(new Event("e2e-capacity-fail")));
+	await page.getByRole("button", { name: "Add adjudicator" }).click();
+	const editor = page.getByRole("dialog", { name: "Add adjudicator" });
+	await editor.getByRole("textbox", { name: "Name", exact: true }).fill(`Capacity retry ${randomUUID().slice(0, 8)}`);
+	await editor.getByRole("checkbox", { name: solo }).check();
+	await editor.getByRole("button", { name: "Save adjudicator" }).click();
+	await expect(editor).toBeHidden();
+	await expect(retry).toBeVisible();
+	await expect(grid).toBeVisible();
+	await expect(included).toBeEnabled();
+	await expect(excluded).toHaveCount(0);
+	await expect(grid.getByRole("columnheader")).toHaveText(["Room", firstDay]);
+	await expect(coverage).toHaveText(savedCoverage);
+	await expect(roomDays).toHaveText(savedRoomDays);
+
+	await page.evaluate(() => window.dispatchEvent(new Event("e2e-capacity-recover")));
+	await retry.click();
+	await expect(retry).toHaveCount(0);
+	await expect(included).toBeEnabled();
+	await expect(excluded).toHaveCount(0);
+	await expect(grid.getByRole("columnheader")).toHaveText(["Room", firstDay]);
+	await expect(coverage).toHaveText(savedCoverage);
+});
+
 test("staff save and clear independent class finish date limits", async ({ page, capacity }) => {
 	await openRoomAssignments(page);
 	const concertoId = capacity.classId(concerto);
