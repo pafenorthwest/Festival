@@ -3,7 +3,7 @@ import {
 	isWednesdayDate,
 	type SchedulingCapacityConfig,
 } from "@festival/common";
-import { For } from "solid-js";
+import { For, Show } from "solid-js";
 import { Button } from "../components/Button.js";
 
 type DateSettings = Pick<
@@ -29,18 +29,17 @@ export function SchedulingCapacityDatesEditor(props: {
 			roomDays: [],
 			...props.settings,
 		}).filter(isWednesdayDate);
+	const staleDeadline = () => {
+		const deadline = props.settings.wednesdayDeadline;
+		return deadline && !wednesdays().includes(deadline) ? deadline : undefined;
+	};
+	const deadlineOptions = () => {
+		const stale = staleDeadline();
+		return stale ? [...wednesdays(), stale].sort() : wednesdays();
+	};
 
 	function changeRange(festivalDates: DateSettings["festivalDates"]) {
-		const wednesdayDeadline = props.settings.wednesdayDeadline;
-		const withinRange =
-			!festivalDates ||
-			(wednesdayDeadline &&
-				festivalDates.startDate <= wednesdayDeadline &&
-				wednesdayDeadline <= festivalDates.endDate);
-		props.onChange({
-			festivalDates,
-			wednesdayDeadline: withinRange ? wednesdayDeadline : undefined,
-		});
+		props.onChange({ ...props.settings, festivalDates });
 	}
 
 	return (
@@ -91,6 +90,7 @@ export function SchedulingCapacityDatesEditor(props: {
 				<span>Wednesday deadline</span>
 				<select
 					value={props.settings.wednesdayDeadline ?? ""}
+					aria-invalid={Boolean(staleDeadline())}
 					onChange={(event) =>
 						props.onChange({
 							...props.settings,
@@ -102,11 +102,22 @@ export function SchedulingCapacityDatesEditor(props: {
 						First Wednesday in scheduling dates{" "}
 						{wednesdays()[0] ? `(${wednesdays()[0]})` : "(none)"}
 					</option>
-					<For each={wednesdays()}>
-						{(date) => <option value={date}>{date}</option>}
+					<For each={deadlineOptions()}>
+						{(date) => (
+							<option value={date}>
+								{date}
+								{date === staleDeadline() ? " (unavailable)" : ""}
+							</option>
+						)}
 					</For>
 				</select>
 			</label>
+			<Show when={staleDeadline()}>
+				<p role="alert">
+					Choose a Wednesday within the scheduling dates, or use the first
+					Wednesday default.
+				</p>
+			</Show>
 		</>
 	);
 }

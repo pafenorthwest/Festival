@@ -144,17 +144,64 @@ describe("room assignment summary", () => {
 	});
 
 	it("uses only effective scheduling dates for coverage without changing source assignments", () => {
-		const data = capacity({
-			festivalDates: { startDate: "2027-04-14", endDate: "2027-04-14" },
-			classRules: [rule],
-			roomDays: [],
+		const data = capacity(
+			{
+				festivalDates: { startDate: "2027-04-14", endDate: "2027-04-14" },
+				classRules: [rule],
+				roomDays: [],
+			},
+			[assignment("2027-04-13", "hall"), assignment("2027-04-14", "hall")],
+		);
+		const effective = withEffectiveSchedulingDates(data.schedule, data.config);
+		expect(effective.dates).toEqual(["2027-04-14"]);
+		expect(summarizeAssignmentCoverage(effective)).toEqual({
+			totalRoomDays: 1,
+			assignedRoomDays: 1,
 		});
+		expect(data.schedule.dates).toEqual(["2027-04-13", "2027-04-14"]);
+		expect(effective.assignments).toEqual(data.schedule.assignments);
+	});
+
+	it("ignores assignments that exist only on excluded dates", () => {
+		const data = capacity(
+			{
+				festivalDates: { startDate: "2027-04-14", endDate: "2027-04-14" },
+				classRules: [rule],
+				roomDays: [],
+			},
+			[assignment("2027-04-13", "hall")],
+		);
 		const effective = withEffectiveSchedulingDates(data.schedule, data.config);
 		expect(summarizeAssignmentCoverage(effective)).toEqual({
 			totalRoomDays: 1,
 			assignedRoomDays: 0,
 		});
-		expect(data.schedule.dates).toEqual(["2027-04-13", "2027-04-14"]);
-		expect(effective.assignments).toEqual(data.schedule.assignments);
+	});
+
+	it("counts zero room-days when the configured date range has no schedule dates", () => {
+		const data = capacity({
+			festivalDates: { startDate: "2027-04-15", endDate: "2027-04-16" },
+			classRules: [rule],
+			roomDays: [],
+		});
+		const effective = withEffectiveSchedulingDates(data.schedule, data.config);
+		expect(effective.dates).toEqual([]);
+		expect(summarizeAssignmentCoverage(effective)).toEqual({
+			totalRoomDays: 0,
+			assignedRoomDays: 0,
+		});
+	});
+
+	it("uses the whole schedule for coverage when festivalDates is omitted", () => {
+		const data = capacity({ classRules: [rule], roomDays: [] }, [
+			assignment("2027-04-13", "hall"),
+			assignment("2027-04-14", "hall"),
+		]);
+		const effective = withEffectiveSchedulingDates(data.schedule, data.config);
+		expect(effective.dates).toEqual(data.schedule.dates);
+		expect(summarizeAssignmentCoverage(effective)).toEqual({
+			totalRoomDays: 2,
+			assignedRoomDays: 2,
+		});
 	});
 });

@@ -2,6 +2,8 @@ import {
 	effectiveSchedulingDates,
 	effectiveSchedulingSectionLimits,
 	resolveSchedulingClassDateWindow,
+	type SchedulingCapacityCatalogClass,
+	type SchedulingCapacityClassRule,
 	type SchedulingCapacityIssue,
 	type SchedulingCapacityResponse,
 } from "@festival/common";
@@ -313,47 +315,56 @@ function EffectiveClassRules(props: { data: SchedulingCapacityResponse }) {
 						</thead>
 						<tbody>
 							<For each={rows()}>
-								{({ catalogClass, rule }) => (
-									<tr>
-										<th scope="row">
-											{rule?.code ?? "Code missing"}
-											<small>{catalogClass.displayName}</small>
-										</th>
-										<td>{catalogClass.performanceMinutes ?? "—"}</td>
-										<td>
-											{rule?.playingMinutes ?? "—"}
-											<Show
-												when={
-													rule &&
-													catalogClass.performanceMinutes !== undefined &&
-													catalogClass.performanceMinutes !==
-														rule.playingMinutes
-												}
-											>
-												<small>Differs from published value</small>
-											</Show>
-										</td>
-										<td>{rule?.oralMinutes ?? "—"}</td>
-										<td>
-											{rule
-												? `${effectiveSchedulingSectionLimits(rule).min}–${effectiveSchedulingSectionLimits(rule).max}`
-												: "—"}
-										</td>
-										<td>
-											{rule
-												? rule.sectionLimits
-													? "Override"
-													: "Default"
-												: "—"}
-										</td>
-									</tr>
-								)}
+								{(row) => <EffectiveClassRuleRow {...row} />}
 							</For>
 						</tbody>
 					</table>
 				</div>
 			</Show>
 		</>
+	);
+}
+
+function EffectiveClassRuleRow(props: {
+	catalogClass: SchedulingCapacityCatalogClass;
+	rule?: SchedulingCapacityClassRule;
+}) {
+	const limits = createMemo(() =>
+		props.rule ? effectiveSchedulingSectionLimits(props.rule) : undefined,
+	);
+	return (
+		<tr>
+			<th scope="row">
+				{props.rule?.code ?? "Code missing"}
+				<small>{props.catalogClass.displayName}</small>
+			</th>
+			<td>{props.catalogClass.performanceMinutes ?? "—"}</td>
+			<td>
+				{props.rule?.playingMinutes ?? "—"}
+				<Show
+					when={
+						props.rule &&
+						props.catalogClass.performanceMinutes !== undefined &&
+						props.catalogClass.performanceMinutes !== props.rule.playingMinutes
+					}
+				>
+					<small>Differs from published value</small>
+				</Show>
+			</td>
+			<td>{props.rule?.oralMinutes ?? "—"}</td>
+			<td>
+				<Show when={limits()} fallback="—">
+					{(sectionLimits) => `${sectionLimits().min}–${sectionLimits().max}`}
+				</Show>
+			</td>
+			<td>
+				<Show when={limits()} fallback="—">
+					{(sectionLimits) =>
+						sectionLimits().source === "override" ? "Override" : "Default"
+					}
+				</Show>
+			</td>
+		</tr>
 	);
 }
 

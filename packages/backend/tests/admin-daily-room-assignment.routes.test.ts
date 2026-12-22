@@ -546,7 +546,15 @@ it("validates scheduling date scope, Wednesday and section limits for previews a
 		},
 		{
 			...config,
+			festivalDates: { startDate: "2027-03-31", endDate: "2027-04-03" },
+		},
+		{
+			...config,
 			festivalDates: { startDate: "2027-04-02", endDate: "2027-04-01" },
+		},
+		{
+			...config,
+			festivalDates: { startDate: "2027-02-30", endDate: "2027-04-01" },
 		},
 		{ ...config, wednesdayDeadline: "2027-04-01" },
 		{ ...config, wednesdayDeadline: "2027-03-24" },
@@ -557,8 +565,14 @@ it("validates scheduling date scope, Wednesday and section limits for previews a
 		},
 		...[
 			{ min: 0, max: 2 },
+			{ min: -1, max: 2 },
+			{ min: 1, max: -1 },
 			{ min: 3, max: 2 },
+			{ min: 1.5, max: 2 },
 			{ min: 1, max: 2.5 },
+			{ min: null, max: 2 },
+			{ min: 1, max: null },
+			null,
 		].map((sectionLimits) => ({
 			...config,
 			classRules: [{ ...rule, sectionLimits }],
@@ -713,6 +727,15 @@ it("reviews confirmed demand and saved resources through the admin capacity API"
 			},
 		],
 	};
+	expect(
+		(
+			await app.request(`/api${base}/capacity/preview`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ expectedRevision: 0, config }),
+			})
+		).status,
+	).toBe(401);
 	expect(
 		(
 			await request(

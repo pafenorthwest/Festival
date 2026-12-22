@@ -252,15 +252,23 @@ describe("proposed setup settings", () => {
 
 	it.each([
 		{ min: 0, max: 3 },
+		{ min: -1, max: 3 },
+		{ min: 1, max: -1 },
 		{ min: 2, max: 1 },
+		{ min: 1.5, max: 3 },
 		{ min: 1, max: 2.5 },
+		{ min: null, max: 3 },
+		{ min: 1, max: null },
+		null,
 	])("rejects invalid section limits %o", (sectionLimits) => {
 		const input = inputFor();
-		input.config.classRules = [{ ...concertoRule, sectionLimits }];
 		expect(
 			safeParse(UpdateSchedulingCapacityConfigSchema, {
 				expectedRevision: 0,
-				config: input.config,
+				config: {
+					...input.config,
+					classRules: [{ ...concertoRule, sectionLimits }],
+				},
 			}).success,
 		).toBe(false);
 	});
@@ -315,8 +323,43 @@ describe("proposed setup settings", () => {
 		expect(issueCodes(review.issues)).toContain("invalid-wednesday-deadline");
 	});
 
+	it("returns no scheduling capacity when the schedule has no dates", () => {
+		const input = inputFor([]);
+		const review = evaluateSchedulingCapacity(input);
+		expect(
+			effectiveSchedulingDates(input.schedule.dates, input.config),
+		).toEqual([]);
+		expect(review.wednesdayDeadlineDate).toBeNull();
+		expect(review.roomDays).toEqual([]);
+		expect(review.classes[0].eligibleRoomDays).toEqual([]);
+		expect(review.classes[0].eligibleCapacityMinutes).toBe(0);
+		expect(issueCodes(review.classes[0].issues)).toContain("no-eligible-room");
+		expect(issueCodes(review.issues)).not.toContain("invalid-festival-dates");
+		expect(issueCodes(review.issues)).not.toContain(
+			"invalid-wednesday-deadline",
+		);
+	});
+
+	it("reports an explicit range and deadline when the schedule has no dates", () => {
+		const input = inputFor([]);
+		input.config.festivalDates = { startDate: tuesday, endDate: thursday };
+		input.config.wednesdayDeadline = wednesday;
+		const review = evaluateSchedulingCapacity(input);
+		expect(
+			effectiveSchedulingDates(input.schedule.dates, input.config),
+		).toEqual([]);
+		expect(review.wednesdayDeadlineDate).toBeNull();
+		expect(review.roomDays).toEqual([]);
+		expect(issueCodes(review.issues)).toContain("invalid-festival-dates");
+		expect(issueCodes(review.issues)).toContain("invalid-wednesday-deadline");
+	});
+
 	it.each([
 		{ festivalDates: { startDate: thursday, endDate: tuesday } },
+		{ festivalDates: { startDate: "2027-02-30", endDate: wednesday } },
+		{
+			festivalDates: { startDate: "2027-02-27", endDate: "2027-02-30" },
+		},
 		{ wednesdayDeadline: thursday },
 		{
 			festivalDates: { startDate: tuesday, endDate: wednesday },

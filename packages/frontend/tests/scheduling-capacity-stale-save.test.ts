@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, mock } from "bun:test";
 import {
 	type DailyRoomAssignmentsResponse,
 	evaluateSchedulingCapacity,
@@ -83,32 +83,61 @@ function capacityAt(
 const byText = (root: DNode, tag: string, text: string) =>
 	allEls(root).find((el) => el.tag === tag && textOf(el).includes(text));
 
-/** Submits the editor form twice: once to preview, then to save. */
-async function previewThenSave(dialog: DNode) {
-	for (let step = 0; step < 2; step++) {
-		const form = allEls(dialog).find((el) => el.tag === "form") as DNode;
-		(form.props.onSubmit as (event: unknown) => void)({
-			preventDefault: () => undefined,
-		});
-		await flush();
-	}
+async function submitEditor(dialog: DNode) {
+	const form = allEls(dialog).find((el) => el.tag === "form") as DNode;
+	(form.props.onSubmit as (event: unknown) => void)({
+		preventDefault: () => undefined,
+	});
+	await flush();
 }
 
-/** Mounts the panel, opens the default hours editor, and submits a stale save. */
-async function mountAndSubmitStaleSave(
+/** Submits the editor form twice: once to preview, then to save. */
+async function previewThenSave(dialog: DNode) {
+	await submitEditor(dialog);
+	await submitEditor(dialog);
+}
+
+function changeStartTime(dialog: DNode, value: string) {
+	const hours = allEls(dialog).find(
+		(el) =>
+			el.tag === "fieldset" &&
+			el.kids.some(
+				(child) => child.tag === "legend" && textOf(child) === "Open hours",
+			),
+	) as DNode;
+	const startTime = allEls(hours).find((el) => el.tag === "input") as DNode;
+	(startTime.props.onInput as (event: unknown) => void)({
+		currentTarget: { value },
+	});
+}
+
+/** Mounts the panel and opens the default hours editor. */
+async function mountDefaultHoursEditor(
 	loadCapacity: (call: number) => Promise<SchedulingCapacityResponse>,
 ) {
 	installBrowserStubs("/org/slug/festival/f/admin/scheduling");
 	let loads = 0;
-	const api = {
-		getCapacity: () => loadCapacity(loads++),
-		previewCapacity: async (
+	const previewCapacity = mock(
+		async (
 			config: SchedulingCapacityResponse["config"],
 			expectedRevision: number,
-		) => ({ ...capacityAt(expectedRevision, "08:30"), config }),
-		saveCapacity: async () => {
+		) => {
+			const proposed = { ...capacityAt(expectedRevision, "08:30"), config };
+			return { ...proposed, review: evaluateSchedulingCapacity(proposed) };
+		},
+	);
+	const saveCapacity = mock(
+		async (
+			_config: SchedulingCapacityResponse["config"],
+			_expectedRevision: number,
+		) => {
 			throw new ApiError("Capacity settings changed.", 409);
 		},
+	);
+	const api = {
+		getCapacity: () => loadCapacity(loads++),
+		previewCapacity,
+		saveCapacity,
 	};
 	const refreshed: SchedulingCapacityResponse[] = [];
 	const [refresh, setRefresh] = createSignal(0);
@@ -134,11 +163,12 @@ async function mountAndSubmitStaleSave(
 	(edit.props.onClick as (event: unknown) => void)({ currentTarget: edit });
 	await flush();
 
-	await previewThenSave(dialog);
-
 	return {
 		root,
+		dialog,
 		boundaryErrors,
+		previewCapacity,
+		saveCapacity,
 		refreshed,
 		loads: () => loads,
 		requestNewerLoad: () => setRefresh((version) => version + 1),
@@ -149,12 +179,30 @@ describe("scheduling capacity stale save", () => {
 	it("hands the latest capacity to the page when a save is rejected as stale", async () => {
 		const stale = capacityAt(1, "08:30");
 		const latest = capacityAt(2, "09:00");
-		const { root, boundaryErrors, refreshed, loads } =
-			await mountAndSubmitStaleSave(async (call) =>
-				call === 0 ? stale : latest,
-			);
+		const {
+			root,
+			dialog,
+			boundaryErrors,
+			refreshed,
+			loads,
+			previewCapacity,
+			saveCapacity,
+		} = await mountDefaultHoursEditor(async (call) =>
+			call === 0 ? stale : latest,
+		);
+		changeStartTime(dialog, "09:30");
+		await submitEditor(dialog);
+		expect(previewCapacity).toHaveBeenCalledTimes(1);
+		expect(previewCapacity).toHaveBeenCalledWith(
+			{ ...stale.config, defaultHours: hoursFrom("09:30") },
+			1,
+		);
+		expect(saveCapacity).not.toHaveBeenCalled();
+		expect(byText(dialog, "h4", "Capacity preview")).toBeDefined();
+		await submitEditor(dialog);
 		await flush();
 
+		expect(saveCapacity.mock.calls).toEqual(previewCapacity.mock.calls);
 		expect(boundaryErrors).toEqual([]);
 		expect(textOf(root)).toContain("Capacity settings changed");
 		expect(loads()).toBe(2);
@@ -169,8 +217,8 @@ describe("scheduling capacity stale save", () => {
 		const afterAssignment = capacityAt(3, "10:00");
 		let finishConflictLoad: (data: SchedulingCapacityResponse) => void = () =>
 			undefined;
-		const { boundaryErrors, refreshed, requestNewerLoad } =
-			await mountAndSubmitStaleSave((call) => {
+		const { dialog, boundaryErrors, refreshed, requestNewerLoad } =
+			await mountDefaultHoursEditor((call) => {
 				if (call === 0) return Promise.resolve(stale);
 				if (call === 1) {
 					return new Promise((resolve) => {
@@ -179,6 +227,7 @@ describe("scheduling capacity stale save", () => {
 				}
 				return Promise.resolve(afterAssignment);
 			});
+		await previewThenSave(dialog);
 
 		// While the conflict refresh is pending, an assignment save starts a
 		// newer capacity load and it finishes first.
@@ -192,6 +241,81 @@ describe("scheduling capacity stale save", () => {
 	});
 });
 
+describe("scheduling capacity preview errors", () => {
+	it("refreshes settings and prevents saving when preview is rejected as stale", async () => {
+		const stale = capacityAt(1, "08:30");
+		const latest = capacityAt(2, "09:00");
+		const {
+			root,
+			dialog,
+			boundaryErrors,
+			refreshed,
+			loads,
+			previewCapacity,
+			saveCapacity,
+		} = await mountDefaultHoursEditor(async (call) =>
+			call === 0 ? stale : latest,
+		);
+		previewCapacity.mockImplementationOnce(async () => {
+			throw new ApiError("Capacity settings changed.", 409);
+		});
+		await submitEditor(dialog);
+		await flush();
+
+		expect(boundaryErrors).toEqual([]);
+		expect(textOf(dialog)).toContain(
+			"Reopen this editor to use the latest settings",
+		);
+		expect(byText(dialog, "h4", "Capacity preview")).toBeUndefined();
+		expect(byText(dialog, "button", "Preview capacity")?.props.disabled).toBe(
+			true,
+		);
+		expect(textOf(root)).toContain("Configuration revision 2");
+		expect(loads()).toBe(2);
+		expect(refreshed).toEqual([latest]);
+		await submitEditor(dialog);
+		expect(previewCapacity).toHaveBeenCalledTimes(1);
+		expect(saveCapacity).not.toHaveBeenCalled();
+	});
+
+	it("keeps the editor available for correction when preview validation fails", async () => {
+		const stale = capacityAt(1, "08:30");
+		const {
+			dialog,
+			boundaryErrors,
+			refreshed,
+			loads,
+			previewCapacity,
+			saveCapacity,
+		} = await mountDefaultHoursEditor(async () => stale);
+		previewCapacity.mockImplementationOnce(async () => {
+			throw new ApiError("Check the proposed hours.", 400);
+		});
+		changeStartTime(dialog, "09:30");
+		await submitEditor(dialog);
+
+		expect(boundaryErrors).toEqual([]);
+		expect(textOf(dialog)).toContain("Check the proposed hours.");
+		expect(byText(dialog, "h4", "Capacity preview")).toBeUndefined();
+		expect(byText(dialog, "button", "Preview capacity")?.props.disabled).toBe(
+			false,
+		);
+		expect(loads()).toBe(1);
+		expect(refreshed).toEqual([]);
+		expect(saveCapacity).not.toHaveBeenCalled();
+		changeStartTime(dialog, "09:00");
+		await submitEditor(dialog);
+		expect(previewCapacity).toHaveBeenCalledTimes(2);
+		expect(previewCapacity).toHaveBeenLastCalledWith(
+			{ ...stale.config, defaultHours: hoursFrom("09:00") },
+			1,
+		);
+		expect(byText(dialog, "h4", "Capacity preview")).toBeDefined();
+		expect(textOf(dialog)).not.toContain("Check the proposed hours.");
+		expect(saveCapacity).not.toHaveBeenCalled();
+	});
+});
+
 it.each([
 	"conflict",
 	"summary",
@@ -200,19 +324,28 @@ it.each([
 	const stale = capacityAt(1, "08:30");
 	const afterConflict = capacityAt(2, "09:00");
 	const latest = capacityAt(3, "09:30");
+	const proposed = capacityAt(1, "08:00");
 	const conflictResponse = Promise.withResolvers<Response>();
 	const summaryResponse = Promise.withResolvers<Response>();
+	const writes: { method: string | undefined; body: unknown }[] = [];
 	let reads = 0;
 	globalThis.fetch = (async (input, init) => {
-		if (String(input).endsWith("/capacity/preview"))
-			return Response.json(stale);
+		if (String(input).endsWith("/capacity/preview")) {
+			writes.push({
+				method: init?.method,
+				body: JSON.parse(String(init?.body)),
+			});
+			return Response.json(proposed);
+		}
 		if (!String(input).endsWith("/capacity"))
 			return Response.json(stale.schedule);
-		if (init?.method === "PUT")
+		if (init?.method === "PUT") {
+			writes.push({ method: init.method, body: JSON.parse(String(init.body)) });
 			return Response.json(
 				{ error: "Capacity settings changed." },
 				{ status: 409 },
 			);
+		}
 
 		reads += 1;
 		if (reads === 1) return Response.json({}, { status: 500 });
@@ -245,7 +378,16 @@ it.each([
 	(edit.props.onClick as (event: unknown) => void)({ currentTarget: edit });
 	await flush();
 
+	changeStartTime(dialog, "08:00");
 	await previewThenSave(dialog);
+	const expectedBody = {
+		config: proposed.config,
+		expectedRevision: proposed.revision,
+	};
+	expect(writes).toEqual([
+		{ method: "POST", body: expectedBody },
+		{ method: "PUT", body: expectedBody },
+	]);
 
 	const retry = byText(root, "button", "Retry minutes") as DNode;
 	(retry.props.onClick as () => void)();
