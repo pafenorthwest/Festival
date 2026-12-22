@@ -2,6 +2,7 @@ import type {
 	DailyRoomAssignmentDto,
 	DailyRoomAssignmentsResponse,
 	SchedulingAdjudicatorDto,
+	SchedulingCapacityResponse,
 } from "@festival/common";
 import { createMemo, createResource, createSignal, For, Show } from "solid-js";
 import type { FestivalAppController } from "../app/useFestivalAppController.js";
@@ -10,10 +11,11 @@ import { Button } from "../components/Button.js";
 import { ApiError } from "../lib/api/client.js";
 import { dailyRoomAssignmentsApi } from "../lib/api/daily-room-assignments.js";
 import { buildFestivalAdminPath } from "../lib/routes.js";
-import { FestivalRoomAssignmentGrid } from "./FestivalRoomAssignmentGrid.js";
 import { FestivalSchedulingCapacityPanel } from "./FestivalSchedulingCapacityPanel.js";
 import { RoomAssignmentHoursFieldset } from "./RoomAssignmentHoursFieldset.js";
+import { RoomAssignmentOverview } from "./RoomAssignmentOverview.js";
 import { RoomAssignmentSummaryCards } from "./RoomAssignmentSummaryCards.js";
+import { withEffectiveSchedulingDates } from "./room-assignment-summary.js";
 
 type Room = DailyRoomAssignmentsResponse["rooms"][number];
 type Editor =
@@ -42,15 +44,22 @@ export function FestivalRoomAssignmentsPage(props: {
 	const [roomSetup, { mutate, refetch }] = createResource(user, async (admin) =>
 		(await api(admin)).list(),
 	);
+	// Keep the last successful date scope even when a capacity refresh fails.
+	const [storedCapacity, setStoredCapacity] =
+		createSignal<SchedulingCapacityResponse>();
 	const [
 		capacitySummary,
 		{ mutate: mutateCapacitySummary, refetch: refetchCapacitySummary },
-	] = createResource(
+	] = createResource<
+		SchedulingCapacityResponse,
+		{ admin: NonNullable<ReturnType<typeof user>>; version: number }
+	>(
 		() => {
 			const admin = user();
 			return admin ? { admin, version: capacityRefresh() } : undefined;
 		},
 		async ({ admin }) => (await api(admin)).getCapacity(),
+		{ storage: () => [storedCapacity, setStoredCapacity] },
 	);
 	const setup = () => (roomSetup.error ? undefined : roomSetup.latest);
 	const adjudicators = createMemo(
@@ -89,9 +98,20 @@ export function FestivalRoomAssignmentsPage(props: {
 		return draft?.mode === "assignment" ? draft : undefined;
 	};
 	const capacityData = () =>
-		capacitySummary.error ? undefined : capacitySummary.latest;
-
+		capacitySummary.error ? undefined : storedCapacity();
+	const effectiveSetup = createMemo(() => {
+		const current = setup();
+		const config = storedCapacity()?.config;
+		return current && config && withEffectiveSchedulingDates(current, config);
+	});
+	const canEditAssignment = (date: string) =>
+		Boolean(effectiveSetup()?.dates.includes(date));
+	const assignmentOutsideScope = () => {
+		const draft = assignmentDraft();
+		return Boolean(draft && !canEditAssignment(draft.date));
+	};
 	function openEditor(draft: Editor, button: HTMLButtonElement) {
+		if (draft.mode === "assignment" && !canEditAssignment(draft.date)) return;
 		opener = button;
 		setError("");
 		setNotice("");
@@ -163,6 +183,7 @@ export function FestivalRoomAssignmentsPage(props: {
 		const admin = user();
 		const draft = editor();
 		if (!admin || !draft || saving()) return;
+		if (assignmentOutsideScope()) return;
 		if (
 			!clear &&
 			(classIds().length === 0 ||
@@ -180,6 +201,7 @@ export function FestivalRoomAssignmentsPage(props: {
 		try {
 			const client = await api(admin);
 			if (draft.mode === "assignment") {
+				if (!canEditAssignment(draft.date)) return;
 				const saved = clear
 					? undefined
 					: await client.saveAssignment(
@@ -262,76 +284,27 @@ export function FestivalRoomAssignmentsPage(props: {
 						<>
 							<p role="status">{notice()}</p>
 							<RoomAssignmentSummaryCards
-								schedule={data()}
+								schedule={effectiveSetup()}
 								capacity={capacityData()}
 								loading={capacitySummary.loading}
 								failed={Boolean(capacitySummary.error)}
 								onRetry={() => void refetchCapacitySummary()}
 							/>
-							<Show when={data().dates.length === 0}>
-								<p>Add festival performance dates before making assignments.</p>
-							</Show>
-							<Show when={data().rooms.length === 0}>
-								<p>Add rooms for this festival before making assignments.</p>
-							</Show>
-							<Show when={data().classes.length === 0}>
-								<p>
-									Add active festival classes to define adjudicator
-									qualifications.
-								</p>
-							</Show>
-							<Show when={data().rooms.length > 0 && data().dates.length > 0}>
-								<FestivalRoomAssignmentGrid
-									data={data()}
-									capacity={capacityData()}
-									onEdit={(room, date, assignment, button) =>
-										openEditor(
-											{ mode: "assignment", room, date, assignment },
-											button,
-										)
-									}
-								/>
-							</Show>
-							<h3>Adjudicators</h3>
-							<Show
-								when={data().adjudicators.length > 0}
-								fallback={<p>No adjudicators yet.</p>}
-							>
-								<ul>
-									<For each={data().adjudicators}>
-										{(adjudicator) => (
-											<li>
-												<Button
-													type="button"
-													variant="secondary"
-													aria-label={`Edit adjudicator ${adjudicator.name}`}
-													onClick={(event) =>
-														openEditor(
-															{ mode: "adjudicator", adjudicator },
-															event.currentTarget,
-														)
-													}
-												>
-													{adjudicator.name}
-												</Button>{" "}
-												{adjudicator.qualifiedClassIds
-													.map((id) => classes().get(id) ?? "Inactive class")
-													.join(", ")}
-											</li>
-										)}
-									</For>
-								</ul>
-							</Show>
-							<Button
-								type="button"
-								variant="secondary"
-								disabled={data().classes.length === 0}
-								onClick={(event) =>
-									openEditor({ mode: "adjudicator" }, event.currentTarget)
+							<RoomAssignmentOverview
+								data={data()}
+								effectiveSchedule={effectiveSetup()}
+								capacity={capacityData()}
+								classNames={classes()}
+								onEditAssignment={(room, date, assignment, button) =>
+									openEditor(
+										{ mode: "assignment", room, date, assignment },
+										button,
+									)
 								}
-							>
-								Add adjudicator
-							</Button>
+								onEditAdjudicator={(adjudicator, button) =>
+									openEditor({ mode: "adjudicator", adjudicator }, button)
+								}
+							/>
 						</>
 					)}
 				</Show>
@@ -350,7 +323,13 @@ export function FestivalRoomAssignmentsPage(props: {
 						api={() => api(admin())}
 						refresh={capacityRefresh()}
 						roomDayRequest={roomDayRequest()}
-						onSave={(saved) => mutateCapacitySummary(saved)}
+						onSave={(saved) => {
+							mutateCapacitySummary(saved);
+							// Supersede a read that may have started before the save.
+							if (capacitySummary.loading || capacitySummary.error) {
+								void refetchCapacitySummary();
+							}
+						}}
 						onRefresh={() => void refetchCapacitySummary()}
 					/>
 				)}
@@ -452,7 +431,11 @@ export function FestivalRoomAssignmentsPage(props: {
 						<Show when={assignmentDraft()}>
 							{(draft) => (
 								<RoomAssignmentHoursFieldset
-									config={capacityData()?.config}
+									config={
+										assignmentOutsideScope()
+											? undefined
+											: capacityData()?.config
+									}
 									date={draft().date}
 									roomId={draft().room.id}
 									loading={capacitySummary.loading}
@@ -463,6 +446,11 @@ export function FestivalRoomAssignmentsPage(props: {
 						<Show when={error()}>
 							<p role="alert">{error()}</p>
 						</Show>
+						<Show when={assignmentOutsideScope()}>
+							<p role="alert">
+								This date is outside the current scheduling dates.
+							</p>
+						</Show>
 						<div class="actions">
 							<Button type="button" variant="secondary" onClick={dismissEditor}>
 								Cancel
@@ -471,12 +459,13 @@ export function FestivalRoomAssignmentsPage(props: {
 								<Button
 									type="button"
 									variant="secondary"
+									disabled={assignmentOutsideScope()}
 									onClick={() => void submitEditor(true)}
 								>
 									Clear assignment
 								</Button>
 							</Show>
-							<Button type="submit">
+							<Button type="submit" disabled={assignmentOutsideScope()}>
 								{editor()?.mode === "assignment"
 									? "Save assignment"
 									: "Save adjudicator"}

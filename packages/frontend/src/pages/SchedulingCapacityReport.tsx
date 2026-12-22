@@ -1,5 +1,9 @@
 import {
+	effectiveSchedulingDates,
+	effectiveSchedulingSectionLimits,
 	resolveSchedulingClassDateWindow,
+	type SchedulingCapacityCatalogClass,
+	type SchedulingCapacityClassRule,
 	type SchedulingCapacityIssue,
 	type SchedulingCapacityResponse,
 } from "@festival/common";
@@ -9,8 +13,8 @@ import { describeAssignmentHours } from "./room-assignment-summary.js";
 
 export function SchedulingCapacityReport(props: {
 	data: SchedulingCapacityResponse;
-	editDisabled: boolean;
-	onEditRoomDay: (
+	editDisabled?: boolean;
+	onEditRoomDay?: (
 		date: string,
 		roomId: string,
 		button: HTMLButtonElement,
@@ -49,6 +53,8 @@ export function SchedulingCapacityReport(props: {
 	});
 	const roomHours = (date: string, roomId: string) =>
 		describeAssignmentHours(props.data.config, date, roomId);
+	const effectiveDates = () =>
+		effectiveSchedulingDates(props.data.schedule.dates, props.data.config);
 
 	return (
 		<>
@@ -56,6 +62,13 @@ export function SchedulingCapacityReport(props: {
 				Class capacity includes only rooms with staff-verified equipment.
 				Estimates use confirmed registrations, and classes can share the same
 				minutes. Review timing and resources before scheduling.
+			</p>
+			<p>
+				Scheduling dates:{" "}
+				{effectiveDates().length
+					? `${effectiveDates()[0]} through ${effectiveDates().at(-1)}`
+					: "None configured"}
+				.
 			</p>
 			<Show when={review().wednesdayDeadlineDate}>
 				{(date) => (
@@ -66,6 +79,7 @@ export function SchedulingCapacityReport(props: {
 				)}
 			</Show>
 			<CapacityIssues issues={reportIssues()} />
+			<EffectiveClassRules data={props.data} />
 
 			<h3>Daily room capacity</h3>
 			<Show
@@ -116,22 +130,24 @@ export function SchedulingCapacityReport(props: {
 										<td>{item().usableMinutes}</td>
 										<td>
 											<CapacityIssues issues={item().issues} />
-											<Button
-												id={`capacity-room-day-${item().date}-${encodeURIComponent(item().roomId)}`}
-												type="button"
-												variant="secondary"
-												disabled={props.editDisabled}
-												aria-label={`Edit hours and equipment for ${item().roomName} on ${item().date}`}
-												onClick={(event) =>
-													props.onEditRoomDay(
-														item().date,
-														item().roomId,
-														event.currentTarget,
-													)
-												}
-											>
-												Edit hours and equipment
-											</Button>
+											<Show when={props.onEditRoomDay}>
+												<Button
+													id={`capacity-room-day-${item().date}-${encodeURIComponent(item().roomId)}`}
+													type="button"
+													variant="secondary"
+													disabled={props.editDisabled}
+													aria-label={`Edit hours and equipment for ${item().roomName} on ${item().date}`}
+													onClick={(event) =>
+														props.onEditRoomDay?.(
+															item().date,
+															item().roomId,
+															event.currentTarget,
+														)
+													}
+												>
+													Edit hours and equipment
+												</Button>
+											</Show>
 										</td>
 									</tr>
 								)}
@@ -253,6 +269,102 @@ export function SchedulingCapacityReport(props: {
 				</div>
 			</Show>
 		</>
+	);
+}
+
+function EffectiveClassRules(props: { data: SchedulingCapacityResponse }) {
+	const rows = createMemo(() => {
+		const rules = new Map(
+			props.data.config.classRules.map((rule) => [rule.classId, rule]),
+		);
+		return props.data.classes
+			.filter(
+				(item) =>
+					item.isActive ||
+					rules.has(item.id) ||
+					props.data.confirmedCounts[item.id],
+			)
+			.map((item) => ({ catalogClass: item, rule: rules.get(item.id) }))
+			.sort(
+				(a, b) =>
+					(a.rule?.code ?? "").localeCompare(b.rule?.code ?? "") ||
+					a.catalogClass.displayName.localeCompare(b.catalogClass.displayName),
+			);
+	});
+	return (
+		<>
+			<h3>Effective class rules</h3>
+			<Show
+				when={rows().length > 0}
+				fallback={<p>No classes configured for this festival.</p>}
+			>
+				<div class="classes-table-scroll">
+					<table
+						class="scheduling-capacity-table"
+						aria-label="Effective class rules"
+					>
+						<thead>
+							<tr>
+								<th scope="col">Class code</th>
+								<th scope="col">Published performance minutes</th>
+								<th scope="col">Scheduling Playing minutes</th>
+								<th scope="col">Scheduling Oral minutes</th>
+								<th scope="col">Entries per section</th>
+								<th scope="col">Limits source</th>
+							</tr>
+						</thead>
+						<tbody>
+							<For each={rows()}>
+								{(row) => <EffectiveClassRuleRow {...row} />}
+							</For>
+						</tbody>
+					</table>
+				</div>
+			</Show>
+		</>
+	);
+}
+
+function EffectiveClassRuleRow(props: {
+	catalogClass: SchedulingCapacityCatalogClass;
+	rule?: SchedulingCapacityClassRule;
+}) {
+	const limits = createMemo(() =>
+		props.rule ? effectiveSchedulingSectionLimits(props.rule) : undefined,
+	);
+	return (
+		<tr>
+			<th scope="row">
+				{props.rule?.code ?? "Code missing"}
+				<small>{props.catalogClass.displayName}</small>
+			</th>
+			<td>{props.catalogClass.performanceMinutes ?? "—"}</td>
+			<td>
+				{props.rule?.playingMinutes ?? "—"}
+				<Show
+					when={
+						props.rule &&
+						props.catalogClass.performanceMinutes !== undefined &&
+						props.catalogClass.performanceMinutes !== props.rule.playingMinutes
+					}
+				>
+					<small>Differs from published value</small>
+				</Show>
+			</td>
+			<td>{props.rule?.oralMinutes ?? "—"}</td>
+			<td>
+				<Show when={limits()} fallback="—">
+					{(sectionLimits) => `${sectionLimits().min}–${sectionLimits().max}`}
+				</Show>
+			</td>
+			<td>
+				<Show when={limits()} fallback="—">
+					{(sectionLimits) =>
+						sectionLimits().source === "override" ? "Override" : "Default"
+					}
+				</Show>
+			</td>
+		</tr>
 	);
 }
 

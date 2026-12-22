@@ -1,11 +1,12 @@
 import {
+	effectiveSchedulingSectionLimits,
 	inferClassTypeFromCode,
 	isWednesdayDeadlineCode,
 	resolveSchedulingClassDateWindow,
 	SCHEDULING_CLASS_DEFAULTS,
 	type SchedulingCapacityConfig,
 } from "@festival/common";
-import { For, Show } from "solid-js";
+import { createMemo, For, Show } from "solid-js";
 import { Button } from "../components/Button.js";
 
 type ClassRule = SchedulingCapacityConfig["classRules"][number];
@@ -14,8 +15,47 @@ function normalizeCode(code: string): string {
 	return code.trim().toUpperCase();
 }
 
+function ClassNumberField(props: {
+	label: string;
+	value: number;
+	min: number;
+	max?: number;
+	step?: "any";
+	readOnly?: boolean;
+	onChange: (value: number) => void;
+}) {
+	const value = createMemo(() => props.value);
+	const readOnly = createMemo(() => props.readOnly ?? false);
+	const displayValue = () => {
+		// Restore the stored value when changing between editable and default fields.
+		readOnly();
+		return value();
+	};
+	return (
+		<label class="field">
+			<span>{props.label}</span>
+			<input
+				type="number"
+				required
+				min={props.min}
+				max={props.max}
+				step={props.step}
+				readOnly={readOnly()}
+				value={displayValue()}
+				onInput={(event) => {
+					const next = event.currentTarget.valueAsNumber;
+					// Keep an empty or incomplete draft editable. Native required
+					// validation blocks submission until it contains a number.
+					if (Number.isFinite(next)) props.onChange(next);
+				}}
+			/>
+		</label>
+	);
+}
+
 export function SchedulingCapacityClassEditor(props: {
 	rule: ClassRule;
+	performanceMinutes?: number;
 	wednesdayDeadlineDate: string | null;
 	onChange: (rule: ClassRule) => void;
 }) {
@@ -26,6 +66,7 @@ export function SchedulingCapacityClassEditor(props: {
 		);
 	const dateWindow = () =>
 		resolveSchedulingClassDateWindow(props.rule, props.wednesdayDeadlineDate);
+	const sectionLimits = () => effectiveSchedulingSectionLimits(props.rule);
 
 	function changeCode(code: string) {
 		// Compare with the rule before typing so intermediate text cannot erase overrides.
@@ -70,43 +111,98 @@ export function SchedulingCapacityClassEditor(props: {
 				</For>
 			</datalist>
 			<div class="scheduling-capacity-fields">
-				<label class="field">
-					<span>Playing minutes per entry</span>
-					<input
-						type="number"
-						step="any"
-						min={preset()?.additionalParticipant ? 0 : 1 / 60}
-						max="440"
-						required
-						readOnly={preset()?.additionalParticipant}
-						value={props.rule.playingMinutes}
-						onInput={(event) =>
-							props.onChange({
-								...props.rule,
-								playingMinutes: event.currentTarget.valueAsNumber,
-							})
-						}
-					/>
-				</label>
-				<label class="field">
-					<span>Oral adjudication minutes per entry</span>
-					<input
-						type="number"
-						step="any"
-						min="0"
-						max="440"
-						required
-						readOnly={preset()?.additionalParticipant}
-						value={props.rule.oralMinutes}
-						onInput={(event) =>
-							props.onChange({
-								...props.rule,
-								oralMinutes: event.currentTarget.valueAsNumber,
-							})
-						}
-					/>
-				</label>
+				<ClassNumberField
+					label="Playing minutes per entry"
+					step="any"
+					min={preset()?.additionalParticipant ? 0 : 1 / 60}
+					max={440}
+					readOnly={preset()?.additionalParticipant}
+					value={props.rule.playingMinutes}
+					onChange={(playingMinutes) =>
+						props.onChange({
+							...props.rule,
+							playingMinutes,
+						})
+					}
+				/>
+				<ClassNumberField
+					label="Oral adjudication minutes per entry"
+					step="any"
+					min={0}
+					max={440}
+					readOnly={preset()?.additionalParticipant}
+					value={props.rule.oralMinutes}
+					onChange={(oralMinutes) =>
+						props.onChange({
+							...props.rule,
+							oralMinutes,
+						})
+					}
+				/>
 			</div>
+			<Show when={props.performanceMinutes !== undefined}>
+				<p>
+					Published performance minutes: {props.performanceMinutes} (read-only).
+					<Show when={props.performanceMinutes !== props.rule.playingMinutes}>
+						{" "}
+						Scheduling Playing differs from the published value.
+					</Show>
+				</p>
+			</Show>
+			<label class="class-checkbox-field">
+				<input
+					type="checkbox"
+					checked={props.rule.sectionLimits !== undefined}
+					onChange={(event) => {
+						const { min, max } = sectionLimits();
+						props.onChange({
+							...props.rule,
+							sectionLimits: event.currentTarget.checked
+								? { min, max }
+								: undefined,
+						});
+					}}
+				/>
+				<span>Override default section limits</span>
+			</label>
+			<div class="scheduling-capacity-fields">
+				<ClassNumberField
+					label="Minimum entries per section"
+					min={1}
+					max={sectionLimits().max}
+					readOnly={sectionLimits().source === "default"}
+					value={sectionLimits().min}
+					onChange={(min) =>
+						props.onChange({
+							...props.rule,
+							sectionLimits: {
+								min,
+								max: sectionLimits().max,
+							},
+						})
+					}
+				/>
+				<ClassNumberField
+					label="Maximum entries per section"
+					min={sectionLimits().min}
+					readOnly={sectionLimits().source === "default"}
+					value={sectionLimits().max}
+					onChange={(max) =>
+						props.onChange({
+							...props.rule,
+							sectionLimits: {
+								min: sectionLimits().min,
+								max,
+							},
+						})
+					}
+				/>
+			</div>
+			<p>
+				{sectionLimits().source === "default"
+					? "Default limits follow Scheduling Playing minutes."
+					: "Section limits use a staff override."}
+			</p>
 			<div class="scheduling-capacity-fields">
 				<label class="field">
 					<span>Earliest finish date</span>
@@ -179,22 +275,18 @@ export function SchedulingCapacityClassEditor(props: {
 						<option value="upright">Upright</option>
 					</select>
 				</label>
-				<label class="field">
-					<span>Minimum number of pianos</span>
-					<input
-						type="number"
-						required
-						min={props.rule.requiredPianoType ? 1 : 0}
-						max="3"
-						value={props.rule.minimumPianoCount}
-						onInput={(event) =>
-							props.onChange({
-								...props.rule,
-								minimumPianoCount: event.currentTarget.valueAsNumber,
-							})
-						}
-					/>
-				</label>
+				<ClassNumberField
+					label="Minimum number of pianos"
+					min={props.rule.requiredPianoType ? 1 : 0}
+					max={3}
+					value={props.rule.minimumPianoCount}
+					onChange={(minimumPianoCount) =>
+						props.onChange({
+							...props.rule,
+							minimumPianoCount,
+						})
+					}
+				/>
 			</div>
 			<label class="field">
 				<span>Other instrument and room requirements</span>

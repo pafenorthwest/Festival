@@ -2,6 +2,8 @@ import { describe, expect, it } from "bun:test";
 import { safeParse } from "valibot";
 import type { DailyRoomAssignmentsResponse } from "../src/daily-room-assignments.js";
 import {
+	effectiveSchedulingDates,
+	effectiveSchedulingSectionLimits,
 	evaluateSchedulingCapacity,
 	type SchedulingCapacityCatalogClass,
 	type SchedulingCapacityClassRule,
@@ -181,6 +183,198 @@ function addStudioClass(
 
 const issueCodes = (issues: readonly { code: string }[] | undefined) =>
 	issues?.map(({ code }) => code) ?? [];
+
+describe("proposed setup settings", () => {
+	it.each([
+		[7.5, 3, 5],
+		[8, 2, 4],
+		[10, 2, 4],
+		[10.5, 2, 3],
+	])("resolves section defaults and preserves overrides for %s Playing minutes", (playingMinutes, min, max) => {
+		expect(effectiveSchedulingSectionLimits({ playingMinutes })).toEqual({
+			min,
+			max,
+			source: "default",
+		});
+		expect(
+			effectiveSchedulingSectionLimits({
+				playingMinutes,
+				sectionLimits: { min: 1, max: 7 },
+			}),
+		).toEqual({
+			min: 1,
+			max: 7,
+			source: "override",
+		});
+	});
+
+	it("uses the override in section feasibility and demand estimates", () => {
+		const input = inputFor();
+		expect(
+			issueCodes(evaluateSchedulingCapacity(input).classes[0].issues),
+		).toContain("section-partition-infeasible");
+		input.config.classRules = [
+			{ ...concertoRule, sectionLimits: { min: 1, max: 4 } },
+		];
+		expect(
+			issueCodes(evaluateSchedulingCapacity(input).classes[0].issues),
+		).not.toContain("section-partition-infeasible");
+		input.confirmedCounts[concerto.id] = 4;
+		const override = evaluateSchedulingCapacity(input).classes[0];
+		input.config.classRules = [concertoRule];
+		const defaults = evaluateSchedulingCapacity(input).classes[0];
+		expect(defaults.estimatedSeconds).toBe(120 * 60);
+		expect(override.estimatedSeconds).toBe(113 * 60);
+	});
+
+	it("uses overridden sizes when checking a split Concerto's continuous intervals", () => {
+		const input = inputFor([tuesday, wednesday]);
+		input.confirmedCounts[concerto.id] = 2;
+		input.config.classRules = [{ ...concertoRule, allowTueWedSplit: true }];
+		input.config.roomDays = input.config.roomDays.map((day) => ({
+			...day,
+			endTime: "09:14",
+			dayType: "half",
+			lunch: null,
+			breaks: [{ startTime: "09:04", endTime: "09:14" }],
+		}));
+		const defaults = evaluateSchedulingCapacity(input).classes[0];
+		expect(defaults.eligibleRoomDays).toHaveLength(0);
+		expect(issueCodes(defaults.issues)).toContain("no-contiguous-class-time");
+		input.config.classRules = [
+			{ ...input.config.classRules[0], sectionLimits: { min: 1, max: 1 } },
+		];
+		const overridden = evaluateSchedulingCapacity(input).classes[0];
+		expect(overridden.eligibleRoomDays).toHaveLength(2);
+		expect(overridden.estimatedSeconds).toBe(60 * 60);
+		expect(overridden.issues).toEqual([]);
+	});
+
+	it.each([
+		{ min: 0, max: 3 },
+		{ min: -1, max: 3 },
+		{ min: 1, max: -1 },
+		{ min: 2, max: 1 },
+		{ min: 1.5, max: 3 },
+		{ min: 1, max: 2.5 },
+		{ min: null, max: 3 },
+		{ min: 1, max: null },
+		null,
+	])("rejects invalid section limits %o", (sectionLimits) => {
+		const input = inputFor();
+		expect(
+			safeParse(UpdateSchedulingCapacityConfigSchema, {
+				expectedRevision: 0,
+				config: {
+					...input.config,
+					classRules: [{ ...concertoRule, sectionLimits }],
+				},
+			}).success,
+		).toBe(false);
+	});
+
+	it("uses only the selected festival dates and preserves the source schedule and room settings", () => {
+		const input = inputFor([tuesday, wednesday, thursday]);
+		input.confirmedCounts[concerto.id] = 2;
+		input.config.festivalDates = { startDate: wednesday, endDate: thursday };
+		const before = structuredClone(input);
+		const review = evaluateSchedulingCapacity(input);
+		expect(input).toEqual(before);
+		expect(
+			effectiveSchedulingDates(input.schedule.dates, input.config),
+		).toEqual([wednesday, thursday]);
+		expect(review.roomDays.map(({ date }) => date)).toEqual([
+			wednesday,
+			thursday,
+		]);
+		expect(review.classes[0].eligibleRoomDays.map(({ date }) => date)).toEqual([
+			wednesday,
+		]);
+		expect(review.wednesdayDeadlineDate).toBe(wednesday);
+	});
+
+	it("uses an explicitly selected Wednesday instead of the first Wednesday", () => {
+		const nextWednesday = "2027-04-21";
+		const input = inputFor([tuesday, wednesday, thursday, nextWednesday]);
+		input.confirmedCounts[concerto.id] = 2;
+		input.config.wednesdayDeadline = nextWednesday;
+		const review = evaluateSchedulingCapacity(input);
+		expect(review.wednesdayDeadlineDate).toBe(nextWednesday);
+		expect(review.classes[0].eligibleRoomDays.map(({ date }) => date)).toEqual(
+			input.schedule.dates,
+		);
+		input.config.classRules = [
+			{ ...concertoRule, latestFinishDate: wednesday },
+		];
+		expect(
+			evaluateSchedulingCapacity(input).classes[0].eligibleRoomDays.map(
+				({ date }) => date,
+			),
+		).toEqual([tuesday, wednesday]);
+	});
+
+	it("reports an explicit deadline or range outside festival dates", () => {
+		const input = inputFor([tuesday, wednesday, thursday]);
+		input.config.festivalDates = { startDate: tuesday, endDate: "2027-04-21" };
+		input.config.wednesdayDeadline = "2027-04-21";
+		const review = evaluateSchedulingCapacity(input);
+		expect(review.wednesdayDeadlineDate).toBeNull();
+		expect(issueCodes(review.issues)).toContain("invalid-festival-dates");
+		expect(issueCodes(review.issues)).toContain("invalid-wednesday-deadline");
+	});
+
+	it("returns no scheduling capacity when the schedule has no dates", () => {
+		const input = inputFor([]);
+		const review = evaluateSchedulingCapacity(input);
+		expect(
+			effectiveSchedulingDates(input.schedule.dates, input.config),
+		).toEqual([]);
+		expect(review.wednesdayDeadlineDate).toBeNull();
+		expect(review.roomDays).toEqual([]);
+		expect(review.classes[0].eligibleRoomDays).toEqual([]);
+		expect(review.classes[0].eligibleCapacityMinutes).toBe(0);
+		expect(issueCodes(review.classes[0].issues)).toContain("no-eligible-room");
+		expect(issueCodes(review.issues)).not.toContain("invalid-festival-dates");
+		expect(issueCodes(review.issues)).not.toContain(
+			"invalid-wednesday-deadline",
+		);
+	});
+
+	it("reports an explicit range and deadline when the schedule has no dates", () => {
+		const input = inputFor([]);
+		input.config.festivalDates = { startDate: tuesday, endDate: thursday };
+		input.config.wednesdayDeadline = wednesday;
+		const review = evaluateSchedulingCapacity(input);
+		expect(
+			effectiveSchedulingDates(input.schedule.dates, input.config),
+		).toEqual([]);
+		expect(review.wednesdayDeadlineDate).toBeNull();
+		expect(review.roomDays).toEqual([]);
+		expect(issueCodes(review.issues)).toContain("invalid-festival-dates");
+		expect(issueCodes(review.issues)).toContain("invalid-wednesday-deadline");
+	});
+
+	it.each([
+		{ festivalDates: { startDate: thursday, endDate: tuesday } },
+		{ festivalDates: { startDate: "2027-02-30", endDate: wednesday } },
+		{
+			festivalDates: { startDate: "2027-02-27", endDate: "2027-02-30" },
+		},
+		{ wednesdayDeadline: thursday },
+		{
+			festivalDates: { startDate: tuesday, endDate: wednesday },
+			wednesdayDeadline: "2027-04-21",
+		},
+	])("rejects invalid festival date settings %o", (settings) => {
+		const input = inputFor();
+		expect(
+			safeParse(UpdateSchedulingCapacityConfigSchema, {
+				expectedRevision: 0,
+				config: { ...input.config, ...settings },
+			}).success,
+		).toBe(false);
+	});
+});
 
 describe("shared whole-room-day capacity", () => {
 	it.each([
