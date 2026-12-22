@@ -108,6 +108,21 @@ describe("perf-db-invariants", () => {
 		expect(INVARIANT_SQL_QUERIES.orphanWaitlistEvents).toContain(
 			"orgs.festival_class_waitlist_events",
 		);
+		expect(INVARIANT_SQL_QUERIES.orphanWaitlistEvents).toContain(
+			"w.id = e.waitlist_entry_id",
+		);
+		expect(INVARIANT_SQL_QUERIES.orphanWaitlistEvents).toContain(
+			"w.organization_id = e.organization_id",
+		);
+		expect(INVARIANT_SQL_QUERIES.orphanWaitlistEvents).toContain(
+			"w.festival_class_id = e.festival_class_id",
+		);
+		expect(INVARIANT_SQL_QUERIES.orphanWaitlistEvents).toContain(
+			"w.parent_customer_id = e.parent_customer_id",
+		);
+		expect(INVARIANT_SQL_QUERIES.orphanWaitlistEvents).toContain(
+			"w.child_id = e.child_id",
+		);
 		expect(INVARIANT_SQL_QUERIES.confirmedAboveCapacity).toContain(
 			"orgs.festival_class_configurations",
 		);

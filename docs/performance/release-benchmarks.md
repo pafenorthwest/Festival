@@ -466,15 +466,16 @@ The HTTP benchmarks in Scenarios 0–4 validate registration throughput, waitlis
 - Multi-class lock contention on the global `class-capacity-cutoff` advisory lock.
 
 ### 7.2 Soft-Capacity Contract
-Per `goals/capacity-allocation-policy/goals.v0.md`, capacity allocation is a **soft-capacity** policy:
-- Durably attached carts are grandfathered; capacity changes affect future allocation only and never displace a confirmed placement.
+Per `goals/capacity-allocation-policy/goals.v0.md` (which frames evaluating soft capacity and non-displacement), capacity changes affect future allocation only and never displace a confirmed placement. For cart grandfathering semantics under soft capacity, see `goals/fix-soft-capacity-cutoff-race/goals.v1.md` and `postgres-class-capacity-cutoff.integration.test.ts`:
+- Durably attached carts are grandfathered.
 - Unpaid carts do not reserve seats.
 - Consequently, `confirmed` entitlement counts exceeding `festival_class_configurations.capacity` are emitted as informational warnings rather than hard failures.
 
 ### 7.3 Post-Run DB Integrity Verification
-`packages/backend/scripts/perf-db-invariants.ts` exports `INVARIANT_SQL_QUERIES` (parameterized by `$1` `organization_id` against the `orgs` schema) and the pure evaluator `evaluateDbInvariants(snapshot)` to verify post-run database integrity:
-- **Hard failures (`ok: false`)**: duplicate active `class_entitlements` (`status IN ('confirmed', 'waitlisted')`), duplicate active `festival_class_waitlist_entries` (`status = 'active'`), and orphan `festival_class_waitlist_events`.
+`packages/backend/scripts/perf-db-invariants.ts` is an exported library helper (with no CLI runner yet) exposing `INVARIANT_SQL_QUERIES` (parameterized by `$1` `organization_id` against the `orgs` schema) and the pure evaluator `evaluateDbInvariants(snapshot)` to verify post-run database integrity:
+- **Hard failures (`ok: false`)**: duplicate active `class_entitlements` (`status IN ('confirmed', 'waitlisted')`), duplicate active `festival_class_waitlist_entries` (`status = 'active'`), and orphan `festival_class_waitlist_events` (checked across all composite FK columns: `waitlist_entry_id`, `organization_id`, `festival_class_id`, `parent_customer_id`, `child_id`).
 - **Informational warnings (`ok: true`)**: classes where `confirmed` entitlement count exceeds `festival_class_configurations.capacity`.
+- **Waitlist ordering**: `orgs.festival_class_waitlist_entries` has no persisted `position` column; ordering is derived from `joined_at` (indexed by `idx_waitlist_entries_admin_roster`).
 
 ### 7.4 Launch-Surge Hardening Series
 - #584 (PR #589)

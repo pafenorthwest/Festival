@@ -31,6 +31,10 @@ export const INVARIANT_SQL_QUERIES = {
 		FROM orgs.festival_class_waitlist_events e
 		LEFT JOIN orgs.festival_class_waitlist_entries w
 			ON w.id = e.waitlist_entry_id
+			AND w.organization_id = e.organization_id
+			AND w.festival_class_id = e.festival_class_id
+			AND w.parent_customer_id = e.parent_customer_id
+			AND w.child_id = e.child_id
 		WHERE e.organization_id = $1
 			AND w.id IS NULL
 	`.trim(),
