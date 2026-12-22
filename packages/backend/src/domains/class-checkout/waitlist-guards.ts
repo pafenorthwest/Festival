@@ -8,13 +8,19 @@ export async function assertChildNotEnrolledTx(
 	params: CreateOrReactivateWaitlistEntryParams,
 ): Promise<void> {
 	const enrolled = (await tx.unsafe(
-		`SELECT 1 FROM ${schema}.class_entitlements
+		`SELECT 1 FROM ${schema}.class_registrations
 		WHERE organization_id = $1
-			AND festival_class_id = $2
-			AND child_id = $3
-			AND status IN ('confirmed', 'waitlisted')
+			AND festival_id = $2
+			AND festival_class_id = $3
+			AND child_id = $4
+			AND state = 'registered'
 		LIMIT 1`,
-		[params.organizationId, params.festivalClassId, params.childId],
+		[
+			params.organizationId,
+			params.festivalId,
+			params.festivalClassId,
+			params.childId,
+		],
 	)) as Array<Record<string, unknown>>;
 	if (enrolled[0]) {
 		throw new AppError(
@@ -44,8 +50,8 @@ export async function assertClassWaitlistOpenTx(
 		);
 	}
 	const countRows = (await tx.unsafe(
-		`SELECT COUNT(*)::int AS count FROM ${schema}.class_entitlements
-		WHERE organization_id = $1 AND festival_class_id = $2 AND status = 'confirmed'`,
+		`SELECT COUNT(*)::int AS count FROM ${schema}.class_registrations
+		WHERE organization_id = $1 AND festival_class_id = $2 AND state = 'registered'`,
 		[params.organizationId, params.festivalClassId],
 	)) as Array<{ count: number }>;
 	const confirmedCount = Number(countRows[0]?.count ?? 0);

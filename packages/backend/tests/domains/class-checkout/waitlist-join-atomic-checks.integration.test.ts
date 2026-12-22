@@ -8,62 +8,81 @@ import { createPhase2PostgresFixture } from "./phase2-postgres-checkout-payment-
 const currentSchema = currentPostgresFixture("waitlist_join_atomic");
 const integrationTest = process.env.POSTGRES_INTEGRATION_URL ? test : test.skip;
 
-type WaitlistStatus = "confirmed" | "waitlisted" | "cancelled" | "revoked";
+type RegistrationState =
+	| "registered"
+	| "waitlist"
+	| "available_for_registration"
+	| "withdrawn"
+	| "discarded";
 
-async function seedEntitlement(params: {
+async function seedClassRegistration(params: {
 	schema: string;
 	organizationId: string;
 	festivalId: string;
 	festivalClassId: string;
 	parentCustomerId: string;
 	childId: string;
-	status: WaitlistStatus;
-}): Promise<void> {
-	const intentId = `ci-${randomUUID()}`;
+	state: RegistrationState;
+}): Promise<string> {
+	const registrationId = `reg-${randomUUID()}`;
+	const isRegistered = params.state === "registered";
+	let intentId: string | null = null;
+	if (isRegistered) {
+		intentId = `ci-${randomUUID()}`;
+		await sql.unsafe(
+			`INSERT INTO ${params.schema}.checkout_intents (
+				id, correlation_id, organization_id, customer_id, session_id,
+				idempotency_key, intent_type, festival_class_id, child_id,
+				shopify_product_gid, shopify_variant_gid, amount, currency_code,
+				status, expires_at
+			) VALUES (
+				$1, $2, $3, $4, 'sess-test', $5, 'class_entry', $6, $7,
+				'gid://shopify/Product/1', 'gid://shopify/Variant/1', '25.00', 'USD',
+				'approved', NOW() + INTERVAL '1 hour'
+			)`,
+			[
+				intentId,
+				`corr-${randomUUID()}`,
+				params.organizationId,
+				params.parentCustomerId,
+				`idem-${randomUUID()}`,
+				params.festivalClassId,
+				params.childId,
+			],
+		);
+	}
 	await sql.unsafe(
-		`INSERT INTO ${params.schema}.checkout_intents (
-			id, correlation_id, organization_id, customer_id, session_id,
-			idempotency_key, intent_type, festival_class_id, child_id,
-			shopify_product_gid, shopify_variant_gid, amount, currency_code,
-			status, expires_at
-		) VALUES (
-			$1, $2, $3, $4, 'sess-test', $5, 'class_entry', $6, $7,
-			'gid://shopify/Product/1', 'gid://shopify/Variant/1', '25.00', 'USD',
-			'approved', NOW() + INTERVAL '1 hour'
-		)`,
-		[
-			intentId,
-			`corr-${randomUUID()}`,
-			params.organizationId,
-			params.parentCustomerId,
-			`idem-${randomUUID()}`,
-			params.festivalClassId,
-			params.childId,
-		],
-	);
-	await sql.unsafe(
-		`INSERT INTO ${params.schema}.class_entitlements (
+		`INSERT INTO ${params.schema}.class_registrations (
 			id, organization_id, festival_id, festival_class_id,
-			parent_customer_id, child_id, checkout_intent_id,
+			parent_customer_id, child_id, state, checkout_intent_id,
 			shopify_order_gid, shopify_order_line_gid,
-			paid_amount_cents, paid_currency_code, status
+			paid_amount_cents, paid_currency_code,
+			queued_at, offered_at, registered_at, withdrawn_at, discarded_at
 		) VALUES (
-			$1, $2, $3, $4, $5, $6, $7,
-			$8, $9, 2500, 'USD', $10
+			$1, $2, $3, $4, $5, $6, $7, $8,
+			$9, $10, $11, $12,
+			CASE WHEN $7 IN ('waitlist', 'available_for_registration') THEN NOW() ELSE NULL END,
+			CASE WHEN $7 = 'available_for_registration' THEN NOW() ELSE NULL END,
+			CASE WHEN $7 = 'registered' THEN NOW() ELSE NULL END,
+			CASE WHEN $7 = 'withdrawn' THEN NOW() ELSE NULL END,
+			CASE WHEN $7 = 'discarded' THEN NOW() ELSE NULL END
 		)`,
 		[
-			`ent-${randomUUID()}`,
+			registrationId,
 			params.organizationId,
 			params.festivalId,
 			params.festivalClassId,
 			params.parentCustomerId,
 			params.childId,
+			params.state,
 			intentId,
-			`gid://shopify/Order/${randomUUID()}`,
-			`gid://shopify/LineItem/${randomUUID()}`,
-			params.status,
+			isRegistered ? `gid://shopify/Order/${randomUUID()}` : null,
+			isRegistered ? `gid://shopify/LineItem/${randomUUID()}` : null,
+			isRegistered ? 2500 : null,
+			isRegistered ? "USD" : null,
 		],
 	);
+	return registrationId;
 }
 
 async function seedOtherChild(params: {
@@ -101,72 +120,71 @@ async function createTargetSelection(
 
 describe("PostgresWaitlistRepository.createOrReactivateEntry atomic checks", () => {
 	integrationTest(
-		"rejects active confirmed and waitlisted entitlements with 409 already_enrolled even when an active waitlist row exists",
+		"rejects registered class_registrations with 409 already_enrolled and stays idempotent for active waitlist rows",
 		async () => {
-			for (const status of ["confirmed", "waitlisted"] as const) {
-				const f = await createPhase2PostgresFixture({
-					schema: await currentSchema(),
-				});
-				const cls = await f.addClass({
-					displayName: `Enrolled ${status}`,
-					capacity: 1,
-					collaborative: true,
-				});
-				const registration = await createTargetSelection(f, cls);
-				const otherChildId = await seedOtherChild({
-					schema: f.schema,
-					organizationId: registration.organizationId,
-					parentCustomerId: registration.parentCustomerId,
-				});
-				await seedEntitlement({
-					schema: f.schema,
-					organizationId: registration.organizationId,
-					festivalId: registration.festivalId,
-					festivalClassId: cls.id,
-					parentCustomerId: registration.parentCustomerId,
-					childId: otherChildId,
-					status: "confirmed",
-				});
-				const repo = new PostgresWaitlistRepository(f.schema);
-				const waitlistInput = {
-					organizationId: registration.organizationId,
-					festivalId: registration.festivalId,
-					festivalClassId: cls.id,
-					parentCustomerId: registration.parentCustomerId,
-					childId: registration.childId,
-				};
-				const created = await repo.createOrReactivateEntry(waitlistInput);
-				expect(created.alreadyJoined).toBe(false);
+			const f = await createPhase2PostgresFixture({
+				schema: await currentSchema(),
+			});
+			const cls = await f.addClass({
+				displayName: "Enrolled registered",
+				capacity: 1,
+				collaborative: true,
+			});
+			const registration = await createTargetSelection(f, cls);
+			const otherChildId = await seedOtherChild({
+				schema: f.schema,
+				organizationId: registration.organizationId,
+				parentCustomerId: registration.parentCustomerId,
+			});
+			await seedClassRegistration({
+				schema: f.schema,
+				organizationId: registration.organizationId,
+				festivalId: registration.festivalId,
+				festivalClassId: cls.id,
+				parentCustomerId: registration.parentCustomerId,
+				childId: otherChildId,
+				state: "registered",
+			});
+			const repo = new PostgresWaitlistRepository(f.schema);
+			const waitlistInput = {
+				organizationId: registration.organizationId,
+				festivalId: registration.festivalId,
+				festivalClassId: cls.id,
+				parentCustomerId: registration.parentCustomerId,
+				childId: registration.childId,
+			};
+			const created = await repo.createOrReactivateEntry(waitlistInput);
+			expect(created.alreadyJoined).toBe(false);
 
-				await seedEntitlement({
-					schema: f.schema,
-					organizationId: registration.organizationId,
-					festivalId: registration.festivalId,
-					festivalClassId: cls.id,
-					parentCustomerId: registration.parentCustomerId,
-					childId: registration.childId,
-					status,
-				});
+			const duplicate = await repo.createOrReactivateEntry(waitlistInput);
+			expect(duplicate.alreadyJoined).toBe(true);
+			expect(duplicate.action).toBe("none");
 
-				await expect(
-					repo.createOrReactivateEntry(waitlistInput),
-				).rejects.toMatchObject({
-					status: 409,
-					code: "already_enrolled",
-				});
-			}
+			await sql.unsafe(
+				`UPDATE ${f.schema}.class_registrations
+				 SET state = 'registered', registered_at = NOW()
+				 WHERE organization_id = $1 AND id = $2`,
+				[registration.organizationId, created.entry.id],
+			);
+
+			await expect(
+				repo.createOrReactivateEntry(waitlistInput),
+			).rejects.toMatchObject({
+				status: 409,
+				code: "already_enrolled",
+			});
 		},
 	);
 
 	integrationTest(
-		"allows joining when existing entitlements are cancelled or revoked",
+		"allows joining when existing class_registrations are withdrawn or discarded",
 		async () => {
-			for (const status of ["cancelled", "revoked"] as const) {
+			for (const state of ["withdrawn", "discarded"] as const) {
 				const f = await createPhase2PostgresFixture({
 					schema: await currentSchema(),
 				});
 				const cls = await f.addClass({
-					displayName: `Allowed ${status}`,
+					displayName: `Allowed ${state}`,
 					capacity: 1,
 					collaborative: true,
 				});
@@ -176,23 +194,23 @@ describe("PostgresWaitlistRepository.createOrReactivateEntry atomic checks", () 
 					organizationId: registration.organizationId,
 					parentCustomerId: registration.parentCustomerId,
 				});
-				await seedEntitlement({
+				await seedClassRegistration({
 					schema: f.schema,
 					organizationId: registration.organizationId,
 					festivalId: registration.festivalId,
 					festivalClassId: cls.id,
 					parentCustomerId: registration.parentCustomerId,
 					childId: otherChildId,
-					status: "confirmed",
+					state: "registered",
 				});
-				await seedEntitlement({
+				await seedClassRegistration({
 					schema: f.schema,
 					organizationId: registration.organizationId,
 					festivalId: registration.festivalId,
 					festivalClassId: cls.id,
 					parentCustomerId: registration.parentCustomerId,
 					childId: registration.childId,
-					status,
+					state,
 				});
 				const repo = new PostgresWaitlistRepository(f.schema);
 				const result = await repo.createOrReactivateEntry({
@@ -241,14 +259,14 @@ describe("PostgresWaitlistRepository.createOrReactivateEntry atomic checks", () 
 				organizationId: registration.organizationId,
 				parentCustomerId: registration.parentCustomerId,
 			});
-			await seedEntitlement({
+			await seedClassRegistration({
 				schema: f.schema,
 				organizationId: registration.organizationId,
 				festivalId: registration.festivalId,
 				festivalClassId: cls.id,
 				parentCustomerId: registration.parentCustomerId,
 				childId: otherChildId,
-				status: "confirmed",
+				state: "registered",
 			});
 			const joined = await repo.createOrReactivateEntry(waitlistInput);
 			expect(joined.alreadyJoined).toBe(false);
@@ -263,9 +281,9 @@ describe("PostgresWaitlistRepository.createOrReactivateEntry atomic checks", () 
 			expect(withdrawn.alreadyWithdrawn).toBe(false);
 
 			await sql.unsafe(
-				`UPDATE ${f.schema}.class_entitlements
-				 SET status = 'cancelled'
-				 WHERE organization_id = $1 AND festival_class_id = $2`,
+				`UPDATE ${f.schema}.class_registrations
+				 SET state = 'withdrawn', withdrawn_at = NOW()
+				 WHERE organization_id = $1 AND festival_class_id = $2 AND state = 'registered'`,
 				[registration.organizationId, cls.id],
 			);
 
@@ -296,14 +314,14 @@ describe("PostgresWaitlistRepository.createOrReactivateEntry atomic checks", () 
 					organizationId: registration.organizationId,
 					parentCustomerId: registration.parentCustomerId,
 				});
-				await seedEntitlement({
+				await seedClassRegistration({
 					schema: f.schema,
 					organizationId: registration.organizationId,
 					festivalId: registration.festivalId,
 					festivalClassId: cls.id,
 					parentCustomerId: registration.parentCustomerId,
 					childId: otherChildId,
-					status: "confirmed",
+					state: "registered",
 				});
 			}
 			const repo = new PostgresWaitlistRepository(f.schema);
@@ -364,14 +382,14 @@ describe("PostgresWaitlistRepository.createOrReactivateEntry atomic checks", () 
 				organizationId: registration.organizationId,
 				parentCustomerId: registration.parentCustomerId,
 			});
-			await seedEntitlement({
+			await seedClassRegistration({
 				schema: f.schema,
 				organizationId: registration.organizationId,
 				festivalId: registration.festivalId,
 				festivalClassId: cls.id,
 				parentCustomerId: registration.parentCustomerId,
 				childId: otherChildId,
-				status: "confirmed",
+				state: "registered",
 			});
 
 			const repo = new PostgresWaitlistRepository(f.schema);
