@@ -391,7 +391,7 @@ export async function resolveDecisionManuallyTx(
 	)) as Array<Record<string, unknown>>;
 	if (checkoutIntentId) {
 		await tx.unsafe(
-			`UPDATE ${schema}.checkout_intents SET status = $1 WHERE id = $2 AND organization_id = $3`,
+			`UPDATE ${schema}.checkout_intents SET status = $1 WHERE id = $2 AND organization_id = $3 AND (status IN ('creating', 'ready', 'checkout_started', 'needs_review') OR ($1::text IN ('approved', 'needs_review') AND status IN ('failed', 'expired', 'superseded')))`,
 			[input.finalStatus, checkoutIntentId, input.organizationId],
 		);
 	}

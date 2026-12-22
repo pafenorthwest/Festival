@@ -257,14 +257,20 @@ async function updateExecutionAndIntentTx(
 		);
 	}
 	const resolved = (await tx.unsafe(
-		`UPDATE ${schema}.checkout_intents SET status = $1 WHERE id = $2 AND organization_id = $3 RETURNING id`,
+		`UPDATE ${schema}.checkout_intents SET status = $1 WHERE id = $2 AND organization_id = $3 AND (status IN ('creating', 'ready', 'checkout_started', 'needs_review') OR ($1::text IN ('approved', 'needs_review') AND status IN ('failed', 'expired', 'superseded'))) RETURNING id`,
 		[
 			finalDecision.status,
 			finalDecision.checkoutIntentId,
 			finalDecision.organizationId,
 		],
 	)) as Array<Record<string, unknown>>;
-	if (!resolved[0]) throw new Error("Checkout intent was not found.");
+	if (!resolved[0]) {
+		const exists = (await tx.unsafe(
+			`SELECT id FROM ${schema}.checkout_intents WHERE id = $1 AND organization_id = $2`,
+			[finalDecision.checkoutIntentId, finalDecision.organizationId],
+		)) as Array<Record<string, unknown>>;
+		if (!exists[0]) throw new Error("Checkout intent was not found.");
+	}
 }
 
 async function persistDecisionAndDeliveryTx(
