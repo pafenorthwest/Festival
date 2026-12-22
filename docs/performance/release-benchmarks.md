@@ -396,6 +396,24 @@ docker compose --env-file cloud-setup/.env -f cloud-setup/compose.yml exec -T po
 | **S4 Waitlist Queue Churn** | Phase 1: 1000x200; Phase 2a: 500 withdraw; Phase 2b: 500 join, 2000x200 (0 errors) | Phase 1: 141.7 req/s<br>Phase 2a: 87.5 req/s<br>Phase 2b: 87.5 req/s<br>Phase 2 combined: 174.9 req/s | Phase 1: 3800.3ms<br>Phase 2a: 1331.9ms<br>Phase 2b: 4270.5ms<br>Phase 2 combined: 2442.5ms | Phase 1: 6801.4ms<br>Phase 2a: 2262.2ms<br>Phase 2b: 5551.6ms<br>Phase 2 combined: 5430.8ms | Phase 1 P99 7002.0ms; Phase 2 combined P99 5629.8ms |
 | **S5 Venue & Registration E2E Journey** | 1000 users / 15000 req, 14000x200 / 1000x201 (0 errors) | 34.8 req/s | 28130.7ms | 28700.2ms | P99 28719.5ms; per-step P50 `467.5–2640.5ms`, P95 `731.8–3495.9ms` |
 
+### `main` @ `8c4829ad` Verification Snapshot (2026-12-22)
+
+- **1,000 Peak Performance Run (`perf-test.yml`)**: `51163559209` (`main` SHA `8c4829ad`, `concurrency=1000`, `suite=all`, `apply_seed=true`) — **PASS** (**0 errors**, `25,000 / 25,000` HTTP 200/201)
+- **External Phase 1 E2E Smoke (`e2e-phase1.yml`)**: `51188929781` (`main` SHA `8c4829ad`) — **PASS** (`4` pass, `12` skip, `0` fail)
+- **External HTTP / Edge Negative Smoke**: **10/10 PASS** (note: `Strict-Transport-Security` (HSTS) and `Content-Security-Policy` (CSP) headers were absent, and `Cache-Control: no-store` was absent on unauthenticated `401` responses)
+- **Pre-Launch Burst Test (Int Host)**: Synthetic paid webhooks are **not** sent from local machines to `int` (production/integration webhook secrets stay scoped to the host and Shopify integration boundary). Instead, run `.github/workflows/perf-prelaunch-burst.yml` (`Pre-Launch Burst Test (Int Host)`), which executes `packages/backend/scripts/perf-prelaunch-burst.ts` inside a transient `--rm` `oven/bun:1.4.2-alpine` container on the `Int` compose network against real PostgreSQL 17 in an ephemeral `it_perf_burst_*` schema dropped on exit.
+
+#### 1,000 Peak Run (`51163559209` — `main` @ `8c4829ad`)
+
+| Suite / Scenario | Scale & Status | Throughput | P50 | P95 | P99 / Notes |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **`perf:children`** | 1000 req (0 errors) | 331.46 req/s | 2233.6ms | 2967.4ms | P99 3007.0ms (Min 229.9ms, Max 3017.4ms) |
+| **S1 Waitlist Join Race** | Step 1: 1000 child creates; Step 2: 1000 waitlist joins (0 errors) | Step 1: 412.5 req/s<br>Step 2: 115.2 req/s | Step 1: 1466.8ms<br>Step 2: 5343.0ms | Step 1: 2349.6ms<br>Step 2: 8419.1ms | Step 1 P99 2400.8ms; Step 2 P99 8633.1ms (Max 8673.4ms) |
+| **S2 Multi-Step Funnel** | 1000 users / 4000 req (0 errors) | 169.9 req/s | 5436.9ms | 5849.2ms | P99 5872.5ms; per-step P95 `818.8–2198.6ms` |
+| **S3 Flash-Mob 1,000 Peak** | 1000 req: 800 reads / 150 child writes / 50 waitlist writes (0 errors) | 693.3 req/s | 576.8ms | 1164.9ms | P99 1384.9ms; Read P95 `879.5ms`, Write P95 `1127.5ms`, Waitlist P95 `1434.7ms` |
+| **S4 Waitlist Queue Churn** | Phase 1: 1000 joins; Phase 2a: 500 withdraw; Phase 2b: 500 join (0 errors) | Phase 1: 127.3 req/s<br>Phase 2a: 65.1 req/s<br>Phase 2b: 65.1 req/s<br>Phase 2 combined: 130.2 req/s | Phase 1: 4425.7ms<br>Phase 2a: 1940.0ms<br>Phase 2b: 5934.8ms<br>Phase 2 combined: 3623.4ms | Phase 1: 7537.8ms<br>Phase 2a: 3346.6ms<br>Phase 2b: 7510.4ms<br>Phase 2 combined: 7336.5ms | Phase 1 P99 7778.9ms; Phase 2 combined P99 7627.2ms |
+| **S5 Venue & Registration E2E Journey** | 1000 users / 15000 req (0 errors) | 33.7 req/s | 29014.9ms | 29650.0ms | P99 29675.6ms; per-step P50 `425.3–2834.6ms`, P95 `649.2–3552.8ms` |
+
 ---
 
 ## 5. Historical Baseline Benchmark Results (v0.3.0 / v0.4.0 Reference)
