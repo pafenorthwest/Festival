@@ -53,6 +53,30 @@ export const INVARIANT_SQL_QUERIES = {
 		GROUP BY c.id, c.capacity
 		HAVING COUNT(e.id) > c.capacity
 	`.trim(),
+
+	duplicateActiveRegistrations: `
+		SELECT organization_id, festival_id, festival_class_id, child_id, COUNT(*)::int AS duplicate_count
+		FROM orgs.class_registrations
+		WHERE organization_id = $1
+			AND state IN ('draft', 'waitlist', 'available_for_registration', 'registered')
+		GROUP BY organization_id, festival_id, festival_class_id, child_id
+		HAVING COUNT(*) > 1
+	`.trim(),
+
+	registeredAboveCapacity: `
+		SELECT
+			c.id AS festival_class_id,
+			c.capacity::int AS capacity,
+			COUNT(r.id)::int AS registered_count
+		FROM orgs.festival_class_configurations c
+		JOIN orgs.class_registrations r
+			ON r.organization_id = c.organization_id
+			AND r.festival_class_id = c.id
+			AND r.state = 'registered'
+		WHERE c.organization_id = $1
+		GROUP BY c.id, c.capacity
+		HAVING COUNT(r.id) > c.capacity
+	`.trim(),
 } as const;
 
 export interface DuplicatePairRow {
@@ -73,11 +97,27 @@ export interface ConfirmedAboveCapacityRow {
 	confirmed_count: number;
 }
 
+export interface DuplicateRegistrationRow {
+	organization_id: string;
+	festival_id: string;
+	festival_class_id: string;
+	child_id: string;
+	duplicate_count: number;
+}
+
+export interface RegisteredAboveCapacityRow {
+	festival_class_id: string;
+	capacity: number;
+	registered_count: number;
+}
+
 export interface DbInvariantSnapshot {
 	duplicateActiveEntitlements: readonly DuplicatePairRow[];
 	duplicateActiveWaitlistEntries: readonly DuplicatePairRow[];
 	orphanWaitlistEvents: readonly OrphanWaitlistEventRow[];
 	confirmedAboveCapacity: readonly ConfirmedAboveCapacityRow[];
+	duplicateActiveRegistrations?: readonly DuplicateRegistrationRow[];
+	registeredAboveCapacity?: readonly RegisteredAboveCapacityRow[];
 }
 
 export interface DbInvariantResult {
@@ -113,6 +153,18 @@ export function evaluateDbInvariants(
 	for (const row of snapshot.confirmedAboveCapacity) {
 		warnings.push(
 			`Soft-capacity over-allocation on class=${row.festival_class_id}: confirmed=${row.confirmed_count} exceeds capacity=${row.capacity}`,
+		);
+	}
+
+	for (const row of snapshot.duplicateActiveRegistrations ?? []) {
+		violations.push(
+			`Duplicate active registration for org=${row.organization_id} festival=${row.festival_id} class=${row.festival_class_id} child=${row.child_id} (count=${row.duplicate_count})`,
+		);
+	}
+
+	for (const row of snapshot.registeredAboveCapacity ?? []) {
+		warnings.push(
+			`Soft-capacity over-allocation on class=${row.festival_class_id}: registered=${row.registered_count} exceeds capacity=${row.capacity}`,
 		);
 	}
 

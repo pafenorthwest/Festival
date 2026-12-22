@@ -284,7 +284,7 @@ export async function handleCreateCartFailure(
 		);
 	}
 	if (!deps.checkout.classExecutions) {
-		await deps.checkout.markFailed(params.intent.id);
+		await deps.checkout.markFailed(params.intent.id, params.organizationId);
 		if (error instanceof AppError) throw error;
 		throw new AppError(
 			"Shopify checkout is temporarily unavailable.",

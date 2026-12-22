@@ -394,7 +394,10 @@ async function attachRecoveryCart(
 			expiresAtIso: intent.expiresAtIso,
 		});
 	} catch (error) {
-		await params.checkoutRepository.markFailed(intent.id);
+		await params.checkoutRepository.markFailed(
+			intent.id,
+			params.organizationId,
+		);
 		if (error instanceof AppError) throw error;
 		throw retryableCheckoutError();
 	}

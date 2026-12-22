@@ -323,7 +323,10 @@ async function assertFinalRegistrationWindow(
 				eventType: "pre_dispatch_rejected",
 			});
 		}
-		await ctx.deps.checkout.markFailed(params.intent.id);
+		await ctx.deps.checkout.markFailed(
+			params.intent.id,
+			params.intent.organizationId,
+		);
 		throw error;
 	}
 }

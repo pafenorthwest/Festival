@@ -372,8 +372,8 @@ export async function resumeCustomerCheckoutWorkflow(
 			ctx.sourceIntent.id,
 			ctx.org.id,
 		);
-		if (!markedFailed) {
-			const latest = await deps.checkoutRepository.findIntentById?.(
+		if (!markedFailed && deps.checkoutRepository.findIntentById) {
+			const latest = await deps.checkoutRepository.findIntentById(
 				ctx.org.id,
 				ctx.sourceIntent.id,
 			);

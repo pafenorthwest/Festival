@@ -11,6 +11,8 @@ function emptySnapshot(): DbInvariantSnapshot {
 		duplicateActiveWaitlistEntries: [],
 		orphanWaitlistEvents: [],
 		confirmedAboveCapacity: [],
+		duplicateActiveRegistrations: [],
+		registeredAboveCapacity: [],
 	};
 }
 
@@ -94,6 +96,47 @@ describe("perf-db-invariants", () => {
 		expect(result.warnings[0]).toContain("10");
 	});
 
+	it("fails on duplicate active registrations", () => {
+		const result = evaluateDbInvariants({
+			...emptySnapshot(),
+			duplicateActiveRegistrations: [
+				{
+					organization_id: "org-1",
+					festival_id: "fest-1",
+					festival_class_id: "class-4",
+					child_id: "child-4",
+					duplicate_count: 2,
+				},
+			],
+		});
+		expect(result.ok).toBe(false);
+		expect(result.violations).toHaveLength(1);
+		expect(result.violations[0]).toContain("Duplicate active registration");
+		expect(result.violations[0]).toContain("festival=fest-1");
+		expect(result.violations[0]).toContain("class=class-4");
+		expect(result.violations[0]).toContain("child=child-4");
+		expect(result.violations[0]).toContain("count=2");
+	});
+
+	it("warns without failing on registered count exceeding capacity", () => {
+		const result = evaluateDbInvariants({
+			...emptySnapshot(),
+			registeredAboveCapacity: [
+				{
+					festival_class_id: "class-5",
+					capacity: 8,
+					registered_count: 9,
+				},
+			],
+		});
+		expect(result.ok).toBe(true);
+		expect(result.violations).toEqual([]);
+		expect(result.warnings).toHaveLength(1);
+		expect(result.warnings[0]).toContain("Soft-capacity");
+		expect(result.warnings[0]).toContain("registered=9");
+		expect(result.warnings[0]).toContain("capacity=8");
+	});
+
 	it("parameterizes all invariant SQL queries by $1 on the orgs schema", () => {
 		for (const query of Object.values(INVARIANT_SQL_QUERIES)) {
 			expect(query).toContain("orgs.");
@@ -125,6 +168,18 @@ describe("perf-db-invariants", () => {
 		);
 		expect(INVARIANT_SQL_QUERIES.confirmedAboveCapacity).toContain(
 			"orgs.festival_class_configurations",
+		);
+		expect(INVARIANT_SQL_QUERIES.duplicateActiveRegistrations).toContain(
+			"orgs.class_registrations",
+		);
+		expect(INVARIANT_SQL_QUERIES.duplicateActiveRegistrations).toContain(
+			"state IN ('draft', 'waitlist', 'available_for_registration', 'registered')",
+		);
+		expect(INVARIANT_SQL_QUERIES.registeredAboveCapacity).toContain(
+			"orgs.class_registrations",
+		);
+		expect(INVARIANT_SQL_QUERIES.registeredAboveCapacity).toContain(
+			"r.state = 'registered'",
 		);
 	});
 });
