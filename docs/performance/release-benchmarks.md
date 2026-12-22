@@ -414,6 +414,29 @@ docker compose --env-file cloud-setup/.env -f cloud-setup/compose.yml exec -T po
 | **S4 Waitlist Queue Churn** | Phase 1: 1000 joins; Phase 2a: 500 withdraw; Phase 2b: 500 join (0 errors) | Phase 1: 127.3 req/s<br>Phase 2a: 65.1 req/s<br>Phase 2b: 65.1 req/s<br>Phase 2 combined: 130.2 req/s | Phase 1: 4425.7ms<br>Phase 2a: 1940.0ms<br>Phase 2b: 5934.8ms<br>Phase 2 combined: 3623.4ms | Phase 1: 7537.8ms<br>Phase 2a: 3346.6ms<br>Phase 2b: 7510.4ms<br>Phase 2 combined: 7336.5ms | Phase 1 P99 7778.9ms; Phase 2 combined P99 7627.2ms |
 | **S5 Venue & Registration E2E Journey** | 1000 users / 15000 req (0 errors) | 33.7 req/s | 29014.9ms | 29650.0ms | P99 29675.6ms; per-step P50 `425.3–2834.6ms`, P95 `649.2–3552.8ms` |
 
+#### `Int` Host Pre-Launch Burst Test (`perf-prelaunch-burst.yml`, 2026-12-22)
+
+- **Dry Run**: `51196937428` — **success** (`available=1243 MB` / `total=1967 MB`, `DB_NAME=festival_octv3_db`, `COMPOSE_NET=festival-cloud_default`, `0` orphaned schemas)
+- **Live Burst Run**: `51197145221` — **0 unexpected failures**, **0 duplicates**, **0 stranded intents**, exact caps `contendedRegisteredCount: 5` and `ensembleActiveMembers: 6`, `0` orphaned schemas after exit. Process exited with code `1` strictly from `[BURST GATE WARNING] unexpected=0, maxP95Ms=8269.5` latency gate on Burst 1 `busiest-open` (500x simultaneous checkouts on `2vcpu-2gb`).
+
+| Burst Scenario | Scale & Status | Throughput | P50 | P95 | P99 / Notes |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **Burst 1 `busiest-open`** | 500 concurrent: `500x 200` (`0` errors) | 59.2 req/s | 6880.4ms | 8269.5ms | P99 8397.5ms; triggered latency gate warning |
+| **Burst 2 `contended-last-seat` (cap=5)** | 500 concurrent: `37x 200`, `250x 400`, `213x 409` (`0` unexpected) | 113.0 req/s | 3480.0ms | 4317.5ms | P99 4403.7ms |
+| **Burst 3 `ensemble-cap-6` (max=6)** | 200 concurrent: `5x 200`, `195x 409` (`0` unexpected) | 265.0 req/s | 647.7ms | 741.7ms | P99 747.8ms |
+
+**Post-Burst DB Integrity Checks** (`51197145221`):
+
+| Metric | Value |
+| :--- | :--- |
+| `checkoutCartsTotal` | `537` |
+| `busiestOpenIntentLines` | `500` |
+| `contendedRegisteredCount` | `5` |
+| `ensembleActiveMembers` | `6` |
+| `duplicateActiveRegistrations` | `0` |
+| `recoveryRequiredAttachmentConflicts` | `213` |
+| `strandedCreatingIntents` | `0` |
+
 ---
 
 ## 5. Historical Baseline Benchmark Results (v0.3.0 / v0.4.0 Reference)
