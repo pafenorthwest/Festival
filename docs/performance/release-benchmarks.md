@@ -452,3 +452,34 @@ For production deployments anticipating large registration spikes, verify the fo
    - Ensure `BoundedAsyncCache` single-flight caches for organization metadata and registration age configurations remain enabled with TTL $\ge 5$ minutes to prevent thundering-herd database queries during traffic bursts.
 4. **Reverse Proxy Configuration**:
    - Maintain Nginx `keepalive_requests 10000;` and `keepalive_timeout 65s;` to permit connection reuse during high-concurrency client bursts.
+
+---
+
+## 7. Known Coverage Gaps & Launch-Surge Hardening (Jan 12 Readiness)
+
+### 7.1 Scenarios 0–4 Coverage Gaps
+The HTTP benchmarks in Scenarios 0–4 validate registration throughput, waitlist join contention, and gateway stability, but they do **not** exercise:
+- Concurrent class checkout and paid enrollment allocation (`class_entitlements`).
+- Duplicate `(child, class)` double-submit races across concurrent checkout or waitlist requests.
+- `DropTransferService` concurrent drop, transfer, and waitlist promote interleavings.
+- Terminal checkout intent state clobbering under out-of-order webhook/reaper updates.
+- Multi-class lock contention on the global `class-capacity-cutoff` advisory lock.
+
+### 7.2 Soft-Capacity Contract
+Per `goals/capacity-allocation-policy/goals.v0.md`, capacity allocation is a **soft-capacity** policy:
+- Durably attached carts are grandfathered; capacity changes affect future allocation only and never displace a confirmed placement.
+- Unpaid carts do not reserve seats.
+- Consequently, `confirmed` entitlement counts exceeding `festival_class_configurations.capacity` are emitted as informational warnings rather than hard failures.
+
+### 7.3 Post-Run DB Integrity Verification
+`packages/backend/scripts/perf-db-invariants.ts` exports `INVARIANT_SQL_QUERIES` (parameterized by `$1` `organization_id` against the `orgs` schema) and the pure evaluator `evaluateDbInvariants(snapshot)` to verify post-run database integrity:
+- **Hard failures (`ok: false`)**: duplicate active `class_entitlements` (`status IN ('confirmed', 'waitlisted')`), duplicate active `festival_class_waitlist_entries` (`status = 'active'`), and orphan `festival_class_waitlist_events`.
+- **Informational warnings (`ok: true`)**: classes where `confirmed` entitlement count exceeds `festival_class_configurations.capacity`.
+
+### 7.4 Launch-Surge Hardening Series
+- #584 (PR #589)
+- #585 (PR #590)
+- #586 (PR #591)
+- #587 (PR #592)
+- #588 (this PR)
+- Related open issues: #575, #578
