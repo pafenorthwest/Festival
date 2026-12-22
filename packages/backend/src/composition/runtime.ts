@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { cors } from "hono/cors";
+import { PostgresAdminRegistrationMetricsReader } from "../checkout/postgres-registration-metrics-reader.js";
 import { type AppEnv, LOCAL_API_ORIGINS } from "../config/env.js";
 import {
 	type DnsFailoverMetrics,
@@ -143,6 +144,9 @@ function mountApiRouter(app: Hono, deps: RuntimeDependencies): void {
 			volunteerRepository: volunteersComms.volunteerRepository,
 			classCheckoutService: classCheckout.classCheckoutService,
 			pendingClassCheckoutService: classCheckout.pendingClassCheckoutService,
+			registrationMetricsReader: env.databaseSchema
+				? new PostgresAdminRegistrationMetricsReader(env.databaseSchema)
+				: undefined,
 			customClaimsWriter: auth.customClaimsWriter,
 			repertoireRepository: catalogRepertoire.repertoireRepository,
 			repertoireService: catalogRepertoire.repertoireService,

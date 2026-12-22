@@ -20,6 +20,10 @@ import {
 	buildAdminEntitlementsRoutes,
 } from "./admin-entitlements.routes.js";
 import {
+	ADMIN_REGISTRATION_METRICS_ROUTE_SECURITY,
+	buildAdminRegistrationMetricsRoutes,
+} from "./admin-registration-metrics.routes.js";
+import {
 	ADMIN_SHOPIFY_ROUTE_SECURITY,
 	buildAdminShopifyRoutes,
 } from "./admin-shopify/admin-shopify.routes.js";
@@ -46,6 +50,7 @@ export const COMMERCE_GROUP_ROUTE_SECURITY = [
 	),
 	...ADMIN_CHECKOUT_RECOVERY_ROUTE_SECURITY,
 	...ADMIN_CLASS_CHECKOUT_RECOVERY_ROUTE_SECURITY,
+	...ADMIN_REGISTRATION_METRICS_ROUTE_SECURITY,
 	...withRouteSecurity(
 		"/organizations/:slug/customer",
 		CUSTOMER_MEMBERSHIP_ROUTE_SECURITY,
@@ -120,6 +125,14 @@ function buildAdminCommerceSubRoutes(options: ApiRouterOptions) {
 				classCheckoutService: options.classCheckoutService,
 				customerAccountService: options.customerAccountService,
 				publicOrigin: options.publicOrigin,
+			}),
+		)
+		.route(
+			"/",
+			buildAdminRegistrationMetricsRoutes({
+				authVerifier: options.authVerifier,
+				repository,
+				registrationMetricsReader: options.registrationMetricsReader,
 			}),
 		);
 }
