@@ -557,6 +557,13 @@ postgresTest(
 		let pending: Promise<unknown> | undefined;
 		try {
 			await sql.unsafe(
+				`INSERT INTO ${f.schema}.festival_children (id, organization_id, parent_customer_id, display_name, created_at)
+				 VALUES
+				   ('child-w', 'org', 'parent', 'Child W', NOW()),
+				   ('child-p', 'org', 'parent', 'Child P', NOW()),
+				   ('child-d', 'org', 'parent', 'Child D', NOW())`,
+			);
+			await sql.unsafe(
 				`INSERT INTO ${f.schema}.class_registrations (id, organization_id, festival_id, festival_class_id, parent_customer_id, child_id, state)
 				 VALUES
 				   ('reg-waitlist-withdraw', 'org', 'festival', 'class-a', 'parent', 'child-w', 'waitlist'),
