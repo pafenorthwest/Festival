@@ -448,3 +448,91 @@ postgresTest(
 		}
 	},
 );
+
+postgresTest(
+	"idx_class_entitlements_active_child_class rejects duplicate active rows and allows re-insert after cancel or revoke",
+	async () => {
+		const f = await fixture();
+		const insertEntitlement = (id: string, status: string) =>
+			sql.unsafe(
+				`INSERT INTO ${f.schema}.class_entitlements (id, organization_id, festival_id, festival_class_id, parent_customer_id, child_id, checkout_intent_id, shopify_order_gid, shopify_order_line_gid, paid_amount_cents, paid_currency_code, status)
+				VALUES ($1, 'org', 'festival', 'class-a', 'parent', 'child', $1, $1, $1, 5000, 'USD', $2)`,
+				[id, status],
+			);
+		try {
+			await f.intent("ent-confirmed-1");
+			await f.intent("ent-confirmed-2");
+			await f.intent("ent-waitlisted");
+			await f.intent("ent-reinsert-after-cancel");
+			await f.intent("ent-reinsert-after-revoke");
+
+			await insertEntitlement("ent-confirmed-1", "confirmed");
+			await expect(
+				insertEntitlement("ent-confirmed-2", "confirmed"),
+			).rejects.toMatchObject({ errno: "23505" });
+			await expect(
+				insertEntitlement("ent-waitlisted", "waitlisted"),
+			).rejects.toMatchObject({ errno: "23505" });
+
+			await sql.unsafe(
+				`UPDATE ${f.schema}.class_entitlements SET status = 'cancelled' WHERE id = 'ent-confirmed-1'`,
+			);
+			await insertEntitlement("ent-reinsert-after-cancel", "confirmed");
+
+			await sql.unsafe(
+				`UPDATE ${f.schema}.class_entitlements SET status = 'revoked' WHERE id = 'ent-reinsert-after-cancel'`,
+			);
+			await insertEntitlement("ent-reinsert-after-revoke", "waitlisted");
+
+			const active = await sql.unsafe(
+				`SELECT id, status FROM ${f.schema}.class_entitlements WHERE status IN ('confirmed', 'waitlisted')`,
+			);
+			expect(active).toEqual([
+				{ id: "ent-reinsert-after-revoke", status: "waitlisted" },
+			]);
+		} finally {
+			await resetPostgresFixture(f.schema);
+		}
+	},
+);
+
+postgresTest(
+	"lock_class_capacity_cutoff trigger serializes against non-orgs schema advisory lock key",
+	async () => {
+		const f = await fixture();
+		const blocker = await sql.reserve();
+		const writer = await sql.reserve();
+		let blockerInTransaction = false;
+		let insertPromise: Promise<unknown> | undefined;
+		try {
+			expect(f.schema).not.toBe("orgs");
+			await f.intent("ent-lock-test");
+			await blocker.unsafe("BEGIN");
+			blockerInTransaction = true;
+			await blocker.unsafe(
+				"SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+				[`${f.schema}:class-capacity-cutoff`],
+			);
+			const [{ pid }] = await blocker.unsafe("SELECT pg_backend_pid() AS pid");
+			insertPromise = Promise.resolve(
+				writer.unsafe(
+					`INSERT INTO ${f.schema}.class_entitlements (id, organization_id, festival_id, festival_class_id, parent_customer_id, child_id, checkout_intent_id, shopify_order_gid, shopify_order_line_gid, paid_amount_cents, paid_currency_code, status)
+					VALUES ('ent-lock-test', 'org', 'festival', 'class-a', 'parent', 'child', 'ent-lock-test', 'ent-lock-test', 'ent-lock-test', 5000, 'USD', 'confirmed')`,
+				),
+			);
+			void insertPromise.catch(() => undefined);
+			const waiterPid = await blockedBy(Number(pid));
+			await blocker.unsafe("COMMIT");
+			blockerInTransaction = false;
+			expect(waiterPid).not.toBeNull();
+			await insertPromise;
+		} finally {
+			if (blockerInTransaction) await blocker.unsafe("ROLLBACK");
+			blocker.release();
+			await insertPromise?.catch(() => undefined);
+			writer.release();
+			await resetPostgresFixture(f.schema);
+		}
+	},
+	20_000,
+);
