@@ -459,6 +459,16 @@ postgresTest(
 				VALUES ($1, 'org', 'festival', 'class-a', 'parent', 'child', $1, $1, $1, 5000, 'USD', $2)`,
 				[id, status],
 			);
+		const expectDuplicateActive = async (id: string, status: string) => {
+			let error: unknown;
+			try {
+				await insertEntitlement(id, status);
+			} catch (caught) {
+				error = caught;
+			}
+			expect(error).toBeDefined();
+			expect((error as { errno?: string }).errno).toBe("23505");
+		};
 		try {
 			await f.intent("ent-confirmed-1");
 			await f.intent("ent-confirmed-2");
@@ -467,12 +477,8 @@ postgresTest(
 			await f.intent("ent-reinsert-after-revoke");
 
 			await insertEntitlement("ent-confirmed-1", "confirmed");
-			await expect(
-				insertEntitlement("ent-confirmed-2", "confirmed"),
-			).rejects.toMatchObject({ errno: "23505" });
-			await expect(
-				insertEntitlement("ent-waitlisted", "waitlisted"),
-			).rejects.toMatchObject({ errno: "23505" });
+			await expectDuplicateActive("ent-confirmed-2", "confirmed");
+			await expectDuplicateActive("ent-waitlisted", "waitlisted");
 
 			await sql.unsafe(
 				`UPDATE ${f.schema}.class_entitlements SET status = 'cancelled' WHERE id = 'ent-confirmed-1'`,
