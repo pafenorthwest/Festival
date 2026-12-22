@@ -546,3 +546,84 @@ postgresTest(
 	},
 	20_000,
 );
+
+postgresTest(
+	"class_registrations row triggers scope class-capacity-cutoff lock to registered rows",
+	async () => {
+		const f = await fixture();
+		const blocker = await sql.reserve();
+		const writer = await sql.reserve();
+		let blockerInTransaction = false;
+		let pending: Promise<unknown> | undefined;
+		try {
+			await sql.unsafe(
+				`INSERT INTO ${f.schema}.class_registrations (id, organization_id, festival_id, festival_class_id, parent_customer_id, child_id, state)
+				 VALUES
+				   ('reg-waitlist-withdraw', 'org', 'festival', 'class-a', 'parent', 'child-w', 'waitlist'),
+				   ('reg-waitlist-promote', 'org', 'festival', 'class-a', 'parent', 'child-p', 'waitlist'),
+				   ('reg-registered-delete', 'org', 'festival', 'class-a', 'parent', 'child-d', 'registered')`,
+			);
+			await blocker.unsafe("BEGIN");
+			blockerInTransaction = true;
+			await blocker.unsafe(
+				"SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+				[`${f.schema}:class-capacity-cutoff`],
+			);
+			const [{ pid }] = await blocker.unsafe("SELECT pg_backend_pid() AS pid");
+
+			// Non-capacity UPDATE (waitlist -> withdrawn) completes while lock is held.
+			await writer.unsafe(
+				`UPDATE ${f.schema}.class_registrations SET state = 'withdrawn' WHERE id = 'reg-waitlist-withdraw'`,
+			);
+			const [withdrawn] = await writer.unsafe(
+				`SELECT state FROM ${f.schema}.class_registrations WHERE id = 'reg-waitlist-withdraw'`,
+			);
+			expect(withdrawn?.state).toBe("withdrawn");
+
+			// Capacity-affecting UPDATE (waitlist -> registered) blocks on lock.
+			pending = Promise.resolve(
+				writer.unsafe(
+					`UPDATE ${f.schema}.class_registrations SET state = 'registered' WHERE id = 'reg-waitlist-promote'`,
+				),
+			);
+			void pending.catch(() => undefined);
+			expect(await blockedBy(Number(pid))).not.toBeNull();
+			await blocker.unsafe("COMMIT");
+			blockerInTransaction = false;
+			await pending;
+			pending = undefined;
+
+			// DELETE of a registered row blocks on lock.
+			await blocker.unsafe("BEGIN");
+			blockerInTransaction = true;
+			await blocker.unsafe(
+				"SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+				[`${f.schema}:class-capacity-cutoff`],
+			);
+			const [{ pid: deleteBlockerPid }] = await blocker.unsafe(
+				"SELECT pg_backend_pid() AS pid",
+			);
+			pending = Promise.resolve(
+				writer.unsafe(
+					`DELETE FROM ${f.schema}.class_registrations WHERE id = 'reg-registered-delete'`,
+				),
+			);
+			void pending.catch(() => undefined);
+			expect(await blockedBy(Number(deleteBlockerPid))).not.toBeNull();
+			await blocker.unsafe("COMMIT");
+			blockerInTransaction = false;
+			await pending;
+			pending = undefined;
+		} finally {
+			try {
+				if (blockerInTransaction) await blocker.unsafe("ROLLBACK");
+			} finally {
+				blocker.release();
+				await pending?.catch(() => undefined);
+				writer.release();
+				await resetPostgresFixture(f.schema);
+			}
+		}
+	},
+	20_000,
+);

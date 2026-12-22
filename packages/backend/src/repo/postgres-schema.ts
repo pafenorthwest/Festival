@@ -1104,8 +1104,12 @@ CREATE INDEX IF NOT EXISTS class_checkout_execution_events_intent_idx ON ${safeS
 
         -- Admission is a soft cutoff, not a reservation. Serialize only the
         -- final count/read and attachment with count/capacity mutations.
-        -- BEFORE STATEMENT takes the lock before row locks, including direct SQL
-        -- and multi-line fulfillment, avoiding inconsistent lock ordering.
+        -- festival_class_configurations and class_entitlements use BEFORE
+        -- STATEMENT so the advisory lock precedes row locks.
+        -- class_registrations uses AFTER ... FOR EACH ROW WHEN (...) so
+        -- non-capacity waitlist transitions stay lock-free; all app paths
+        -- transitioning 'registered' rows MUST acquire class-capacity-cutoff
+        -- (acquireClassCapacityLockTx) before locking class_registrations rows.
         CREATE OR REPLACE FUNCTION ${safeSchema}.lock_class_capacity_cutoff()
         RETURNS TRIGGER AS $$
         BEGIN
