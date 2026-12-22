@@ -1109,7 +1109,7 @@ CREATE INDEX IF NOT EXISTS class_checkout_execution_events_intent_idx ON ${safeS
         CREATE OR REPLACE FUNCTION ${safeSchema}.lock_class_capacity_cutoff()
         RETURNS TRIGGER AS $$
         BEGIN
-            PERFORM pg_advisory_xact_lock(hashtextextended('${safeSchema}:class-capacity-cutoff', 0));
+            PERFORM pg_advisory_xact_lock(hashtextextended(TG_TABLE_SCHEMA || ':class-capacity-cutoff', 0));
             RETURN NULL;
         END;
         $$ LANGUAGE plpgsql;
@@ -1197,6 +1197,9 @@ CREATE INDEX IF NOT EXISTS class_checkout_execution_events_intent_idx ON ${safeS
 		CREATE UNIQUE INDEX IF NOT EXISTS class_entitlements_checkout_intent_line_id_key
 			ON ${safeSchema}.class_entitlements (checkout_intent_line_id)
 			WHERE checkout_intent_line_id IS NOT NULL;
+		CREATE UNIQUE INDEX IF NOT EXISTS idx_class_entitlements_active_child_class
+			ON ${safeSchema}.class_entitlements (organization_id, festival_class_id, child_id)
+			WHERE status IN ('confirmed', 'waitlisted');
 		CREATE INDEX IF NOT EXISTS idx_registration_change_logs_org_class_entitlement
 			ON ${safeSchema}.registration_change_logs (organization_id, class_entitlement_id);
 		CREATE INDEX IF NOT EXISTS idx_registration_change_logs_org_festival
