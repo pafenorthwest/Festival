@@ -305,10 +305,12 @@ postgresTest(
 					}),
 				).toBe(true);
 			} else {
-				expect(result.decision.status).toBe("approved");
+				// Source intent is unissued (checkpoint = "remote_cart_known"), so even when payment wins the lock it routes to needs_review.
+				expect(result.decision.status).toBe("needs_review");
+				expect(result.decision.reasonCode).toBe("upstream_invalid");
 				expect(
 					await f.commerce.countConfirmedClassEntitlements("org", "class"),
-				).toBe(1);
+				).toBe(0);
 			}
 			expect(await f.restart()).toBeNull();
 			await f.assertHistoryPreserved();
