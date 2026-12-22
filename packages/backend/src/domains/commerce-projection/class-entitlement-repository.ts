@@ -209,6 +209,10 @@ export class PostgresClassEntitlementRepository
 		await this.ensureReady();
 	}
 
+	getTransactionSchema(): string {
+		return this.schema;
+	}
+
 	withTransaction(
 		tx: Pick<typeof sql, "unsafe">,
 	): PostgresClassEntitlementRepository {

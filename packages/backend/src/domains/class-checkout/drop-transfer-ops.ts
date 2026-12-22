@@ -175,15 +175,19 @@ export async function executePromotionOp(
 	existing: ClassEntitlement,
 	input: PromotionActionInput,
 ): Promise<WaitlistPromotionResult> {
-	return runDropTransferTransaction(ctx, async (txDeps) => {
-		const result = await executePromotionTxOp(
-			{ ...ctx, ...txDeps },
-			existing,
-			input,
-		);
-		if (!result) throw new AppError(CAS_CONFLICT, 409);
-		return result;
-	});
+	return runDropTransferTransaction(
+		ctx,
+		async (txDeps) => {
+			const result = await executePromotionTxOp(
+				{ ...ctx, ...txDeps },
+				existing,
+				input,
+			);
+			if (!result) throw new AppError(CAS_CONFLICT, 409);
+			return result;
+		},
+		{ organizationId: input.organizationId, entitlementIds: [existing.id] },
+	);
 }
 
 async function promoteTopWaitlistedTxOp(
@@ -344,11 +348,14 @@ export async function commitDropOp(
 		resolveDropRefundAmountCents(existing, input.refundAmountCents);
 	}
 	const sourceCapacity = await resolveSourceCapacity(ctx, existing);
-	const txResult = await runDropTransferTransaction(ctx, (txDeps) =>
-		runDropTxBody(
-			{ ...ctx, ...txDeps },
-			{ existing, input, shouldRefund, sourceCapacity },
-		),
+	const txResult = await runDropTransferTransaction(
+		ctx,
+		(txDeps) =>
+			runDropTxBody(
+				{ ...ctx, ...txDeps },
+				{ existing, input, shouldRefund, sourceCapacity },
+			),
+		{ organizationId: existing.organizationId, entitlementIds: [existing.id] },
 	);
 	return {
 		result: {
@@ -465,11 +472,14 @@ export async function executeTransferOp(
 ): Promise<TransferRegistrationResult> {
 	const { existing, input, targetCapacity } = params;
 	const sourceCapacity = await resolveSourceCapacity(ctx, existing);
-	const txResult = await runDropTransferTransaction(ctx, (txDeps) =>
-		runTransferTxBody(
-			{ ...ctx, ...txDeps },
-			{ existing, input, targetCapacity, sourceCapacity },
-		),
+	const txResult = await runDropTransferTransaction(
+		ctx,
+		(txDeps) =>
+			runTransferTxBody(
+				{ ...ctx, ...txDeps },
+				{ existing, input, targetCapacity, sourceCapacity },
+			),
+		{ organizationId: existing.organizationId, entitlementIds: [existing.id] },
 	);
 	return {
 		success: true,

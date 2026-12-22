@@ -303,6 +303,7 @@ export interface CheckoutCommerceReadPort {
 		expectedStatus?: ClassEntitlementStatus | ClassEntitlementStatus[],
 	): Promise<ClassEntitlement | null>;
 	prepareTransaction?(): Promise<void>;
+	getTransactionSchema?(): string;
 	withTransaction?(tx: SqlRunner): CheckoutCommerceReadPort;
 	createTransactionSnapshot?(): () => void;
 }
