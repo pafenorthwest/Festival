@@ -12,6 +12,13 @@ on:
         required: false
         type: boolean
         default: false
+      scenario:
+        description: 'Scenario script to run on Int host'
+        type: choice
+        default: 'burst'
+        options:
+          - burst
+          - realistic
 
 permissions:
   contents: read
@@ -54,12 +61,13 @@ jobs:
         env:
           DEPLOY_SHA: ${{ github.sha }}
           DRY_RUN: ${{ inputs.dry_run }}
+          SCENARIO: ${{ inputs.scenario || 'burst' }}
         with:
           host: ${{ secrets.DO_INTEGRATION_HOST }}
           username: ${{ secrets.DO_INTEGRATION_USER || 'webadmin' }}
           key: ${{ secrets.DO_SSH_PRIVATE_KEY }}
           passphrase: ${{ secrets.DO_SSH_PASSPHRASE }}
-          envs: DEPLOY_SHA,DRY_RUN
+          envs: DEPLOY_SHA,DRY_RUN,SCENARIO
           command_timeout: 30m
           script: |
             set -euo pipefail
@@ -137,11 +145,18 @@ jobs:
             fi
             export DB_PASSWORD
 
-            echo "=== Running perf-prelaunch-burst.ts in transient Bun container ==="
+            SCRIPT_PATH="packages/backend/scripts/perf-prelaunch-burst.ts"
+            if [ "${SCENARIO:-burst}" = "realistic" ]; then
+              SCRIPT_PATH="packages/backend/scripts/perf-jan12-realistic.ts"
+            fi
+            export SCRIPT_PATH
+
+            echo "=== Running ${SCRIPT_PATH} in transient Bun container ==="
             RUN_EXIT=0
             docker run --rm \
               --network "$COMPOSE_NET" \
               -e DB_PASSWORD \
+              -e SCRIPT_PATH \
               -e PGHOST=postgres \
               -e PGPORT=5432 \
               -e PGUSER=festivaladmin \
@@ -163,7 +178,7 @@ jobs:
                 cd /app
                 bun install --frozen-lockfile
                 bun run build:common
-                bun run packages/backend/scripts/perf-prelaunch-burst.ts
+                bun run "$SCRIPT_PATH"
               ' || RUN_EXIT=$?
 
             unset DB_PASSWORD
