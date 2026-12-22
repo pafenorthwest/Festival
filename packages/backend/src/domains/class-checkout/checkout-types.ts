@@ -232,7 +232,7 @@ export interface CheckoutRepository {
 		},
 	): Promise<CheckoutCartRecord>;
 	markCheckoutStarted(intentId: string): Promise<void>;
-	markFailed(intentId: string): Promise<void>;
+	markFailed(intentId: string, organizationId?: string): Promise<boolean>;
 	markIntentFailed?(input: {
 		organizationId?: string;
 		intentId: string;
@@ -270,6 +270,7 @@ export interface CheckoutRepository {
 	resolveIntent(
 		intentId: string,
 		resolution: "approved" | "rejected" | "needs_review",
+		organizationId?: string,
 	): Promise<void>;
 	insertRegistrationMetadata(params: {
 		id: string;

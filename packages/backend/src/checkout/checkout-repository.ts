@@ -344,8 +344,8 @@ export class InMemoryCheckoutRepository implements CheckoutRepository {
 		markInMemoryCheckoutStarted(this.store(), params.intentId);
 	}
 
-	async markFailed(intentId: string) {
-		markInMemoryFailed(this.store(), intentId);
+	async markFailed(intentId: string, organizationId?: string) {
+		return markInMemoryFailed(this.store(), intentId, organizationId);
 	}
 
 	async markIntentFailed(input: {
@@ -354,7 +354,7 @@ export class InMemoryCheckoutRepository implements CheckoutRepository {
 		failureCode?: string;
 		failureMessage?: string;
 	}) {
-		await this.markFailed(input.intentId);
+		await this.markFailed(input.intentId, input.organizationId);
 	}
 
 	async getCart(
@@ -417,9 +417,28 @@ export class InMemoryCheckoutRepository implements CheckoutRepository {
 	async resolveIntent(
 		intentId: string,
 		resolution: "approved" | "rejected" | "needs_review",
+		organizationId?: string,
 	) {
 		const intent = this.intents.get(intentId);
-		if (intent) intent.status = resolution;
+		if (!intent) return;
+		if (
+			organizationId !== undefined &&
+			intent.organizationId !== organizationId
+		) {
+			return;
+		}
+		const isActiveOrReview =
+			intent.status === "creating" ||
+			intent.status === "ready" ||
+			intent.status === "checkout_started" ||
+			intent.status === "needs_review";
+		const isLatePaymentRecovery =
+			(resolution === "approved" || resolution === "needs_review") &&
+			(intent.status === "failed" ||
+				intent.status === "expired" ||
+				intent.status === "superseded");
+		if (!isActiveOrReview && !isLatePaymentRecovery) return;
+		intent.status = resolution;
 	}
 
 	async listCheckoutRegistrationSnapshots(

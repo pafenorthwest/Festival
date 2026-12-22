@@ -191,15 +191,18 @@ export class PostgresCheckoutRepository implements CheckoutRepository {
 		await markCheckoutStartedTx(sql, this.schema, intentId);
 	}
 
-	async markFailed(intentId: string): Promise<void> {
-		await markIntentFailedQuery(sql, this.schema, intentId);
+	async markFailed(
+		intentId: string,
+		organizationId?: string,
+	): Promise<boolean> {
+		return markIntentFailedQuery(sql, this.schema, intentId, organizationId);
 	}
 
 	async markIntentFailed(input: {
 		organizationId?: string;
 		intentId: string;
 	}): Promise<void> {
-		await this.markFailed(input.intentId);
+		await this.markFailed(input.intentId, input.organizationId);
 	}
 
 	async getCart(
@@ -278,8 +281,15 @@ export class PostgresCheckoutRepository implements CheckoutRepository {
 	async resolveIntent(
 		intentId: string,
 		resolution: "approved" | "rejected" | "needs_review",
+		organizationId?: string,
 	): Promise<void> {
-		await resolveIntentQuery(sql, this.schema, intentId, resolution);
+		await resolveIntentQuery(
+			sql,
+			this.schema,
+			intentId,
+			resolution,
+			organizationId,
+		);
 	}
 
 	async insertRegistrationMetadata(params: {

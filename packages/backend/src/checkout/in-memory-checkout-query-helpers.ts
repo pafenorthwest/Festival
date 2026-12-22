@@ -283,14 +283,26 @@ export function markInMemoryCheckoutStarted(
 export function markInMemoryFailed(
 	store: InMemoryCheckoutStore,
 	intentId: string,
-): void {
+	organizationId?: string,
+): boolean {
 	const intent = store.intents.get(intentId);
-	if (!intent) return;
+	if (!intent) return false;
+	if (organizationId !== undefined && intent.organizationId !== organizationId)
+		return false;
+	if (
+		intent.status !== "creating" &&
+		intent.status !== "ready" &&
+		intent.status !== "checkout_started"
+	) {
+		return false;
+	}
 	intent.status = "failed";
 	if (intent.cartReference) {
 		const cart = store.carts.get(intent.cartReference);
-		if (cart) cart.status = "superseded";
+		if (cart && (cart.status === "ready" || cart.status === "checkout_started"))
+			cart.status = "superseded";
 	}
+	return true;
 }
 
 export function getInMemoryCart(

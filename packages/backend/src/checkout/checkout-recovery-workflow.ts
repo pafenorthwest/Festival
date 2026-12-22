@@ -367,7 +367,13 @@ export async function resumeCustomerCheckoutWorkflow(
 	const storefrontIntegration =
 		await deps.organizationRepository.getShopifyIntegration(ctx.org.id);
 	if (!storefrontIntegration) throw retryableCheckoutError();
-	await deps.checkoutRepository.markFailed(ctx.sourceIntent.id);
+	const markedFailed = await deps.checkoutRepository.markFailed(
+		ctx.sourceIntent.id,
+		ctx.org.id,
+	);
+	if (!markedFailed) {
+		throw new AppError("Checkout intent is no longer recoverable.", 409);
+	}
 	const outcome = await getOrCreateRecoveryCheckoutIntent({
 		checkoutRepository: deps.checkoutRepository,
 		organizationId: ctx.org.id,
