@@ -64,12 +64,12 @@ function createRecordingHarness(initial: ClassEntitlement[]) {
 	let beginCalls = 0;
 
 	const txRunner: SqlRunner = {
-		unsafe: async (query: string, params?: unknown[]) => {
+		unsafe: (async (query: string, params?: unknown[]) => {
 			if (query.includes("pg_advisory_xact_lock")) {
 				events.push(`lock:${String(params?.[0] ?? "")}`);
 			}
 			return [];
-		},
+		}) as unknown as SqlRunner["unsafe"],
 	};
 
 	const beginSpy = spyOn(sql, "begin").mockImplementation(((
@@ -199,7 +199,7 @@ function createRecordingHarness(initial: ClassEntitlement[]) {
 		) => {
 			const id = typeof idOrInput === "string" ? idOrInput : idOrInput.id;
 			const status =
-				typeof idOrInput === "string" ? "succeeded" : idOrInput.status;
+				typeof idOrInput === "string" ? "completed" : idOrInput.status;
 			events.push(`${inTx ? "tx" : "outer"}:refund_status:${status}`);
 			const found = refundEvents.find((r) => r.id === id) ?? refundEvents[0];
 			if (!found) return null;
