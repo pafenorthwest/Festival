@@ -186,6 +186,7 @@ export async function updateClassEntitlementStatusInStore(
 	organizationId: string,
 	id: string,
 	status: ClassEntitlementStatus,
+	expectedStatus?: ClassEntitlementStatus | ClassEntitlementStatus[],
 ): Promise<ClassEntitlement | null> {
 	return withInMemoryCapacityLock(() => {
 		if (!isClassEntitlementStatus(status)) {
@@ -193,6 +194,12 @@ export async function updateClassEntitlementStatusInStore(
 		}
 		const record = state.classEntitlements.get(id);
 		if (!record || record.organizationId !== organizationId) return null;
+		if (expectedStatus !== undefined) {
+			const expected = Array.isArray(expectedStatus)
+				? expectedStatus
+				: [expectedStatus];
+			if (!expected.includes(record.status)) return null;
+		}
 		record.status = status;
 		record.updatedAt = state.now().toISOString();
 		return { ...record };

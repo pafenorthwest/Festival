@@ -343,6 +343,76 @@ describe("membership commerce repository", () => {
 		).toMatchObject([{ id: delivery.delivery.id, status: "failed" }]);
 	});
 
+	it("enforces expectedStatus CAS guards on InMemoryMembershipCommerceRepository.updateClassEntitlementStatus", async () => {
+		const organizations = new InMemoryOrganizationRepository();
+		const commerce = new InMemoryMembershipCommerceRepository(organizations);
+		const created = await commerce.createClassEntitlement({
+			organizationId: "org-cas",
+			festivalId: "fest-1",
+			festivalClassId: "class-1",
+			parentCustomerId: "customer-1",
+			childId: "child-1",
+			checkoutIntentId: "intent-cas",
+			shopifyOrderGid: "gid://shopify/Order/cas-1",
+			shopifyOrderLineGid: "gid://shopify/LineItem/cas-1",
+			paidAmountCents: 5000,
+			paidCurrencyCode: "USD",
+			status: "waitlisted",
+		});
+
+		// Mismatch returns null without changing status.
+		expect(
+			await commerce.updateClassEntitlementStatus(
+				"org-cas",
+				created.id,
+				"confirmed",
+				"cancelled",
+			),
+		).toBeNull();
+		expect(
+			(await commerce.getClassEntitlement("org-cas", created.id))?.status,
+		).toBe("waitlisted");
+
+		// Matching single value succeeds.
+		expect(
+			await commerce.updateClassEntitlementStatus(
+				"org-cas",
+				created.id,
+				"confirmed",
+				"waitlisted",
+			),
+		).toMatchObject({ id: created.id, status: "confirmed" });
+
+		// Matching array value succeeds.
+		expect(
+			await commerce.updateClassEntitlementStatus(
+				"org-cas",
+				created.id,
+				"cancelled",
+				["waitlisted", "confirmed"],
+			),
+		).toMatchObject({ id: created.id, status: "cancelled" });
+
+		// Mismatched array value returns null.
+		expect(
+			await commerce.updateClassEntitlementStatus(
+				"org-cas",
+				created.id,
+				"confirmed",
+				["waitlisted", "confirmed"],
+			),
+		).toBeNull();
+
+		// Omitted expectedStatus updates unfiltered.
+		expect(
+			await commerce.updateClassEntitlementStatus(
+				"org-cas",
+				created.id,
+				"waitlisted",
+			),
+		).toMatchObject({ id: created.id, status: "waitlisted" });
+	});
+
 	describe("Postgres repositories (Postgres 17)", () => {
 		integrationTest(
 			"reclaims expired processing deliveries, records failure metadata, and scopes scheduled entitlements by class",
@@ -489,6 +559,109 @@ describe("membership commerce repository", () => {
 							"gid://shopify/LineItem/500-1",
 						),
 					).toMatchObject({ id: created.id, childId: child1Id });
+				} finally {
+					await resetPostgresFixture(schema);
+				}
+			},
+		);
+		integrationTest(
+			"enforces expectedStatus CAS guards on PostgresMembershipCommerceRepository.updateClassEntitlementStatus",
+			async () => {
+				const schema = await currentSchema();
+				try {
+					const orgId = randomUUID();
+					const divisionId = randomUUID();
+					const subtypeId = randomUUID();
+					const festivalId = randomUUID();
+					const classId = randomUUID();
+					const customerId = randomUUID();
+					const childId = randomUUID();
+					const intentId = randomUUID();
+					const lineId = randomUUID();
+
+					await sql`INSERT INTO ${sql(`${schema}.organizations`)} (id, name, slug) VALUES (${orgId}, 'CAS Org', ${`org-${orgId}`})`;
+					await sql`INSERT INTO ${sql(`${schema}.organization_divisions`)} (id, organization_id, display_name, normalized_name, display_order) VALUES (${divisionId}, ${orgId}, 'Piano', 'piano', 0)`;
+					await sql`INSERT INTO ${sql(`${schema}.registration_catalog_values`)} (id, organization_id, kind, display_name, normalized_name, display_order) VALUES (${subtypeId}, ${orgId}, 'class_subtype', 'Classical', 'classical', 0)`;
+					await sql`INSERT INTO ${sql(`${schema}.festivals`)} (id, organization_id, code, short_name, is_primary, name, start_date, end_date) VALUES (${festivalId}, ${orgId}, 'FEST', 'fest', TRUE, 'Festival', '2027-01-01', '2027-01-02')`;
+					await sql`INSERT INTO ${sql(`${schema}.festival_customers`)} (id, organization_id, shopify_customer_gid, created_at, updated_at) VALUES (${customerId}, ${orgId}, 'gid://shopify/Customer/cas', NOW(), NOW())`;
+					await sql`INSERT INTO ${sql(`${schema}.festival_children`)} (id, organization_id, parent_customer_id, display_name, created_at) VALUES (${childId}, ${orgId}, ${customerId}, 'Child CAS', NOW())`;
+					await sql`INSERT INTO ${sql(`${schema}.festival_class_configurations`)} (id, organization_id, festival_id, display_name, class_subtype_id, division_id, minimum_age, maximum_age, price, maximum_performance_pieces, performance_minutes, capacity, shopify_product_gid, shopify_variant_gid) VALUES (${classId}, ${orgId}, ${festivalId}, 'Class CAS', ${subtypeId}, ${divisionId}, 5, 18, '50.00', 2, 10, 20, 'gid://shopify/Product/cas', 'gid://shopify/ProductVariant/cas')`;
+					await sql.unsafe(
+						`INSERT INTO ${schema}.checkout_intents (id, correlation_id, organization_id, customer_id, session_id, idempotency_key, intent_type, festival_class_id, child_id, shopify_product_gid, shopify_variant_gid, amount, currency_code, status, expires_at) VALUES ($1, $2, $3, $4, 's', 'k-cas', 'class_entry', $5, $6, 'gid://shopify/Product/cas', 'gid://shopify/ProductVariant/cas', '50.00', 'USD', 'checkout_started', NOW() + INTERVAL '1 hour')`,
+						[intentId, randomUUID(), orgId, customerId, classId, childId],
+					);
+					await sql.unsafe(
+						`INSERT INTO ${schema}.checkout_intent_lines (id, checkout_intent_id, line_index, line_type, festival_class_id, child_id, shopify_product_gid, shopify_variant_gid, amount, currency_code) VALUES ($1, $2, 0, 'class_entry', $3, $4, 'gid://shopify/Product/cas', 'gid://shopify/ProductVariant/cas', '50.00', 'USD')`,
+						[lineId, intentId, classId, childId],
+					);
+
+					const repo = new PostgresMembershipCommerceRepository(schema);
+					const created = await repo.createClassEntitlement({
+						organizationId: orgId,
+						festivalId,
+						festivalClassId: classId,
+						parentCustomerId: customerId,
+						childId,
+						checkoutIntentId: intentId,
+						checkoutIntentLineId: lineId,
+						shopifyOrderGid: "gid://shopify/Order/cas-pg-1",
+						shopifyOrderLineGid: "gid://shopify/LineItem/cas-pg-1",
+						paidAmountCents: 5000,
+						paidCurrencyCode: "USD",
+						status: "waitlisted",
+					});
+
+					// Mismatch returns null without changing status.
+					expect(
+						await repo.updateClassEntitlementStatus(
+							orgId,
+							created.id,
+							"confirmed",
+							"cancelled",
+						),
+					).toBeNull();
+					expect(
+						(await repo.getClassEntitlement(orgId, created.id))?.status,
+					).toBe("waitlisted");
+
+					// Matching single value succeeds.
+					expect(
+						await repo.updateClassEntitlementStatus(
+							orgId,
+							created.id,
+							"confirmed",
+							"waitlisted",
+						),
+					).toMatchObject({ id: created.id, status: "confirmed" });
+
+					// Matching array value succeeds.
+					expect(
+						await repo.updateClassEntitlementStatus(
+							orgId,
+							created.id,
+							"cancelled",
+							["waitlisted", "confirmed"],
+						),
+					).toMatchObject({ id: created.id, status: "cancelled" });
+
+					// Mismatched array value returns null.
+					expect(
+						await repo.updateClassEntitlementStatus(
+							orgId,
+							created.id,
+							"confirmed",
+							["waitlisted", "confirmed"],
+						),
+					).toBeNull();
+
+					// Omitted expectedStatus updates unfiltered.
+					expect(
+						await repo.updateClassEntitlementStatus(
+							orgId,
+							created.id,
+							"waitlisted",
+						),
+					).toMatchObject({ id: created.id, status: "waitlisted" });
 				} finally {
 					await resetPostgresFixture(schema);
 				}

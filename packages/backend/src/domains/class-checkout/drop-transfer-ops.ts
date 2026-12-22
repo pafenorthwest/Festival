@@ -133,14 +133,24 @@ async function executePromotionTxOp(
 	txCtx: DropTransferOpsContext,
 	existing: ClassEntitlement,
 	input: PromotionActionInput,
-): Promise<WaitlistPromotionResult> {
+	options?: { throwOnCasMiss?: boolean },
+): Promise<WaitlistPromotionResult | null> {
 	const previousState = entitlementStateSnapshot(existing);
-	const updated = await updateEntitlementStatusOrThrow(txCtx.entitlements, {
-		organizationId: input.organizationId,
-		entitlementId: existing.id,
-		status: "confirmed",
-		expectedStatus: "waitlisted",
-	});
+	const updated = txCtx.entitlements.updateClassEntitlement
+		? await txCtx.entitlements.updateClassEntitlement(
+				input.organizationId,
+				existing.id,
+				{ status: "confirmed", expectedStatus: "waitlisted" },
+				"waitlisted",
+			)
+		: null;
+	if (!updated) {
+		if (options?.throwOnCasMiss === false) return null;
+		throw new AppError(
+			"Registration state changed concurrently; update rejected.",
+			409,
+		);
+	}
 	const changeLog = await txCtx.changeRepo.createChangeLog({
 		organizationId: input.organizationId,
 		festivalId: existing.festivalId,
@@ -172,9 +182,20 @@ export async function executePromotionOp(
 	existing: ClassEntitlement,
 	input: PromotionActionInput,
 ): Promise<WaitlistPromotionResult> {
-	return runDropTransferTransaction(ctx, (txDeps) =>
-		executePromotionTxOp({ ...ctx, ...txDeps }, existing, input),
-	);
+	return runDropTransferTransaction(ctx, async (txDeps) => {
+		const result = await executePromotionTxOp(
+			{ ...ctx, ...txDeps },
+			existing,
+			input,
+		);
+		if (!result) {
+			throw new AppError(
+				"Registration state changed concurrently; update rejected.",
+				409,
+			);
+		}
+		return result;
+	});
 }
 
 async function promoteTopWaitlistedTxOp(
@@ -195,17 +216,31 @@ async function promoteTopWaitlistedTxOp(
 		festivalClassId: input.festivalClassId,
 		status: "waitlisted",
 	});
-	const top = waitlisted.sort(
+	const sorted = waitlisted.sort(
 		(a, b) =>
 			a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id),
-	)[0];
-	if (!top) return null;
-	return executePromotionTxOp(txCtx, top, {
-		organizationId: input.organizationId,
-		actorUid: input.actorUid,
-		actorRole: input.actorRole ?? "system",
-		reason: input.reason ?? "Waitlist promotion on drop/transfer",
-	});
+	);
+	if (sorted.length === 0) return null;
+	for (const candidate of sorted) {
+		const promoted = await executePromotionTxOp(
+			txCtx,
+			candidate,
+			{
+				organizationId: input.organizationId,
+				actorUid: input.actorUid,
+				actorRole: input.actorRole ?? "system",
+				reason: input.reason ?? "Waitlist promotion on drop/transfer",
+			},
+			{ throwOnCasMiss: false },
+		);
+		if (promoted) return promoted;
+	}
+	return {
+		classEntitlementId: "",
+		festivalClassId: input.festivalClassId,
+		promoted: false,
+		message: "No eligible waitlisted registrations could be promoted.",
+	};
 }
 
 export async function promoteTopWaitlistedUnlockedOp(
@@ -306,11 +341,16 @@ async function runDropTxBody(
 	return { updated, changeLog, promotedWaitlistEntitlements, preparedRefund };
 }
 
-export async function executeDropOp(
+export type CommittedDropResult = {
+	result: DropRegistrationResult;
+	pendingDispatch: Parameters<typeof finalizePendingDropRefund>[1] | null;
+};
+
+export async function commitDropOp(
 	ctx: DropTransferOpsContext,
 	existing: ClassEntitlement,
 	input: DropRegistrationInput,
-): Promise<DropRegistrationResult> {
+): Promise<CommittedDropResult> {
 	const shouldRefund = Boolean(input.issueRefund ?? input.requestRefund);
 	if (shouldRefund) {
 		resolveDropRefundAmountCents(existing, input.refundAmountCents);
@@ -330,22 +370,38 @@ export async function executeDropOp(
 			{ existing, input, shouldRefund, sourceCapacity },
 		),
 	);
-	const refundEvent = txResult.preparedRefund
-		? txResult.preparedRefund.pendingDispatch
-			? await finalizePendingDropRefund(
-					ctx.changeRepo,
-					txResult.preparedRefund.pendingDispatch,
-				)
-			: txResult.preparedRefund.refundEvent
-		: null;
 	return {
-		success: true,
-		classEntitlementId: existing.id,
-		classEntitlement: txResult.updated,
-		changeLog: txResult.changeLog,
-		refundEvent,
-		promotedWaitlistEntitlements: txResult.promotedWaitlistEntitlements,
+		result: {
+			success: true,
+			classEntitlementId: existing.id,
+			classEntitlement: txResult.updated,
+			changeLog: txResult.changeLog,
+			refundEvent: txResult.preparedRefund?.refundEvent ?? null,
+			promotedWaitlistEntitlements: txResult.promotedWaitlistEntitlements,
+		},
+		pendingDispatch: txResult.preparedRefund?.pendingDispatch ?? null,
 	};
+}
+
+export async function finalizeCommittedDropRefundOp(
+	ctx: DropTransferOpsContext,
+	committed: CommittedDropResult,
+): Promise<DropRegistrationResult> {
+	if (!committed.pendingDispatch) return committed.result;
+	const refundEvent = await finalizePendingDropRefund(
+		ctx.changeRepo,
+		committed.pendingDispatch,
+	);
+	return { ...committed.result, refundEvent };
+}
+
+export async function executeDropOp(
+	ctx: DropTransferOpsContext,
+	existing: ClassEntitlement,
+	input: DropRegistrationInput,
+): Promise<DropRegistrationResult> {
+	const committed = await commitDropOp(ctx, existing, input);
+	return finalizeCommittedDropRefundOp(ctx, committed);
 }
 
 async function runTransferTxBody(

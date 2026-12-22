@@ -1372,4 +1372,327 @@ describe("DropTransferService", () => {
 			expect(validMockRefund.id).toContain("gid://shopify/Refund/mock-");
 		});
 	});
+
+	describe("CAS status guards and drop promotion serialization (#585)", () => {
+		it("promoteRegistration rejects with 409 when CAS update returns null", async () => {
+			await entitlementsRepo.createClassEntitlement({
+				id: "ent-wait-cas",
+				organizationId: "org-1",
+				festivalId: "fest-1",
+				festivalClassId: "class-violin-2",
+				parentCustomerId: "parent-1",
+				childId: "child-1",
+				checkoutIntentId: "intent-1",
+				shopifyOrderGid: "gid://shopify/Order/1",
+				shopifyOrderLineGid: "gid://shopify/LineItem/1",
+				paidAmountCents: 0,
+				paidCurrencyCode: "USD",
+				status: "waitlisted",
+				createdAt: "2026-09-20T10:00:00Z",
+			});
+
+			// Simulate concurrent cancellation committed outside this transaction
+			// so the rollback snapshot does not revert the other actor's write.
+			entitlementsRepo.createTransactionSnapshot = () => () => {};
+			const originalUpdate =
+				entitlementsRepo.updateClassEntitlement.bind(entitlementsRepo);
+			entitlementsRepo.updateClassEntitlement = async (
+				orgId,
+				id,
+				updates,
+				expectedStatus,
+			) => {
+				expect(expectedStatus).toBe("waitlisted");
+				await originalUpdate(orgId, id, { status: "cancelled" });
+				return originalUpdate(orgId, id, updates, expectedStatus);
+			};
+
+			const service = new DropTransferService({
+				entitlements: entitlementsRepo,
+				changes: changeRepo,
+				classQuery: mockClassCapacities,
+			});
+
+			await expect(
+				service.promoteRegistration({
+					classEntitlementId: "ent-wait-cas",
+					organizationId: "org-1",
+					actorUid: "admin-1",
+					actorRole: "admin",
+				}),
+			).rejects.toMatchObject({ status: 409 });
+
+			expect(
+				(await entitlementsRepo.getClassEntitlement("org-1", "ent-wait-cas"))
+					?.status,
+			).toBe("cancelled");
+			const logs = await changeRepo.listChangeLogsForEntitlement(
+				"org-1",
+				"ent-wait-cas",
+			);
+			expect(logs).toHaveLength(0);
+		});
+
+		it("promoteTopWaitlisted skips a candidate whose CAS fails and promotes the next student", async () => {
+			await entitlementsRepo.createClassEntitlement({
+				id: "ent-w1",
+				organizationId: "org-1",
+				festivalId: "fest-1",
+				festivalClassId: "class-violin-2",
+				parentCustomerId: "parent-1",
+				childId: "child-1",
+				checkoutIntentId: "intent-1",
+				shopifyOrderGid: "gid://shopify/Order/1",
+				shopifyOrderLineGid: "gid://shopify/LineItem/1",
+				paidAmountCents: 0,
+				paidCurrencyCode: "USD",
+				status: "waitlisted",
+				createdAt: "2026-09-20T10:00:00Z",
+			});
+			await entitlementsRepo.createClassEntitlement({
+				id: "ent-w2",
+				organizationId: "org-1",
+				festivalId: "fest-1",
+				festivalClassId: "class-violin-2",
+				parentCustomerId: "parent-2",
+				childId: "child-2",
+				checkoutIntentId: "intent-2",
+				shopifyOrderGid: "gid://shopify/Order/2",
+				shopifyOrderLineGid: "gid://shopify/LineItem/2",
+				paidAmountCents: 0,
+				paidCurrencyCode: "USD",
+				status: "waitlisted",
+				createdAt: "2026-09-20T11:00:00Z",
+			});
+
+			const originalUpdate =
+				entitlementsRepo.updateClassEntitlement.bind(entitlementsRepo);
+			entitlementsRepo.updateClassEntitlement = async (
+				orgId,
+				id,
+				updates,
+				expectedStatus,
+			) => {
+				expect(expectedStatus).toBe("waitlisted");
+				if (id === "ent-w1") {
+					await originalUpdate(orgId, id, { status: "cancelled" });
+				}
+				return originalUpdate(orgId, id, updates, expectedStatus);
+			};
+
+			const service = new DropTransferService({
+				entitlements: entitlementsRepo,
+				changes: changeRepo,
+				classQuery: mockClassCapacities,
+			});
+
+			const result = await service.promoteTopWaitlisted(
+				"org-1",
+				"class-violin-2",
+				"fest-1",
+				"system",
+			);
+
+			expect(result.promoted).toBe(true);
+			expect(result.classEntitlementId).toBe("ent-w2");
+			expect(
+				(await entitlementsRepo.getClassEntitlement("org-1", "ent-w1"))?.status,
+			).toBe("cancelled");
+			expect(
+				(await entitlementsRepo.getClassEntitlement("org-1", "ent-w2"))?.status,
+			).toBe("confirmed");
+		});
+
+		it("promoteTopWaitlisted returns distinct message when all candidates lose CAS", async () => {
+			await entitlementsRepo.createClassEntitlement({
+				id: "ent-w-only",
+				organizationId: "org-1",
+				festivalId: "fest-1",
+				festivalClassId: "class-violin-2",
+				parentCustomerId: "parent-1",
+				childId: "child-1",
+				checkoutIntentId: "intent-1",
+				shopifyOrderGid: "gid://shopify/Order/1",
+				shopifyOrderLineGid: "gid://shopify/LineItem/1",
+				paidAmountCents: 0,
+				paidCurrencyCode: "USD",
+				status: "waitlisted",
+				createdAt: "2026-09-20T10:00:00Z",
+			});
+
+			const originalUpdate =
+				entitlementsRepo.updateClassEntitlement.bind(entitlementsRepo);
+			entitlementsRepo.updateClassEntitlement = async (
+				orgId,
+				id,
+				updates,
+				expectedStatus,
+			) => {
+				await originalUpdate(orgId, id, { status: "cancelled" });
+				return originalUpdate(orgId, id, updates, expectedStatus);
+			};
+
+			const service = new DropTransferService({
+				entitlements: entitlementsRepo,
+				changes: changeRepo,
+				classQuery: mockClassCapacities,
+			});
+
+			const result = await service.promoteTopWaitlisted(
+				"org-1",
+				"class-violin-2",
+				"fest-1",
+				"system",
+			);
+
+			expect(result.promoted).toBe(false);
+			expect(result.message).toBe(
+				"No eligible waitlisted registrations could be promoted.",
+			);
+		});
+
+		it("releases class capacity lock before calling external refund provider", async () => {
+			await entitlementsRepo.createClassEntitlement({
+				id: "ent-slow-refund",
+				organizationId: "org-1",
+				festivalId: "fest-1",
+				festivalClassId: "class-violin-1",
+				parentCustomerId: "parent-1",
+				childId: "child-1",
+				checkoutIntentId: "intent-1",
+				shopifyOrderGid: "gid://shopify/Order/slow",
+				shopifyOrderLineGid: "gid://shopify/LineItem/slow",
+				paidAmountCents: 5000,
+				paidCurrencyCode: "USD",
+				status: "confirmed",
+			});
+			await entitlementsRepo.createClassEntitlement({
+				id: "ent-concurrent-drop",
+				organizationId: "org-1",
+				festivalId: "fest-1",
+				festivalClassId: "class-violin-1",
+				parentCustomerId: "parent-2",
+				childId: "child-2",
+				checkoutIntentId: "intent-2",
+				shopifyOrderGid: "gid://shopify/Order/fast",
+				shopifyOrderLineGid: "gid://shopify/LineItem/fast",
+				paidAmountCents: 5000,
+				paidCurrencyCode: "USD",
+				status: "confirmed",
+			});
+
+			let releaseRefund!: () => void;
+			let refundStarted!: () => void;
+			const refundStartedPromise = new Promise<void>((resolve) => {
+				refundStarted = resolve;
+			});
+			const refundGate = new Promise<void>((resolve) => {
+				releaseRefund = resolve;
+			});
+
+			const slowProvider: ShopifyRefundProvider = {
+				supportsLineTargetedRefund: true,
+				createRefund: async (params) => {
+					refundStarted();
+					await refundGate;
+					return {
+						id: "gid://shopify/Refund/slow",
+						orderId: params.orderId,
+						allocations: [
+							{
+								shopifyOrderLineId: params.shopifyOrderLineId,
+								amountCents: params.amountCents,
+								currency: params.currency,
+							},
+						],
+					};
+				},
+			};
+
+			const service = new DropTransferService({
+				entitlements: entitlementsRepo,
+				changes: changeRepo,
+				shopifyAdminClient: slowProvider,
+				classQuery: mockClassCapacities,
+			});
+
+			const slowDropPromise = service.dropRegistration({
+				classEntitlementId: "ent-slow-refund",
+				organizationId: "org-1",
+				issueRefund: true,
+			});
+
+			await refundStartedPromise;
+
+			// If the class lock were still held across createRefund, this would deadlock.
+			const concurrentDrop = await service.dropRegistration({
+				classEntitlementId: "ent-concurrent-drop",
+				organizationId: "org-1",
+			});
+			expect(concurrentDrop.classEntitlement?.status).toBe("cancelled");
+
+			releaseRefund();
+			const slowDrop = await slowDropPromise;
+			expect(slowDrop.classEntitlement?.status).toBe("cancelled");
+			expect(slowDrop.refundEvent?.status).toBe("completed");
+		});
+
+		it("serializes concurrent drops on the same class so W1 and W2 are each promoted once", async () => {
+			for (const [id, createdAt, status] of [
+				["ent-c1", "2026-09-20T08:00:00Z", "confirmed"],
+				["ent-c2", "2026-09-20T09:00:00Z", "confirmed"],
+				["ent-w1", "2026-09-20T10:00:00Z", "waitlisted"],
+				["ent-w2", "2026-09-20T11:00:00Z", "waitlisted"],
+			] as const) {
+				await entitlementsRepo.createClassEntitlement({
+					id,
+					organizationId: "org-1",
+					festivalId: "fest-1",
+					festivalClassId: "class-violin-1",
+					parentCustomerId: `parent-${id}`,
+					childId: `child-${id}`,
+					checkoutIntentId: `intent-${id}`,
+					shopifyOrderGid: `gid://shopify/Order/${id}`,
+					shopifyOrderLineGid: `gid://shopify/LineItem/${id}`,
+					paidAmountCents: status === "confirmed" ? 5000 : 0,
+					paidCurrencyCode: "USD",
+					status,
+					createdAt,
+				});
+			}
+
+			const service = new DropTransferService({
+				entitlements: entitlementsRepo,
+				changes: changeRepo,
+				classQuery: mockClassCapacities,
+			});
+
+			const [res1, res2] = await Promise.all([
+				service.dropRegistration({
+					classEntitlementId: "ent-c1",
+					organizationId: "org-1",
+					actorUid: "admin-1",
+					actorRole: "admin",
+				}),
+				service.dropRegistration({
+					classEntitlementId: "ent-c2",
+					organizationId: "org-1",
+					actorUid: "admin-1",
+					actorRole: "admin",
+				}),
+			]);
+
+			const promotedIds = [
+				...(res1.promotedWaitlistEntitlements ?? []),
+				...(res2.promotedWaitlistEntitlements ?? []),
+			].map((entry) => entry.classEntitlementId);
+			expect(promotedIds.sort()).toEqual(["ent-w1", "ent-w2"]);
+			expect(
+				(await entitlementsRepo.getClassEntitlement("org-1", "ent-w1"))?.status,
+			).toBe("confirmed");
+			expect(
+				(await entitlementsRepo.getClassEntitlement("org-1", "ent-w2"))?.status,
+			).toBe("confirmed");
+		});
+	});
 });
