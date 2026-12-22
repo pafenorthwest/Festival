@@ -63,6 +63,19 @@ export function emptyHours(): SchedulingCapacityHours {
 	};
 }
 
+export function emptyClassRule(classId: string): ClassRule {
+	return {
+		classId,
+		code: "",
+		playingMinutes: 0,
+		oralMinutes: 0,
+		requiredPianoType: null,
+		minimumPianoCount: 0,
+		otherEquipment: "",
+		allowTueWedSplit: false,
+	};
+}
+
 export function defaultsDraft(editor: Editor | undefined) {
 	return editor?.mode === "defaults" ? editor : undefined;
 }
