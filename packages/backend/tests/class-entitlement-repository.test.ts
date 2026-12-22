@@ -127,11 +127,19 @@ describe("Issue #266: Class Entitlement Intent Line Invariant", () => {
 			const repo = new PostgresClassEntitlementRepository("test_schema");
 			spyOn(repo, "ensureReady").mockResolvedValue(undefined);
 			const unsafeSpy = spyOn(sql, "unsafe");
+			const beginSpy = spyOn(sql, "begin").mockImplementation(((
+				cb: (tx: { unsafe: typeof sql.unsafe }) => unknown,
+			) =>
+				cb({
+					unsafe: unsafeSpy as unknown as typeof sql.unsafe,
+				})) as unknown as typeof sql.begin);
 
 			try {
-				// 1. First call: INSERT returns nothing (simulating conflict on index)
-				// 2. findClassEntitlementByIntentLineId returns existing record with SAME order line
+				// 1. First call: advisory lock acquired before INSERT
+				// 2. INSERT returns nothing (simulating conflict on index)
+				// 3. findClassEntitlementByIntentLineId returns existing record with SAME order line
 				unsafeSpy
+					.mockResolvedValueOnce([]) // pg_advisory_xact_lock
 					.mockResolvedValueOnce([]) // INSERT returns [] (conflict occurred)
 					.mockResolvedValueOnce([
 						{
@@ -155,9 +163,15 @@ describe("Issue #266: Class Entitlement Intent Line Invariant", () => {
 
 				const result = await repo.createClassEntitlement(baseInput);
 				expect(result.id).toBe("existing-ent-id");
+				expect(unsafeSpy).toHaveBeenNthCalledWith(
+					1,
+					"SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+					["test_schema:class-capacity-cutoff"],
+				);
 
 				// Now test conflict with DIFFERENT order line
 				unsafeSpy
+					.mockResolvedValueOnce([]) // pg_advisory_xact_lock
 					.mockResolvedValueOnce([]) // INSERT returns []
 					.mockResolvedValueOnce([
 						{
@@ -188,6 +202,59 @@ describe("Issue #266: Class Entitlement Intent Line Invariant", () => {
 					"Class entitlement conflict: checkout intent line already fulfilled by a different order line.",
 				);
 			} finally {
+				beginSpy.mockRestore();
+				unsafeSpy.mockRestore();
+			}
+		});
+
+		it("acquires class-capacity-cutoff lock before UPDATE in updateClassEntitlement", async () => {
+			const repo = new PostgresClassEntitlementRepository("test_schema");
+			spyOn(repo, "ensureReady").mockResolvedValue(undefined);
+			const unsafeSpy = spyOn(sql, "unsafe");
+			const beginSpy = spyOn(sql, "begin").mockImplementation(((
+				cb: (tx: { unsafe: typeof sql.unsafe }) => unknown,
+			) =>
+				cb({
+					unsafe: unsafeSpy as unknown as typeof sql.unsafe,
+				})) as unknown as typeof sql.begin);
+
+			try {
+				unsafeSpy
+					.mockResolvedValueOnce([]) // pg_advisory_xact_lock
+					.mockResolvedValueOnce([
+						{
+							id: "ent-1",
+							organization_id: "org-1",
+							festival_id: "fest-1",
+							festival_class_id: "class-2",
+							parent_customer_id: "cust-1",
+							child_id: "child-1",
+							checkout_intent_id: "intent-1",
+							checkout_intent_line_id: "line-1",
+							shopify_order_gid: "gid://shopify/Order/1",
+							shopify_order_line_gid: "gid://shopify/LineItem/101",
+							paid_amount_cents: 5000,
+							paid_currency_code: "USD",
+							status: "confirmed",
+							created_at: new Date().toISOString(),
+							updated_at: new Date().toISOString(),
+						},
+					]);
+
+				const updated = await repo.updateClassEntitlement("org-1", "ent-1", {
+					festivalClassId: "class-2",
+				});
+				expect(updated?.festivalClassId).toBe("class-2");
+				expect(unsafeSpy).toHaveBeenNthCalledWith(
+					1,
+					"SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+					["test_schema:class-capacity-cutoff"],
+				);
+				expect(String(unsafeSpy.mock.calls[1]?.[0] ?? "")).toContain(
+					"UPDATE test_schema.class_registrations",
+				);
+			} finally {
+				beginSpy.mockRestore();
 				unsafeSpy.mockRestore();
 			}
 		});

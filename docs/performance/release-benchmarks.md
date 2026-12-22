@@ -353,6 +353,49 @@ docker compose --env-file cloud-setup/.env -f cloud-setup/compose.yml exec -T po
 - **Primary Contention Bottleneck**: Under 500-way single-class waitlist saturation, S1 Step 2 and S4 Phase 1 remained lock-bound at ~3.8–4.2s P95 (`3953.0ms` warm / `4177.8ms` cold in S1 Step 2; `3820.8ms` warm / `3672.2ms` cold in S4 Phase 1). This confirms single-class 500-way saturation is still dominated by the schema-global `pg_advisory_xact_lock` (`class-capacity-cutoff` trigger `FOR EACH STATEMENT` + `acquireClassCapacityLockTx`), which serializes non-capacity `waitlist`/`withdrawn` transitions one at a time.
 - **Deferred Lock Optimization**: Scoping `lock_class_capacity_cutoff` to `state = 'registered'` transitions and using `FOR SHARE` on `festival_class_configurations` is tracked in **Issue #575** (`https://github.com/pafenorthwest/Festival/issues/575`), deferred post-`v1.1.0` to avoid DB migration and lock-ordering risk.
 
+### Launch-Surge Hardening Live Verification (2026-12-22)
+
+- **Integration Deployment Run**: `51143135539` (`main` SHA `e02e8c9e`) — **PASS** (`verify`, `deploy-integration`, `smoke-test`)
+- **Performance Benchmark Run**: `51146508561` (`main` SHA `e02e8c9e`, `concurrency=500`, `suite=all`, `apply_seed=true`) — **PASS** (**0 errors** across all suites)
+
+| Suite / Scenario | Scale & Status | Throughput | P50 | P95 | P99 / Notes |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **`perf:children`** | 500 req, 500x201 (0 errors) | 241.65 req/s | 1682.9ms | 2028.2ms | P99 2056.4ms; total 2069.1ms (Min 311.2ms, Mean 1620.2ms, Max 2069.1ms) |
+| **S1 Waitlist Join Race** | Step 1: 500x201; Step 2: 500x200 (0 errors) | Step 1: 406.2 req/s<br>Step 2: 122.1 req/s | Step 1: 828.2ms<br>Step 2: 2693.3ms | Step 1: 1202.7ms<br>Step 2: 3973.9ms | Step 1 P99 1225.2ms; Step 2 P99 4066.5ms (Max 4092.2ms) |
+| **S2 Multi-Step Funnel** | 500 users / 2000 req, 1500x200 / 500x201 (0 errors) | 130.5 req/s | 3563.5ms | 3801.0ms | P99 3820.1ms; per-step P95 `447.6–1329.7ms` |
+| **S3 Flash-Mob 1,000 Peak** | 1000 req: 800 reads / 150 child writes / 50 waitlist writes, 850x200 / 150x201 (0 errors) | 562.7 req/s | 802.3ms | 1438.3ms | P99 1722.7ms; Read P95 `974.6ms`, Write P95 `1392.5ms`, Waitlist P95 `1756.5ms` |
+| **S4 Waitlist Queue Churn** | Phase 1: 500x200; Phase 2a: 250 withdraw; Phase 2b: 250 join, 1000x200 (0 errors) | Phase 1: 140.8 req/s<br>Phase 2a: 74.4 req/s<br>Phase 2b: 74.4 req/s<br>Phase 2 combined: 148.9 req/s | Phase 1: 2204.0ms<br>Phase 2a: 1059.8ms<br>Phase 2b: 2536.7ms<br>Phase 2 combined: 1733.6ms | Phase 1: 3437.6ms<br>Phase 2a: 1610.2ms<br>Phase 2b: 3299.7ms<br>Phase 2 combined: 3225.1ms | Phase 1 P99 3522.5ms; Phase 2 combined P99 3333.6ms |
+| **S5 Venue & Registration E2E Journey** | 500 users / 7500 req, 7000x200 / 500x201 (0 errors) | 29.6 req/s | 16591.9ms | 16851.2ms | P99 16884.8ms; per-step P50 `201.9–1656.0ms`, P95 `400.3–2287.7ms` |
+
+### Post-#575 Scoped Capacity Lock & Jan 12 Dress Rehearsal (2026-12-22)
+
+- **Integration Deployment Run**: `51150775436` (`main` SHA `877bbccc`) — **PASS** (`verify`, `deploy-integration`, `smoke-test`)
+- **Hardening & Monitoring CI**: `hardening-verify.yml` (`51147810453`) — **PASS**; `monitoring-verify.yml` (`51147816337`) — **PASS**
+- **500 Baseline Run**: `51152089681` (`main` SHA `877bbccc`, `concurrency=500`, `suite=all`, `apply_seed=true`, 83s) — **PASS** (**0 errors** across all suites)
+- **1,000 Peak Run**: `51152733280` (`main` SHA `877bbccc`, `concurrency=1000`, `suite=all`, `apply_seed=true`, 113s) — **PASS** (**0 errors**, 25,000 / 25,000 HTTP 200/201)
+
+#### 500 Baseline (`51152089681` — post-#575)
+
+| Suite / Scenario | Scale & Status | Throughput | P50 | P95 | P99 / Notes |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **`perf:children`** | 500 req, 500x201 (0 errors) | 261.80 req/s | 1566.2ms | 1880.3ms | P99 1897.6ms; total 1909.9ms (+8.3% RPS, -7.3% P95 vs `51146508561`) |
+| **S1 Waitlist Join Race** | Step 1: 500x201; Step 2: 500x200 (0 errors) | Step 1: 385.6 req/s<br>Step 2: 110.2 req/s | Step 1: 921.5ms<br>Step 2: 3052.3ms | Step 1: 1269.5ms<br>Step 2: 4411.6ms | Step 1 P99 1288.8ms; Step 2 P99 4514.2ms (Max 4532.4ms) |
+| **S2 Multi-Step Funnel** | 500 users / 2000 req, 1500x200 / 500x201 (0 errors) | 153.4 req/s | 3071.9ms | 3239.9ms | P99 3252.3ms; per-step P95 `730.7–1215.9ms` (+17.5% RPS, -14.8% P95 vs `51146508561`) |
+| **S3 Flash-Mob 1,000 Peak** | 1000 req: 800 reads / 150 child writes / 50 waitlist writes, 850x200 / 150x201 (0 errors) | 656.2 req/s | 608.9ms | 1290.8ms | P99 1479.7ms; Read P95 `943.5ms`, Write P95 `1246.0ms`, Waitlist P95 `1516.5ms` (-13.7% WL P95) |
+| **S4 Waitlist Queue Churn** | Phase 1: 500x200; Phase 2a: 250 withdraw; Phase 2b: 250 join, 1000x200 (0 errors) | Phase 1: 127.1 req/s<br>Phase 2a: 87.0 req/s<br>Phase 2b: 87.0 req/s<br>Phase 2 combined: 174.0 req/s | Phase 1: 2349.1ms<br>Phase 2a: 1045.2ms<br>Phase 2b: 2280.9ms<br>Phase 2 combined: 1492.1ms | Phase 1: 3816.5ms<br>Phase 2a: 1490.8ms<br>Phase 2b: 2809.6ms<br>Phase 2 combined: 2749.0ms | Phase 1 P99 3907.4ms; Phase 2 combined P99 2843.1ms (+16.9% RPS, -14.8% P95 vs `51146508561`) |
+| **S5 Venue & Registration E2E Journey** | 500 users / 7500 req, 7000x200 / 500x201 (0 errors) | 32.1 req/s | 15313.9ms | 15508.4ms | P99 15529.1ms; per-step P50 `327.9–1476.8ms`, P95 `534.4–2060.8ms` (+8.4% RPS, -8.0% P95) |
+
+#### 1,000 Peak Dress Rehearsal (`51152733280` — post-#575)
+
+| Suite / Scenario | Scale & Status | Throughput | P50 | P95 | P99 / Notes |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **`perf:children`** | 1000 req, 1000x201 (0 errors) | 323.64 req/s | 2057.3ms | 3028.6ms | P99 3077.2ms; total 3089.8ms (Min 241.1ms, Max 3090.3ms) |
+| **S1 Waitlist Join Race** | Step 1: 1000x201; Step 2: 1000x200 (0 errors) | Step 1: 371.1 req/s<br>Step 2: 123.9 req/s | Step 1: 1707.5ms<br>Step 2: 4670.4ms | Step 1: 2630.0ms<br>Step 2: 7821.9ms | Step 1 P99 2673.0ms; Step 2 P99 8012.0ms (Max 8054.0ms) |
+| **S2 Multi-Step Funnel** | 1000 users / 4000 req, 3000x200 / 1000x201 (0 errors) | 135.9 req/s | 6767.4ms | 7235.4ms | P99 7262.1ms; per-step P95 `989.0–2801.5ms` |
+| **S3 Flash-Mob 1,000 Peak** | 1000 req: 800 reads / 150 child writes / 50 waitlist writes, 850x200 / 150x201 (0 errors) | 626.2 req/s | 632.4ms | 1306.4ms | P99 1544.7ms; Read P95 `881.8ms`, Write P95 `1284.6ms`, Waitlist P95 `1580.0ms` |
+| **S4 Waitlist Queue Churn** | Phase 1: 1000x200; Phase 2a: 500 withdraw; Phase 2b: 500 join, 2000x200 (0 errors) | Phase 1: 141.7 req/s<br>Phase 2a: 87.5 req/s<br>Phase 2b: 87.5 req/s<br>Phase 2 combined: 174.9 req/s | Phase 1: 3800.3ms<br>Phase 2a: 1331.9ms<br>Phase 2b: 4270.5ms<br>Phase 2 combined: 2442.5ms | Phase 1: 6801.4ms<br>Phase 2a: 2262.2ms<br>Phase 2b: 5551.6ms<br>Phase 2 combined: 5430.8ms | Phase 1 P99 7002.0ms; Phase 2 combined P99 5629.8ms |
+| **S5 Venue & Registration E2E Journey** | 1000 users / 15000 req, 14000x200 / 1000x201 (0 errors) | 34.8 req/s | 28130.7ms | 28700.2ms | P99 28719.5ms; per-step P50 `467.5–2640.5ms`, P95 `731.8–3495.9ms` |
+
 ---
 
 ## 5. Historical Baseline Benchmark Results (v0.3.0 / v0.4.0 Reference)

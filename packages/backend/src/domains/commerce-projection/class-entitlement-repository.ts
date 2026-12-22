@@ -12,6 +12,7 @@ import {
 	initializePostgresSchema,
 	postgresSchemaName,
 } from "../../infra/s11-infra.js";
+import { acquireClassCapacityLockTx } from "../class-registration/index.js";
 import { PaidLineConflictError } from "./order-projection-types.js";
 
 export function mapRegistrationStateToEntitlementStatus(
@@ -255,6 +256,7 @@ export class PostgresClassEntitlementRepository
 		schema: string,
 		private readonly ensureReadyFn?: () => Promise<void>,
 		private readonly db: Pick<typeof sql, "unsafe"> = sql,
+		private readonly inTransaction = false,
 	) {
 		this.schema = postgresSchemaName(schema);
 	}
@@ -278,7 +280,27 @@ export class PostgresClassEntitlementRepository
 			this.schema,
 			async () => {},
 			tx,
+			true,
 		);
+	}
+
+	private async runWithClassCapacityLock<T>(
+		work: (tx: Pick<typeof sql, "unsafe">) => Promise<T>,
+	): Promise<T> {
+		if (
+			!this.inTransaction &&
+			typeof (this.db as Partial<Pick<typeof sql, "begin">>).begin ===
+				"function"
+		) {
+			return (this.db as Pick<typeof sql, "unsafe" | "begin">).begin(
+				async (tx) => {
+					await acquireClassCapacityLockTx(tx, this.schema);
+					return work(tx);
+				},
+			);
+		}
+		await acquireClassCapacityLockTx(this.db, this.schema);
+		return work(this.db);
 	}
 
 	async createClassEntitlement(
@@ -290,31 +312,34 @@ export class PostgresClassEntitlementRepository
 		const state = mapEntitlementStatusToRegistrationState(
 			input.status ?? "confirmed",
 		);
-		const rows = (await this.db.unsafe(
-			`INSERT INTO ${this.schema}.class_registrations (
+		const rows = await this.runWithClassCapacityLock(
+			async (tx) =>
+				(await tx.unsafe(
+					`INSERT INTO ${this.schema}.class_registrations (
 				id, organization_id, festival_id, festival_class_id, parent_customer_id, child_id, checkout_intent_id, checkout_intent_line_id, shopify_order_gid, shopify_order_line_gid, paid_amount_cents, paid_currency_code, state, admitted_cart_reference, capacity_at_allocation, placed_count_before_allocation, queued_at, registered_at, withdrawn_at, discarded_at, created_at, updated_at
 			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,CASE WHEN $13='waitlist' THEN clock_timestamp() ELSE NULL END,CASE WHEN $13='registered' THEN clock_timestamp() ELSE NULL END,CASE WHEN $13='withdrawn' THEN clock_timestamp() ELSE NULL END,CASE WHEN $13='discarded' THEN clock_timestamp() ELSE NULL END,NOW(),NOW())
 			ON CONFLICT DO NOTHING
 			RETURNING ${CLASS_ENTITLEMENT_COLUMNS}`,
-			[
-				id,
-				input.organizationId,
-				input.festivalId,
-				input.festivalClassId,
-				input.parentCustomerId,
-				input.childId,
-				input.checkoutIntentId,
-				input.checkoutIntentLineId ?? null,
-				input.shopifyOrderGid,
-				input.shopifyOrderLineGid,
-				input.paidAmountCents,
-				input.paidCurrencyCode,
-				state,
-				input.admittedCartReference ?? null,
-				input.capacityAtAllocation ?? null,
-				input.placedCountBeforeAllocation ?? null,
-			],
-		)) as Array<Record<string, unknown>>;
+					[
+						id,
+						input.organizationId,
+						input.festivalId,
+						input.festivalClassId,
+						input.parentCustomerId,
+						input.childId,
+						input.checkoutIntentId,
+						input.checkoutIntentLineId ?? null,
+						input.shopifyOrderGid,
+						input.shopifyOrderLineGid,
+						input.paidAmountCents,
+						input.paidCurrencyCode,
+						state,
+						input.admittedCartReference ?? null,
+						input.capacityAtAllocation ?? null,
+						input.placedCountBeforeAllocation ?? null,
+					],
+				)) as Array<Record<string, unknown>>,
+		);
 		if (rows[0]) return classEntitlementFromRow(rows[0]);
 		if (input.checkoutIntentLineId) {
 			const existingByLine = await this.findClassEntitlementByIntentLineId(
@@ -487,10 +512,13 @@ export class PostgresClassEntitlementRepository
 			params.push(sql.array(expected, "text"));
 			whereClauses.push(`state = ANY($${params.length}::text[])`);
 		}
-		const rows = (await this.db.unsafe(
-			`UPDATE ${this.schema}.class_registrations SET ${setClauses.join(", ")} WHERE ${whereClauses.join(" AND ")} RETURNING ${CLASS_ENTITLEMENT_COLUMNS}`,
-			params,
-		)) as Array<Record<string, unknown>>;
+		const rows = await this.runWithClassCapacityLock(
+			async (tx) =>
+				(await tx.unsafe(
+					`UPDATE ${this.schema}.class_registrations SET ${setClauses.join(", ")} WHERE ${whereClauses.join(" AND ")} RETURNING ${CLASS_ENTITLEMENT_COLUMNS}`,
+					params,
+				)) as Array<Record<string, unknown>>,
+		);
 		return rows[0] ? classEntitlementFromRow(rows[0]) : null;
 	}
 }
