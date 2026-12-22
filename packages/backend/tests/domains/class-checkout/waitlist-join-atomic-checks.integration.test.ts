@@ -366,13 +366,67 @@ describe("PostgresWaitlistRepository.createOrReactivateEntry atomic checks", () 
 	);
 
 	integrationTest(
-		"acquires class-capacity advisory lock before running checks",
+		"does not block on class-capacity advisory lock during waitlist join",
 		async () => {
 			const f = await createPhase2PostgresFixture({
 				schema: await currentSchema(),
 			});
 			const cls = await f.addClass({
-				displayName: "Lock Order Class",
+				displayName: "Lock Scope Class",
+				capacity: 1,
+				collaborative: true,
+			});
+			const registration = await createTargetSelection(f, cls);
+			const otherChildId = await seedOtherChild({
+				schema: f.schema,
+				organizationId: registration.organizationId,
+				parentCustomerId: registration.parentCustomerId,
+			});
+			await seedClassRegistration({
+				schema: f.schema,
+				organizationId: registration.organizationId,
+				festivalId: registration.festivalId,
+				festivalClassId: cls.id,
+				parentCustomerId: registration.parentCustomerId,
+				childId: otherChildId,
+				state: "registered",
+			});
+
+			const repo = new PostgresWaitlistRepository(f.schema);
+			const blocker = await sql.reserve();
+			try {
+				await blocker.unsafe("BEGIN");
+				await blocker.unsafe(
+					`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
+					[`${f.schema}:class-capacity-cutoff`],
+				);
+				const result = await repo.createOrReactivateEntry({
+					organizationId: registration.organizationId,
+					festivalId: registration.festivalId,
+					festivalClassId: cls.id,
+					parentCustomerId: registration.parentCustomerId,
+					childId: registration.childId,
+				});
+				expect(result.alreadyJoined).toBe(false);
+				await blocker.unsafe("COMMIT");
+			} finally {
+				try {
+					await blocker.unsafe("ROLLBACK");
+				} finally {
+					blocker.release();
+				}
+			}
+		},
+	);
+
+	integrationTest(
+		"takes FOR SHARE lock on class configuration before running waitlist checks",
+		async () => {
+			const f = await createPhase2PostgresFixture({
+				schema: await currentSchema(),
+			});
+			const cls = await f.addClass({
+				displayName: "Class Row Share Lock Class",
 				capacity: 1,
 				collaborative: true,
 			});
@@ -398,9 +452,10 @@ describe("PostgresWaitlistRepository.createOrReactivateEntry atomic checks", () 
 			try {
 				await blocker.unsafe("BEGIN");
 				const [{ pid }] = (await blocker.unsafe(
-					`SELECT pg_backend_pid() AS pid,
-					        pg_advisory_xact_lock(hashtextextended($1, 0))`,
-					[`${f.schema}:class-capacity-cutoff`],
+					`SELECT pg_backend_pid() AS pid FROM ${f.schema}.festival_class_configurations
+					 WHERE organization_id = $1 AND festival_id = $2 AND id = $3
+					 FOR UPDATE`,
+					[registration.organizationId, registration.festivalId, cls.id],
 				)) as Array<{ pid: number }>;
 				pending = repo.createOrReactivateEntry({
 					organizationId: registration.organizationId,

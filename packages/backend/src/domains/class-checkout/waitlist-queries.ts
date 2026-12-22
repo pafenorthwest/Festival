@@ -6,7 +6,6 @@ import {
 	type FestivalClassWaitlistEvent,
 } from "@festival/common";
 import {
-	acquireClassCapacityLockTx,
 	assertWaitlistClassActiveTx,
 	lockActivePerformersTx,
 } from "../class-registration/index.js";
@@ -275,7 +274,6 @@ export async function createOrReactivateWaitlistEntryTx(
 	schema: string,
 	params: CreateOrReactivateWaitlistEntryParams,
 ): Promise<CreateOrReactivateWaitlistEntryResult> {
-	await acquireClassCapacityLockTx(tx, schema);
 	await assertWaitlistClassActiveTx(
 		tx,
 		schema,

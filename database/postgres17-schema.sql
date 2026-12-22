@@ -3901,17 +3901,31 @@ CREATE TRIGGER lock_class_capacity_cutoff BEFORE INSERT OR DELETE OR UPDATE ON o
 
 
 --
--- Name: class_registrations lock_class_capacity_cutoff; Type: TRIGGER; Schema: orgs; Owner: -
---
-
-CREATE TRIGGER lock_class_capacity_cutoff BEFORE INSERT OR DELETE OR UPDATE ON orgs.class_registrations FOR EACH STATEMENT EXECUTE FUNCTION orgs.lock_class_capacity_cutoff();
-
-
---
 -- Name: festival_class_configurations lock_class_capacity_cutoff; Type: TRIGGER; Schema: orgs; Owner: -
 --
 
 CREATE TRIGGER lock_class_capacity_cutoff BEFORE INSERT OR DELETE OR UPDATE ON orgs.festival_class_configurations FOR EACH STATEMENT EXECUTE FUNCTION orgs.lock_class_capacity_cutoff();
+
+
+--
+-- Name: class_registrations lock_class_capacity_cutoff_delete; Type: TRIGGER; Schema: orgs; Owner: -
+--
+
+CREATE TRIGGER lock_class_capacity_cutoff_delete AFTER DELETE ON orgs.class_registrations FOR EACH ROW WHEN ((old.state = 'registered'::text)) EXECUTE FUNCTION orgs.lock_class_capacity_cutoff();
+
+
+--
+-- Name: class_registrations lock_class_capacity_cutoff_insert; Type: TRIGGER; Schema: orgs; Owner: -
+--
+
+CREATE TRIGGER lock_class_capacity_cutoff_insert AFTER INSERT ON orgs.class_registrations FOR EACH ROW WHEN ((new.state = 'registered'::text)) EXECUTE FUNCTION orgs.lock_class_capacity_cutoff();
+
+
+--
+-- Name: class_registrations lock_class_capacity_cutoff_update; Type: TRIGGER; Schema: orgs; Owner: -
+--
+
+CREATE TRIGGER lock_class_capacity_cutoff_update AFTER UPDATE ON orgs.class_registrations FOR EACH ROW WHEN (((old.state = 'registered'::text) OR (new.state = 'registered'::text))) EXECUTE FUNCTION orgs.lock_class_capacity_cutoff();
 
 
 --

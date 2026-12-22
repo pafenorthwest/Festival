@@ -104,7 +104,8 @@ export async function assertWaitlistClassActiveTx(
 ): Promise<void> {
 	const [record] = (await tx.unsafe(
 		`SELECT is_active FROM ${schema}.festival_class_configurations
-		 WHERE organization_id = $1 AND festival_id = $2 AND id = $3`,
+		 WHERE organization_id = $1 AND festival_id = $2 AND id = $3
+		 FOR SHARE`,
 		[organizationId, festivalId, festivalClassId],
 	)) as Array<{ is_active: boolean }>;
 	if (record?.is_active === false) {

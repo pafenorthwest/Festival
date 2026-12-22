@@ -1121,8 +1121,15 @@ CREATE INDEX IF NOT EXISTS class_checkout_execution_events_intent_idx ON ${safeS
             IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'lock_class_capacity_cutoff' AND tgrelid = '${safeSchema}.class_entitlements'::regclass) THEN
                 CREATE TRIGGER lock_class_capacity_cutoff BEFORE INSERT OR UPDATE OR DELETE ON ${safeSchema}.class_entitlements FOR EACH STATEMENT EXECUTE FUNCTION ${safeSchema}.lock_class_capacity_cutoff();
             END IF;
-            IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'lock_class_capacity_cutoff' AND tgrelid = '${safeSchema}.class_registrations'::regclass) THEN
-                CREATE TRIGGER lock_class_capacity_cutoff BEFORE INSERT OR UPDATE OR DELETE ON ${safeSchema}.class_registrations FOR EACH STATEMENT EXECUTE FUNCTION ${safeSchema}.lock_class_capacity_cutoff();
+            DROP TRIGGER IF EXISTS lock_class_capacity_cutoff ON ${safeSchema}.class_registrations;
+            IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'lock_class_capacity_cutoff_delete' AND tgrelid = '${safeSchema}.class_registrations'::regclass) THEN
+                CREATE TRIGGER lock_class_capacity_cutoff_delete AFTER DELETE ON ${safeSchema}.class_registrations FOR EACH ROW WHEN ((old.state = 'registered'::text)) EXECUTE FUNCTION ${safeSchema}.lock_class_capacity_cutoff();
+            END IF;
+            IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'lock_class_capacity_cutoff_insert' AND tgrelid = '${safeSchema}.class_registrations'::regclass) THEN
+                CREATE TRIGGER lock_class_capacity_cutoff_insert AFTER INSERT ON ${safeSchema}.class_registrations FOR EACH ROW WHEN ((new.state = 'registered'::text)) EXECUTE FUNCTION ${safeSchema}.lock_class_capacity_cutoff();
+            END IF;
+            IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'lock_class_capacity_cutoff_update' AND tgrelid = '${safeSchema}.class_registrations'::regclass) THEN
+                CREATE TRIGGER lock_class_capacity_cutoff_update AFTER UPDATE ON ${safeSchema}.class_registrations FOR EACH ROW WHEN (((old.state = 'registered'::text) OR (new.state = 'registered'::text))) EXECUTE FUNCTION ${safeSchema}.lock_class_capacity_cutoff();
             END IF;
         END $capacity_triggers$;
 
