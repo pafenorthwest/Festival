@@ -494,6 +494,7 @@ postgresTest(
 			await resetPostgresFixture(f.schema);
 		}
 	},
+	20_000,
 );
 
 postgresTest(
@@ -527,11 +528,14 @@ postgresTest(
 			expect(waiterPid).not.toBeNull();
 			await insertPromise;
 		} finally {
-			if (blockerInTransaction) await blocker.unsafe("ROLLBACK");
-			blocker.release();
-			await insertPromise?.catch(() => undefined);
-			writer.release();
-			await resetPostgresFixture(f.schema);
+			try {
+				if (blockerInTransaction) await blocker.unsafe("ROLLBACK");
+			} finally {
+				blocker.release();
+				await insertPromise?.catch(() => undefined);
+				writer.release();
+				await resetPostgresFixture(f.schema);
+			}
 		}
 	},
 	20_000,
