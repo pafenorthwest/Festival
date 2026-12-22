@@ -73,6 +73,28 @@ export async function getEntitlementOp(
 	return entitlements.getClassEntitlement(organizationId, classEntitlementId);
 }
 
+const CAS_CONFLICT =
+	"Registration state changed concurrently; update rejected.";
+
+async function casUpdateOrNull(
+	entitlements: CheckoutCommerceReadPort,
+	organizationId: string,
+	entitlementId: string,
+	patch: {
+		status: ClassEntitlement["status"];
+		festivalClassId?: string;
+		expectedStatus: ClassEntitlement["status"] | ClassEntitlement["status"][];
+	},
+): Promise<ClassEntitlement | null> {
+	if (!entitlements.updateClassEntitlement) return null;
+	return entitlements.updateClassEntitlement(
+		organizationId,
+		entitlementId,
+		patch,
+		patch.expectedStatus,
+	);
+}
+
 export async function updateEntitlementStatusOrThrow(
 	entitlements: CheckoutCommerceReadPort,
 	params: {
@@ -82,51 +104,27 @@ export async function updateEntitlementStatusOrThrow(
 		expectedStatus: ClassEntitlement["status"] | ClassEntitlement["status"][];
 	},
 ): Promise<ClassEntitlement> {
-	const updated = entitlements.updateClassEntitlement
-		? await entitlements.updateClassEntitlement(
-				params.organizationId,
-				params.entitlementId,
-				{ status: params.status, expectedStatus: params.expectedStatus },
-				params.expectedStatus,
-			)
-		: null;
-	if (!updated) {
-		throw new AppError(
-			"Registration state changed concurrently; update rejected.",
-			409,
-		);
-	}
+	const updated = await casUpdateOrNull(
+		entitlements,
+		params.organizationId,
+		params.entitlementId,
+		{ status: params.status, expectedStatus: params.expectedStatus },
+	);
+	if (!updated) throw new AppError(CAS_CONFLICT, 409);
 	return updated;
 }
 
-async function updateEntitlementTransferOrThrow(
-	entitlements: CheckoutCommerceReadPort,
-	params: {
-		organizationId: string;
-		entitlementId: string;
-		targetFestivalClassId: string;
-		status: ClassEntitlement["status"];
-	},
-): Promise<ClassEntitlement> {
-	const updated = entitlements.updateClassEntitlement
-		? await entitlements.updateClassEntitlement(
-				params.organizationId,
-				params.entitlementId,
-				{
-					festivalClassId: params.targetFestivalClassId,
-					status: params.status,
-					expectedStatus: ["confirmed", "waitlisted"],
-				},
-				["confirmed", "waitlisted"],
-			)
-		: null;
-	if (!updated) {
-		throw new AppError(
-			"Registration state changed concurrently; transfer rejected.",
-			409,
-		);
-	}
-	return updated;
+async function resolveSourceCapacity(
+	ctx: DropTransferOpsContext,
+	existing: ClassEntitlement,
+): Promise<number | null> {
+	if (existing.status !== "confirmed") return null;
+	return resolveClassCapacity(
+		ctx.capacityResolver,
+		existing.organizationId,
+		existing.festivalId,
+		existing.festivalClassId,
+	);
 }
 
 async function executePromotionTxOp(
@@ -136,20 +134,15 @@ async function executePromotionTxOp(
 	options?: { throwOnCasMiss?: boolean },
 ): Promise<WaitlistPromotionResult | null> {
 	const previousState = entitlementStateSnapshot(existing);
-	const updated = txCtx.entitlements.updateClassEntitlement
-		? await txCtx.entitlements.updateClassEntitlement(
-				input.organizationId,
-				existing.id,
-				{ status: "confirmed", expectedStatus: "waitlisted" },
-				"waitlisted",
-			)
-		: null;
+	const updated = await casUpdateOrNull(
+		txCtx.entitlements,
+		input.organizationId,
+		existing.id,
+		{ status: "confirmed", expectedStatus: "waitlisted" },
+	);
 	if (!updated) {
 		if (options?.throwOnCasMiss === false) return null;
-		throw new AppError(
-			"Registration state changed concurrently; update rejected.",
-			409,
-		);
+		throw new AppError(CAS_CONFLICT, 409);
 	}
 	const changeLog = await txCtx.changeRepo.createChangeLog({
 		organizationId: input.organizationId,
@@ -188,12 +181,7 @@ export async function executePromotionOp(
 			existing,
 			input,
 		);
-		if (!result) {
-			throw new AppError(
-				"Registration state changed concurrently; update rejected.",
-				409,
-			);
-		}
+		if (!result) throw new AppError(CAS_CONFLICT, 409);
 		return result;
 	});
 }
@@ -355,15 +343,7 @@ export async function commitDropOp(
 	if (shouldRefund) {
 		resolveDropRefundAmountCents(existing, input.refundAmountCents);
 	}
-	const sourceCapacity =
-		existing.status === "confirmed"
-			? await resolveClassCapacity(
-					ctx.capacityResolver,
-					existing.organizationId,
-					existing.festivalId,
-					existing.festivalClassId,
-				)
-			: null;
+	const sourceCapacity = await resolveSourceCapacity(ctx, existing);
 	const txResult = await runDropTransferTransaction(ctx, (txDeps) =>
 		runDropTxBody(
 			{ ...ctx, ...txDeps },
@@ -424,12 +404,22 @@ async function runTransferTxBody(
 	const nextStatus: ClassEntitlement["status"] =
 		targetConfirmed.length < targetCapacity ? "confirmed" : "waitlisted";
 	const previousState = entitlementStateSnapshot(existing);
-	const updated = await updateEntitlementTransferOrThrow(txCtx.entitlements, {
-		organizationId: orgId,
-		entitlementId: existing.id,
-		targetFestivalClassId: input.targetFestivalClassId,
-		status: nextStatus,
-	});
+	const updated = await casUpdateOrNull(
+		txCtx.entitlements,
+		orgId,
+		existing.id,
+		{
+			festivalClassId: input.targetFestivalClassId,
+			status: nextStatus,
+			expectedStatus: ["confirmed", "waitlisted"],
+		},
+	);
+	if (!updated) {
+		throw new AppError(
+			"Registration state changed concurrently; transfer rejected.",
+			409,
+		);
+	}
 	const changeLog = await txCtx.changeRepo.createChangeLog({
 		organizationId: orgId,
 		festivalId: existing.festivalId,
@@ -474,15 +464,7 @@ export async function executeTransferOp(
 	},
 ): Promise<TransferRegistrationResult> {
 	const { existing, input, targetCapacity } = params;
-	const sourceCapacity =
-		existing.status === "confirmed"
-			? await resolveClassCapacity(
-					ctx.capacityResolver,
-					existing.organizationId,
-					existing.festivalId,
-					existing.festivalClassId,
-				)
-			: null;
+	const sourceCapacity = await resolveSourceCapacity(ctx, existing);
 	const txResult = await runDropTransferTransaction(ctx, (txDeps) =>
 		runTransferTxBody(
 			{ ...ctx, ...txDeps },
