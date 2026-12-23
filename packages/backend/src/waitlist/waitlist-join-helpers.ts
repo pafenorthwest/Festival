@@ -390,25 +390,24 @@ export async function executeJoinWaitlist(
 		validatedTeacher,
 		nowIso,
 	);
-	await Promise.all([
-		deps.customerRepo.applyCustomerProfile({
-			organizationId: input.organizationId,
-			customerId: input.parentCustomerId,
-			source: "festival",
-			updatedAtIso: nowIso,
-			profile: {
-				name: validated.parentName,
-				email: validated.parentEmail,
-				phone: validated.parentPhone,
-			},
-		}),
-		deps.customerRepo.recordStaffAccessConsent({
-			organizationId: input.organizationId,
-			customerId: input.parentCustomerId,
-			privacyNoticeVersion: CUSTOMER_STAFF_ACCESS_PRIVACY_NOTICE_VERSION,
-			consentedAtIso: nowIso,
-		}),
-	]);
+	await deps.customerRepo.applyCustomerProfile({
+		organizationId: input.organizationId,
+		customerId: input.parentCustomerId,
+		source: "festival",
+		updatedAtIso: nowIso,
+		profile: {
+			name: validated.parentName,
+			email: validated.parentEmail,
+			phone: validated.parentPhone,
+		},
+	});
+	// Record consent only once the profile it covers has been saved.
+	await deps.customerRepo.recordStaffAccessConsent({
+		organizationId: input.organizationId,
+		customerId: input.parentCustomerId,
+		privacyNoticeVersion: CUSTOMER_STAFF_ACCESS_PRIVACY_NOTICE_VERSION,
+		consentedAtIso: nowIso,
+	});
 	const canonicalRegistration = await persistCanonicalWaitlistRegistration(
 		deps,
 		input,

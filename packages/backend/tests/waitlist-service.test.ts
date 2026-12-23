@@ -493,6 +493,69 @@ describe("WaitlistService", () => {
 			expect(again.alreadyJoined).toBe(true);
 		});
 
+		it("does not record staff access consent when the profile update fails", async () => {
+			const f = await createFixture();
+			f.setPlacedCount(2);
+			const consentCalls: unknown[] = [];
+			f.customerRepo.applyCustomerProfile = async () => {
+				throw new Error("profile update failed");
+			};
+			f.customerRepo.recordStaffAccessConsent = async (input) => {
+				consentCalls.push(input);
+				throw new Error("consent writer should not be called");
+			};
+
+			await expect(
+				f.service.joinWaitlist({
+					organizationId: f.org.id,
+					festivalId: f.festival.id,
+					festivalClassId: f.classConfig.id,
+					parentCustomerId: f.parentCustomer.id,
+					childId: f.child.id,
+					parentName: "John Doe",
+					parentEmail: "john@example.com",
+					parentPhone: "555-123-4567",
+					staffAccessConsent: true,
+				}),
+			).rejects.toThrow("profile update failed");
+			expect(consentCalls).toEqual([]);
+		});
+
+		it("records staff access consent after the profile update succeeds", async () => {
+			const f = await createFixture();
+			f.setPlacedCount(2);
+			const calls: string[] = [];
+			const applyProfile = f.customerRepo.applyCustomerProfile.bind(
+				f.customerRepo,
+			);
+			const recordConsent = f.customerRepo.recordStaffAccessConsent.bind(
+				f.customerRepo,
+			);
+			f.customerRepo.applyCustomerProfile = async (input) => {
+				calls.push("profile");
+				return applyProfile(input);
+			};
+			f.customerRepo.recordStaffAccessConsent = async (input) => {
+				calls.push("consent");
+				return recordConsent(input);
+			};
+
+			const result = await f.service.joinWaitlist({
+				organizationId: f.org.id,
+				festivalId: f.festival.id,
+				festivalClassId: f.classConfig.id,
+				parentCustomerId: f.parentCustomer.id,
+				childId: f.child.id,
+				parentName: "John Doe",
+				parentEmail: "john@example.com",
+				parentPhone: "555-123-4567",
+				staffAccessConsent: true,
+			});
+
+			expect(calls).toEqual(["profile", "consent"]);
+			expect(result.entry.status).toBe("active");
+		});
+
 		it("queries confirmed class entitlements when checking active enrollment", async () => {
 			const f = await createFixture();
 			f.setPlacedCount(2);
