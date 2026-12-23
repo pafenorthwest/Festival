@@ -34,9 +34,9 @@ For the full historical benchmark archive and v0.3.0–v1.1.0 tables, see [relea
    - Passes `-e DB_POOL_MAX=40` so the burst container and live backend do not contend over PostgreSQL's `max_connections = 200` on the `2vcpu-2gb` droplet.
    - Copies workspace manifests, `packages/common`, and `packages/backend` into `/app`, runs `bun install --frozen-lockfile`, builds `common`, and executes:
      ```sh
-     timeout -k 15s 10m bun run "$SCRIPT_PATH"
+     timeout -k 15 600 bun run "$SCRIPT_PATH"
      ```
-     so a wedged script fails fast after 10 minutes (SIGKILL after +15s) instead of hanging until the 30-minute SSH timeout.
+     (using integer seconds for BusyBox `timeout` in `oven/bun:1.4.2-alpine`) so a wedged script fails fast after 10 minutes (SIGKILL after +15s) instead of hanging until the 30-minute SSH timeout.
 5. **Secret handling**:
    - Reads `DB_PASSWORD` from `cloud-setup/.env` (stripping surrounding quotes and `\r`) and passes it as an environment variable rather than embedding it in the shell script text.
    - Inside the container, constructs `DATABASE_URL` via Bun using `encodeURIComponent(process.env.DB_PASSWORD)` and `encodeURIComponent(process.env.PGDATABASE)`, exports `DATABASE_URL`, and immediately runs `unset DB_PASSWORD`.
@@ -89,13 +89,13 @@ Reuses `seedBurstEnvironment` (500 users + 3 classes + ensemble draft) and adds 
 
 | Cohort | Users | Slice | Behavior |
 | :--- | :--- | :--- | :--- |
-| **`1_fast_buyers`** | 180 | `0..179` | Jitter 0–300ms → `GET eligible-classes` → `POST checkout` (`busiest-open`) → `confirmVerifiedPayment` (if `200`) → `GET class-registrations`. |
-| **`2_double_click`** | 120 | `180..299` | Jitter 0–250ms → 2 concurrent `POST checkout` with identical `Idempotency-Key` → `GET pending-checkout` → `GET class-registrations` → 3rd replay `POST checkout` with same `Idempotency-Key`. Records keys for duplicate-intent check. |
-| **`3_abandon_resume_restart`** | 90 | `300..389` | Jitter 0–200ms → `POST checkout` → sleep 200–500ms → `GET pending-checkout` → first 45 call `POST pending-checkout/:ref/resume`; last 45 call `GET` then `POST checkout/restart`. First 45 confirm payment. |
-| **`4_last_seat_contention`** | 60 | `390..449` | Jitter 0–150ms → `POST checkout` on `contended-last-seat` (`cap = 5`). First 5 HTTP `200` responses confirm payment. |
-| **`5_waitlist_churn`** | 80 | `450..529` | Jitter 0–250ms → `POST waitlist` on `waitlist-full`. First 30 withdraw; first 15 re-join. All end with `GET waitlist`. |
-| **`6_post_reg_withdrawals`** | 30 | `530..559` | Jitter 0–250ms → `POST checkout` (`busiest-open`) → `confirmVerifiedPayment` → `GET class-registrations` → `POST class-registrations/:id/withdraw`. |
-| **`7_ensemble_contention`** | 40 | `560..599` | Jitter 0–150ms → `POST ensembles/join` on `ensemble-cap-6` (`max = 6`). |
+| **`1_fast_buyers`** | 180 | `0..179` | Arrival jitter `0..COHORT_RAMP_MS` (default `3000ms`) → `GET eligible-classes` → `POST checkout` (`busiest-open`) → `confirmVerifiedPayment` (if `200`) → `GET class-registrations`. |
+| **`2_double_click`** | 120 | `180..299` | Arrival jitter `0..COHORT_RAMP_MS` (default `3000ms`) → 2 concurrent `POST checkout` with identical `Idempotency-Key` → `GET pending-checkout` → `GET class-registrations` → 3rd replay `POST checkout` with same `Idempotency-Key`. Records keys for duplicate-intent check. |
+| **`3_abandon_resume_restart`** | 90 | `300..389` | Arrival jitter `0..COHORT_RAMP_MS` (default `3000ms`) → `POST checkout` → sleep 200–500ms → `GET pending-checkout` → first 45 call `POST pending-checkout/:ref/resume`; last 45 call `GET` then `POST checkout/restart`. First 45 confirm payment. |
+| **`4_last_seat_contention`** | 60 | `390..449` | Arrival jitter `0..COHORT_RAMP_MS` (default `3000ms`) → `POST checkout` on `contended-last-seat` (`cap = 5`). First 5 HTTP `200` responses confirm payment. |
+| **`5_waitlist_churn`** | 80 | `450..529` | Arrival jitter `0..COHORT_RAMP_MS` (default `3000ms`) → `POST waitlist` on `waitlist-full`. First 30 withdraw; first 15 re-join. All end with `GET waitlist`. |
+| **`6_post_reg_withdrawals`** | 30 | `530..559` | Arrival jitter `0..COHORT_RAMP_MS` (default `3000ms`) → `POST checkout` (`busiest-open`) → `confirmVerifiedPayment` → `GET class-registrations` → `POST class-registrations/:id/withdraw`. |
+| **`7_ensemble_contention`** | 40 | `560..599` | Arrival jitter `0..COHORT_RAMP_MS` (default `3000ms`) → `POST ensembles/join` on `ensemble-cap-6` (`max = 6`). |
 
 ### 7 Hard DB Invariants (`runPostScenarioDbChecks`)
 
@@ -109,7 +109,7 @@ Reuses `seedBurstEnvironment` (500 users + 3 classes + ensemble draft) and adds 
 
 ### Timeout, Arrival Ramp & Teardown Hardening (PR follow-up to `51201058449`)
 
-- Each user waits `jitter(RAMP_MS)` where `RAMP_MS = Number(process.env.COHORT_RAMP_MS ?? "3000")` before starting, spreading arrivals over the first 3 seconds (configurable) instead of firing ~720+ HTTP requests simultaneously into one `Bun.serve` event loop on a `2vcpu-2gb` droplet.
+- Each user waits `jitter(RAMP_MS)` where `RAMP_MS = parseRampMs(process.env.COHORT_RAMP_MS)` (defaults to `3000` on empty/non-finite/negative input) before starting, spreading arrivals over the first 3 seconds (configurable) instead of firing ~720+ HTTP requests simultaneously into one `Bun.serve` event loop on a `2vcpu-2gb` droplet.
 - Every HTTP call in `timedFetch` uses `init.signal ?? AbortSignal.timeout(30_000)` and catches abort/fetch errors cleanly (recording `status: 0`, `outcome: "unexpected_error"`), preventing `Promise.allSettled` from hanging indefinitely.
 - Each cohort logs `[cohort:<name>] finished in <ms>ms` (or `rejected`) so progress is visible in CI logs.
 - `finally` wraps `stopReaper?.()`, `drain?.()`, `server.stop(true)`, and `DROP SCHEMA IF EXISTS <schema> CASCADE` in independent `try/catch` blocks so a failure in one step never skips schema cleanup.
@@ -147,4 +147,4 @@ Reuses `seedBurstEnvironment` (500 users + 3 classes + ensemble draft) and adds 
 | `51188929781` | `e2e-phase1.yml` | `8c4829ad` | External Phase 1 E2E smoke + HTTP edge negative smoke | **PASS** (`4` pass, `12` skip, `0` fail); 10/10 HTTP edge negative smoke pass (noted missing HSTS, CSP, and `Cache-Control: no-store` on unauthenticated `401` responses) |
 | `51196937428` | `perf-prelaunch-burst.yml` | `aa885b73` | `dry_run=true` | **PASS** (`available=1243 MB` / `total=1967 MB`, `DB_NAME=festival_octv3_db`, `COMPOSE_NET=festival-cloud_default`, `0` orphaned schemas) |
 | `51197145221` | `perf-prelaunch-burst.yml` | `aa885b73` | `scenario=burst`, `dry_run=false` | **0 unexpected errors**, **0 duplicates**, **0 stranded intents**, exact caps (`contendedRegisteredCount: 5`, `ensembleActiveMembers: 6`), `0` orphaned schemas. Exit code `1` solely from `[BURST GATE WARNING] unexpected=0, maxP95Ms=8269.5` on Burst 1 `busiest-open` (500 concurrent checkouts on `2vcpu-2gb`). |
-| `51201058449` | `perf-prelaunch-burst.yml` | `aa885b73` | `scenario=realistic`, `dry_run=false` | **Failed & hung until SSH cancel**: `23:47:20Z` seeded 600 users in `1844ms` (`it_perf_burst_109c281fcaee`, `poolMax=80`, `available=1231 MB`, `Swap: 0`) and launched all 7 cohorts simultaneously (`~720+` concurrent HTTP requests to one `Bun.serve` on `2vcpu-2gb`). `23:53:20Z` (`+6m00s`): ALL 7 cohorts failed with `ECONNRESET` (`1_fast_buyers` on `GET .../eligible-classes`) and `DOMException: TimeoutError` (cohorts 2–7). `23:53:20Z` → `00:02:55Z` (`+9m35s`): printed `Cohort failures:` then **hung in `finally`** until SSH cancel (missing `await sql.close()`). Likely orphaned schema in `festival_octv3_db`: `it_perf_burst_109c281fcaee`. Fixed with `COHORT_RAMP_MS=3000`, `AbortSignal.timeout(30_000)`, nested `try/catch` teardown + `sql.close({ timeout: 5 })`, `DB_POOL_MAX=40`, and `timeout -k 15s 10m`. |
+| `51201058449` | `perf-prelaunch-burst.yml` | `aa885b73` | `scenario=realistic`, `dry_run=false` | **Failed & hung until SSH cancel**: `23:47:20Z` seeded 600 users in `1844ms` (`it_perf_burst_109c281fcaee`, `poolMax=80`, `available=1231 MB`, `Swap: 0`) and launched all 7 cohorts simultaneously (`~720+` concurrent HTTP requests to one `Bun.serve` on `2vcpu-2gb`). `23:53:20Z` (`+6m00s`): ALL 7 cohorts failed with `ECONNRESET` (`1_fast_buyers` on `GET .../eligible-classes`) and `DOMException: TimeoutError` (cohorts 2–7). `23:53:20Z` → `00:02:55Z` (`+9m35s`): printed `Cohort failures:` then **hung in `finally`** until SSH cancel (missing `await sql.close()`). Likely orphaned schema in `festival_octv3_db`: `it_perf_burst_109c281fcaee`. Fixed with `COHORT_RAMP_MS=3000`, `AbortSignal.timeout(30_000)`, nested `try/catch` teardown + `sql.close({ timeout: 5 })`, `DB_POOL_MAX=40`, and `timeout -k 15 600`. |

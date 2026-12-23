@@ -187,7 +187,7 @@ jobs:
                 cd /app
                 bun install --frozen-lockfile
                 bun run build:common
-                timeout -k 15s 10m bun run "$SCRIPT_PATH"
+                timeout -k 15 600 bun run "$SCRIPT_PATH"
               ' || RUN_EXIT=$?
 
             unset DB_PASSWORD

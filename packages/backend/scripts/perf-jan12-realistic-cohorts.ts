@@ -57,7 +57,14 @@ const headersFor = (u: BurstUser, idempotencyKey?: string) => ({
 });
 
 const FETCH_TIMEOUT_MS = 30_000;
-const RAMP_MS = Math.max(0, Number(process.env.COHORT_RAMP_MS ?? "3000") || 0);
+function parseRampMs(raw: string | undefined): number {
+	const trimmed = raw?.trim();
+	if (!trimmed) return 3000;
+	const parsed = Number(trimmed);
+	return Number.isFinite(parsed) && parsed >= 0 ? parsed : 3000;
+}
+
+const RAMP_MS = parseRampMs(process.env.COHORT_RAMP_MS);
 
 function withCohortLog<T>(cohort: string, promise: Promise<T>): Promise<T> {
 	const t0 = performance.now();
