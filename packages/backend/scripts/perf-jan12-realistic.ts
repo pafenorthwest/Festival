@@ -65,6 +65,37 @@ function makeStubStorefront(): ClassCheckoutStorefront {
 	};
 }
 
+const POST_DB_CHECKS_TIMEOUT_MS = 30_000;
+
+async function runWithTimeout<T>(
+	promise: Promise<T>,
+	timeoutMs: number,
+	label: string,
+): Promise<T> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const timeout = new Promise<never>((_, reject) => {
+		timer = setTimeout(() => {
+			reject(new Error(`${label} timed out after ${timeoutMs}ms`));
+		}, timeoutMs);
+	});
+	return Promise.race([promise, timeout]).finally(() => {
+		if (timer !== undefined) clearTimeout(timer);
+	});
+}
+
+async function runInvariantQuery<T>(
+	label: string,
+	query: Promise<T>,
+): Promise<T> {
+	const t0 = performance.now();
+	console.log(`[post-check] start ${label}`);
+	const result = await query;
+	console.log(
+		`[post-check] done ${label} (${(performance.now() - t0).toFixed(0)}ms)`,
+	);
+	return result;
+}
+
 async function runPostScenarioDbChecks(params: {
 	schema: string;
 	orgId: string;
@@ -93,50 +124,71 @@ async function runPostScenarioDbChecks(params: {
 		dupDcIntents,
 		withdrawnRegs,
 	] = await Promise.all([
-		sql.unsafe(
-			`SELECT festival_class_id, child_id, COUNT(*)::int AS cnt
-			 FROM ${schema}.class_registrations
-			 WHERE organization_id = $1 AND state NOT IN ('withdrawn', 'discarded')
-			 GROUP BY festival_class_id, child_id HAVING COUNT(*) > 1`,
-			[orgId],
+		runInvariantQuery(
+			"duplicateActiveRegistrations",
+			sql.unsafe(
+				`SELECT festival_class_id, child_id, COUNT(*)::int AS cnt
+				 FROM ${schema}.class_registrations
+				 WHERE organization_id = $1 AND state NOT IN ('withdrawn', 'discarded')
+				 GROUP BY festival_class_id, child_id HAVING COUNT(*) > 1`,
+				[orgId],
+			),
 		),
-		sql.unsafe(
-			`SELECT COUNT(*)::int AS cnt
-			 FROM ${schema}.checkout_intents i
-			 LEFT JOIN ${schema}.class_checkout_executions e
-				ON e.organization_id = i.organization_id AND e.intent_id = i.id
-			 WHERE i.organization_id = $1 AND i.status = 'creating' AND i.cart_reference IS NULL
-				AND e.state IS DISTINCT FROM 'recovery_required'`,
-			[orgId],
+		runInvariantQuery(
+			"strandedCreatingIntents",
+			sql.unsafe(
+				`SELECT COUNT(*)::int AS cnt
+				 FROM ${schema}.checkout_intents i
+				 LEFT JOIN ${schema}.class_checkout_executions e
+					ON e.organization_id = i.organization_id AND e.intent_id = i.id
+				 WHERE i.organization_id = $1 AND i.status = 'creating' AND i.cart_reference IS NULL
+					AND e.state IS DISTINCT FROM 'recovery_required'`,
+				[orgId],
+			),
 		),
-		sql.unsafe(
-			`SELECT COUNT(*)::int AS cnt FROM ${schema}.class_registrations
-			 WHERE organization_id = $1 AND festival_class_id = $2 AND state = 'registered'`,
-			[orgId, contendedClassId],
+		runInvariantQuery(
+			"contendedRegisteredCount",
+			sql.unsafe(
+				`SELECT COUNT(*)::int AS cnt FROM ${schema}.class_registrations
+				 WHERE organization_id = $1 AND festival_class_id = $2 AND state = 'registered'`,
+				[orgId, contendedClassId],
+			),
 		),
-		sql.unsafe(
-			`SELECT COUNT(*)::int AS cnt FROM ${schema}.class_registrations
-			 WHERE organization_id = $1 AND festival_class_id = $2 AND state = 'registered'`,
-			[orgId, waitlistFullClassId],
+		runInvariantQuery(
+			"waitlistFullRegisteredCount",
+			sql.unsafe(
+				`SELECT COUNT(*)::int AS cnt FROM ${schema}.class_registrations
+				 WHERE organization_id = $1 AND festival_class_id = $2 AND state = 'registered'`,
+				[orgId, waitlistFullClassId],
+			),
 		),
-		sql.unsafe(
-			`SELECT COUNT(*)::int AS cnt FROM ${schema}.ensemble_group_members
-			 WHERE organization_id = $1 AND ensemble_group_id = $2 AND status = 'active'`,
-			[orgId, ensembleGroupId],
+		runInvariantQuery(
+			"ensembleActiveMembers",
+			sql.unsafe(
+				`SELECT COUNT(*)::int AS cnt FROM ${schema}.ensemble_group_members
+				 WHERE organization_id = $1 AND ensemble_group_id = $2 AND status = 'active'`,
+				[orgId, ensembleGroupId],
+			),
 		),
-		sql.unsafe(
-			`SELECT i.customer_id, i.idempotency_key, COUNT(*)::int AS cnt
-			 FROM ${schema}.checkout_intents i
-			 INNER JOIN UNNEST($2::text[], $3::text[]) AS k(cid, ikey)
-				ON i.customer_id = k.cid AND i.idempotency_key = k.ikey
-			 WHERE i.organization_id = $1
-			 GROUP BY i.customer_id, i.idempotency_key HAVING COUNT(*) > 1`,
-			[orgId, sql.array(dcCustomers, "text"), sql.array(dcKeys, "text")],
+		runInvariantQuery(
+			"duplicateDoubleClickIntents",
+			sql.unsafe(
+				`SELECT i.customer_id, i.idempotency_key, COUNT(*)::int AS cnt
+				 FROM ${schema}.checkout_intents i
+				 INNER JOIN UNNEST($2::text[], $3::text[]) AS k(cid, ikey)
+					ON i.customer_id = k.cid AND i.idempotency_key = k.ikey
+				 WHERE i.organization_id = $1
+				 GROUP BY i.customer_id, i.idempotency_key HAVING COUNT(*) > 1`,
+				[orgId, sql.array(dcCustomers, "text"), sql.array(dcKeys, "text")],
+			),
 		),
-		sql.unsafe(
-			`SELECT COUNT(*)::int AS cnt FROM ${schema}.class_registrations
-			 WHERE organization_id = $1 AND state = 'withdrawn'`,
-			[orgId],
+		runInvariantQuery(
+			"withdrawnRegistrations",
+			sql.unsafe(
+				`SELECT COUNT(*)::int AS cnt FROM ${schema}.class_registrations
+				 WHERE organization_id = $1 AND state = 'withdrawn'`,
+				[orgId],
+			),
 		),
 	]);
 
@@ -362,14 +414,20 @@ async function main() {
 			);
 		}
 
-		await runPostScenarioDbChecks({
-			schema,
-			orgId: seeded.org.id,
-			contendedClassId: seeded.contendedLastSeat.id,
-			waitlistFullClassId: extra.waitlistFull.id,
-			ensembleGroupId: seeded.ensembleDraft.ensembleGroupId,
-			doubleClickKeys,
-		});
+		mark("starting post-scenario DB invariant checks");
+		await runWithTimeout(
+			runPostScenarioDbChecks({
+				schema,
+				orgId: seeded.org.id,
+				contendedClassId: seeded.contendedLastSeat.id,
+				waitlistFullClassId: extra.waitlistFull.id,
+				ensembleGroupId: seeded.ensembleDraft.ensembleGroupId,
+				doubleClickKeys,
+			}),
+			POST_DB_CHECKS_TIMEOUT_MS,
+			"runPostScenarioDbChecks",
+		);
+		mark("finished post-scenario DB invariant checks");
 
 		if (aggregate.unexpectedErrors.length > 0) {
 			console.error(

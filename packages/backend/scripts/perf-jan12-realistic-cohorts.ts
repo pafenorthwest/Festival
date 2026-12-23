@@ -593,5 +593,16 @@ export function summarizeRecords(
 			})),
 		);
 	}
+	const http500Errors = records.filter((r) => r.status === 500);
+	if (http500Errors.length > 0) {
+		console.log(
+			"Sample HTTP 500 responses:",
+			http500Errors.slice(0, 5).map((e) => ({
+				cohort: e.cohort,
+				status: e.status,
+				snippet: e.bodyText.slice(0, 200),
+			})),
+		);
+	}
 	return { stats, successes, expectedConflicts, unexpectedErrors };
 }
