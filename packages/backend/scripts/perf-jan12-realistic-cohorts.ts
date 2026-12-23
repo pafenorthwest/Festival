@@ -57,6 +57,7 @@ const headersFor = (u: BurstUser, idempotencyKey?: string) => ({
 });
 
 const FETCH_TIMEOUT_MS = 30_000;
+const RAMP_MS = Math.max(0, Number(process.env.COHORT_RAMP_MS ?? "3000") || 0);
 
 function withCohortLog<T>(cohort: string, promise: Promise<T>): Promise<T> {
 	const t0 = performance.now();
@@ -157,7 +158,7 @@ export function runFastBuyers(ctx: CohortContext, users: BurstUser[]) {
 		name,
 		Promise.all(
 			users.map(async (u, i) => {
-				await sleep(jitter(300));
+				await sleep(jitter(RAMP_MS));
 				const eligibleUrl = `${festBase}/registration/eligible-classes?childId=${encodeURIComponent(u.childId)}&divisionId=${encodeURIComponent(ctx.divisionId)}&teacherId=${encodeURIComponent(ctx.teacherId)}`;
 				await timedFetch(ctx, name, eligibleUrl, { headers: headersFor(u) });
 				const checkout = await timedFetch(
@@ -198,7 +199,7 @@ export function runDoubleClickCohort(
 		name,
 		Promise.all(
 			users.map(async (u) => {
-				await sleep(jitter(250));
+				await sleep(jitter(RAMP_MS));
 				const idemKey = randomUUID();
 				recordedKeys.push({
 					customerId: u.customerId,
@@ -254,7 +255,7 @@ export function runAbandonersCohort(ctx: CohortContext, users: BurstUser[]) {
 		name,
 		Promise.all(
 			users.map(async (u, i) => {
-				await sleep(jitter(200));
+				await sleep(jitter(RAMP_MS));
 				await timedFetch(ctx, name, `${festBase}/registration/checkout`, {
 					method: "POST",
 					headers: headersFor(u, randomUUID()),
@@ -322,7 +323,7 @@ export function runLastSeatCohort(ctx: CohortContext, users: BurstUser[]) {
 		name,
 		Promise.all(
 			users.map(async (u) => {
-				await sleep(jitter(150));
+				await sleep(jitter(RAMP_MS));
 				const res = await timedFetch(
 					ctx,
 					name,
@@ -357,7 +358,7 @@ export function runWaitlistCohort(ctx: CohortContext, users: BurstUser[]) {
 		name,
 		Promise.all(
 			users.map(async (u, i) => {
-				await sleep(jitter(250));
+				await sleep(jitter(RAMP_MS));
 				const body = JSON.stringify({
 					childId: u.childId,
 					parentName: `Parent ${u.idx}`,
@@ -410,7 +411,7 @@ export function runWithdrawCohort(ctx: CohortContext, users: BurstUser[]) {
 		name,
 		Promise.all(
 			users.map(async (u, i) => {
-				await sleep(jitter(250));
+				await sleep(jitter(RAMP_MS));
 				const checkout = await timedFetch(
 					ctx,
 					name,
@@ -459,7 +460,7 @@ export function runEnsembleCohort(ctx: CohortContext, users: BurstUser[]) {
 		name,
 		Promise.all(
 			users.map(async (u) => {
-				await sleep(jitter(150));
+				await sleep(jitter(RAMP_MS));
 				await timedFetch(
 					ctx,
 					name,

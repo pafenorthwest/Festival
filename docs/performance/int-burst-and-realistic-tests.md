@@ -107,12 +107,14 @@ Reuses `seedBurstEnvironment` (500 users + 3 classes + ensemble draft) and adds 
 6. `duplicateDoubleClickIntents === 0` (unique `(customer_id, idempotency_key)` in `checkout_intents` for cohort 2 keys)
 7. `withdrawnRegistrations > 0`
 
-### Timeout & Teardown Hardening (PR follow-up to `51201058449`)
+### Timeout, Arrival Ramp & Teardown Hardening (PR follow-up to `51201058449`)
 
+- Each user waits `jitter(RAMP_MS)` where `RAMP_MS = Number(process.env.COHORT_RAMP_MS ?? "3000")` before starting, spreading arrivals over the first 3 seconds (configurable) instead of firing ~720+ HTTP requests simultaneously into one `Bun.serve` event loop on a `2vcpu-2gb` droplet.
 - Every HTTP call in `timedFetch` uses `init.signal ?? AbortSignal.timeout(30_000)` and catches abort/fetch errors cleanly (recording `status: 0`, `outcome: "unexpected_error"`), preventing `Promise.allSettled` from hanging indefinitely.
 - Each cohort logs `[cohort:<name>] finished in <ms>ms` (or `rejected`) so progress is visible in CI logs.
 - `finally` wraps `stopReaper?.()`, `drain?.()`, `server.stop(true)`, and `DROP SCHEMA IF EXISTS <schema> CASCADE` in independent `try/catch` blocks so a failure in one step never skips schema cleanup.
 - `finally` always calls `await sql.close({ timeout: 5 })` (with `sql.close()` fallback) so idle PostgreSQL TCP sockets never keep the Bun event loop alive after `main()` finishes.
+- **Note on run `51201058449` cleanup**: likely orphaned schema `it_perf_burst_109c281fcaee` remains in `festival_octv3_db` and should be dropped manually once confirmed unused.
 
 ---
 
@@ -145,4 +147,4 @@ Reuses `seedBurstEnvironment` (500 users + 3 classes + ensemble draft) and adds 
 | `51188929781` | `e2e-phase1.yml` | `8c4829ad` | External Phase 1 E2E smoke + HTTP edge negative smoke | **PASS** (`4` pass, `12` skip, `0` fail); 10/10 HTTP edge negative smoke pass (noted missing HSTS, CSP, and `Cache-Control: no-store` on unauthenticated `401` responses) |
 | `51196937428` | `perf-prelaunch-burst.yml` | `aa885b73` | `dry_run=true` | **PASS** (`available=1243 MB` / `total=1967 MB`, `DB_NAME=festival_octv3_db`, `COMPOSE_NET=festival-cloud_default`, `0` orphaned schemas) |
 | `51197145221` | `perf-prelaunch-burst.yml` | `aa885b73` | `scenario=burst`, `dry_run=false` | **0 unexpected errors**, **0 duplicates**, **0 stranded intents**, exact caps (`contendedRegisteredCount: 5`, `ensembleActiveMembers: 6`), `0` orphaned schemas. Exit code `1` solely from `[BURST GATE WARNING] unexpected=0, maxP95Ms=8269.5` on Burst 1 `busiest-open` (500 concurrent checkouts on `2vcpu-2gb`). |
-| `51201058449` | `perf-prelaunch-burst.yml` | `aa885b73` | `scenario=realistic`, `dry_run=false` | **Timed out / hung (root cause identified & fixed)**: (1) `timedFetch` in `perf-jan12-realistic-cohorts.ts` had no `AbortSignal.timeout`, allowing stalled requests to block `Promise.allSettled` indefinitely; (2) `finally` in `perf-jan12-realistic.ts` lacked nested `try/catch` guards, so an error in `stopReaper`/`drain` could skip `DROP SCHEMA`; (3) `sql.close({ timeout: 5 })` was never called, leaving idle Postgres TCP sockets keeping the Bun event loop alive; (4) workflow lacked `timeout -k 15s 10m` and `DB_POOL_MAX=40` cap on the `2vcpu-2gb` droplet. |
+| `51201058449` | `perf-prelaunch-burst.yml` | `aa885b73` | `scenario=realistic`, `dry_run=false` | **Failed & hung until SSH cancel**: `23:47:20Z` seeded 600 users in `1844ms` (`it_perf_burst_109c281fcaee`, `poolMax=80`, `available=1231 MB`, `Swap: 0`) and launched all 7 cohorts simultaneously (`~720+` concurrent HTTP requests to one `Bun.serve` on `2vcpu-2gb`). `23:53:20Z` (`+6m00s`): ALL 7 cohorts failed with `ECONNRESET` (`1_fast_buyers` on `GET .../eligible-classes`) and `DOMException: TimeoutError` (cohorts 2–7). `23:53:20Z` → `00:02:55Z` (`+9m35s`): printed `Cohort failures:` then **hung in `finally`** until SSH cancel (missing `await sql.close()`). Likely orphaned schema in `festival_octv3_db`: `it_perf_burst_109c281fcaee`. Fixed with `COHORT_RAMP_MS=3000`, `AbortSignal.timeout(30_000)`, nested `try/catch` teardown + `sql.close({ timeout: 5 })`, `DB_POOL_MAX=40`, and `timeout -k 15s 10m`. |
