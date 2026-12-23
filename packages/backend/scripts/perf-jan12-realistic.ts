@@ -78,6 +78,7 @@ async function runWithTimeout<T>(
 			reject(new Error(`${label} timed out after ${timeoutMs}ms`));
 		}, timeoutMs);
 	});
+	promise.catch(() => undefined);
 	return Promise.race([promise, timeout]).finally(() => {
 		if (timer !== undefined) clearTimeout(timer);
 	});

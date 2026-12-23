@@ -186,8 +186,9 @@ jobs:
 
             CLEANUP_DONE=0
             cleanup() {
+              local rc=$?
               if [ "$CLEANUP_DONE" -eq 1 ]; then
-                return
+                return "$rc"
               fi
               CLEANUP_DONE=1
               unset DB_PASSWORD
@@ -205,8 +206,11 @@ jobs:
               if [ "$HEALTH_OK" -ne 1 ]; then
                 echo "::warning::Live backend did not return 200 from /healthz within 30s."
               fi
+              return "$rc"
             }
-            trap cleanup EXIT INT TERM
+            trap cleanup EXIT
+            trap 'cleanup; exit 130' INT
+            trap 'cleanup; exit 143' TERM
 
             echo "=== Stopping live Int backend for single-backend burst run ==="
             docker compose --env-file cloud-setup/.env -f cloud-setup/compose.yml stop backend
