@@ -19,6 +19,11 @@ on:
         options:
           - burst
           - realistic
+      cleanup_orphans:
+        description: 'Drop orphaned it_perf_burst_* ephemeral test schemas before running'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -62,12 +67,13 @@ jobs:
           DEPLOY_SHA: ${{ github.sha }}
           DRY_RUN: ${{ inputs.dry_run }}
           SCENARIO: ${{ inputs.scenario || 'burst' }}
+          CLEANUP_ORPHANS: ${{ inputs.cleanup_orphans || 'false' }}
         with:
           host: ${{ secrets.DO_INTEGRATION_HOST }}
           username: ${{ secrets.DO_INTEGRATION_USER || 'webadmin' }}
           key: ${{ secrets.DO_SSH_PRIVATE_KEY }}
           passphrase: ${{ secrets.DO_SSH_PASSPHRASE }}
-          envs: DEPLOY_SHA,DRY_RUN,SCENARIO
+          envs: DEPLOY_SHA,DRY_RUN,SCENARIO,CLEANUP_ORPHANS
           command_timeout: 30m
           script: |
             set -euo pipefail
@@ -123,6 +129,25 @@ jobs:
             docker compose --env-file cloud-setup/.env -f cloud-setup/compose.yml exec -T postgres pg_isready -h 127.0.0.1 -U festivaladmin -d "$DB_NAME"
             EXISTING_SCHEMAS=$(docker compose --env-file cloud-setup/.env -f cloud-setup/compose.yml exec -T postgres psql -U festivaladmin -d "$DB_NAME" -t -A -c "SELECT count(*) FROM information_schema.schemata WHERE schema_name LIKE 'it_perf_burst_%';" | tr -d '\r')
             echo "Existing it_perf_burst_* schemas before run: ${EXISTING_SCHEMAS}"
+
+            if [ "${CLEANUP_ORPHANS:-false}" = "true" ]; then
+              echo "=== Cleaning up orphaned it_perf_burst_* schemas ==="
+              ORPHAN_LIST=$(docker compose --env-file cloud-setup/.env -f cloud-setup/compose.yml exec -T postgres psql -U festivaladmin -d "$DB_NAME" -t -A -c "SELECT schema_name FROM information_schema.schemata WHERE schema_name ~ '^it_perf_burst_[0-9a-f]{12}$' ORDER BY schema_name;" | tr -d '\r')
+              DROPPED_COUNT=0
+              while IFS= read -r SCHEMA_NAME; do
+                [ -z "$SCHEMA_NAME" ] && continue
+                if [[ "$SCHEMA_NAME" =~ ^it_perf_burst_[0-9a-f]{12}$ ]]; then
+                  echo "Dropping orphan schema: ${SCHEMA_NAME}"
+                  docker compose --env-file cloud-setup/.env -f cloud-setup/compose.yml exec -T postgres psql -U festivaladmin -d "$DB_NAME" -v ON_ERROR_STOP=1 -c "DROP SCHEMA IF EXISTS \"${SCHEMA_NAME}\" CASCADE;"
+                  DROPPED_COUNT=$((DROPPED_COUNT + 1))
+                else
+                  echo "::warning::Skipping unexpected schema name: ${SCHEMA_NAME}"
+                fi
+              done <<< "$ORPHAN_LIST"
+              AFTER_CLEANUP_SCHEMAS=$(docker compose --env-file cloud-setup/.env -f cloud-setup/compose.yml exec -T postgres psql -U festivaladmin -d "$DB_NAME" -t -A -c "SELECT count(*) FROM information_schema.schemata WHERE schema_name LIKE 'it_perf_burst_%';" | tr -d '\r')
+              echo "Dropped ${DROPPED_COUNT} orphan schema(s). Count before cleanup: ${EXISTING_SCHEMAS}, after cleanup: ${AFTER_CLEANUP_SCHEMAS}."
+              EXISTING_SCHEMAS="$AFTER_CLEANUP_SCHEMAS"
+            fi
 
             if [ "$DRY_RUN" = "true" ]; then
               echo "Dry run requested: skipping burst execution."

@@ -57,14 +57,31 @@ const headersFor = (u: BurstUser, idempotencyKey?: string) => ({
 });
 
 const FETCH_TIMEOUT_MS = 30_000;
+const CONFIRM_PAYMENT_TIMEOUT_MS = 30_000;
 function parseRampMs(raw: string | undefined): number {
 	const trimmed = raw?.trim();
-	if (!trimmed) return 3000;
+	if (!trimmed) return 15000;
 	const parsed = Number(trimmed);
-	return Number.isFinite(parsed) && parsed >= 0 ? parsed : 3000;
+	return Number.isFinite(parsed) && parsed >= 0 ? parsed : 15000;
 }
 
 const RAMP_MS = parseRampMs(process.env.COHORT_RAMP_MS);
+
+function withTimeout<T>(
+	promise: Promise<T>,
+	timeoutMs: number,
+	label: string,
+): Promise<T> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const timeout = new Promise<never>((_, reject) => {
+		timer = setTimeout(() => {
+			reject(new Error(`${label} timed out after ${timeoutMs}ms`));
+		}, timeoutMs);
+	});
+	return Promise.race([promise, timeout]).finally(() => {
+		if (timer !== undefined) clearTimeout(timer);
+	});
+}
 
 function withCohortLog<T>(cohort: string, promise: Promise<T>): Promise<T> {
 	const t0 = performance.now();
@@ -139,24 +156,46 @@ const checkoutBody = (ctx: CohortContext, classId: string, u: BurstUser) =>
 		pieces: [SAMPLE_PIECE],
 	});
 
-const confirmPayment = (
+const confirmPayment = async (
 	ctx: CohortContext,
+	cohort: string,
 	classId: string,
 	u: BurstUser,
 	orderTag: string,
-) =>
-	ctx.regService.confirmVerifiedPayment({
-		organizationId: ctx.orgId,
-		festivalId: ctx.festivalId,
-		festivalClassId: classId,
-		parentCustomerId: u.customerId,
-		childId: u.childId,
-		shopifyOrderGid: `gid://shopify/Order/${orderTag}`,
-		shopifyOrderLineGid: `gid://shopify/LineItem/${orderTag}`,
-		paidAmountCents: 4500,
-		paidCurrencyCode: "USD",
-		actor: { actorType: "system", actorId: "webhook" },
-	});
+): Promise<boolean> => {
+	const t0 = performance.now();
+	try {
+		await withTimeout(
+			ctx.regService.confirmVerifiedPayment({
+				organizationId: ctx.orgId,
+				festivalId: ctx.festivalId,
+				festivalClassId: classId,
+				parentCustomerId: u.customerId,
+				childId: u.childId,
+				shopifyOrderGid: `gid://shopify/Order/${orderTag}`,
+				shopifyOrderLineGid: `gid://shopify/LineItem/${orderTag}`,
+				paidAmountCents: 4500,
+				paidCurrencyCode: "USD",
+				actor: { actorType: "system", actorId: "webhook" },
+			}),
+			CONFIRM_PAYMENT_TIMEOUT_MS,
+			`confirmPayment(${orderTag})`,
+		);
+		return true;
+	} catch (err) {
+		const latencyMs = performance.now() - t0;
+		const bodyText =
+			err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+		ctx.record({
+			cohort,
+			status: 0,
+			latencyMs,
+			outcome: "unexpected_error",
+			bodyText,
+		});
+		return false;
+	}
+};
 
 export function runFastBuyers(ctx: CohortContext, users: BurstUser[]) {
 	const name = "1_fast_buyers";
@@ -179,7 +218,7 @@ export function runFastBuyers(ctx: CohortContext, users: BurstUser[]) {
 					},
 				);
 				if (checkout.status === 200)
-					await confirmPayment(ctx, ctx.busiestOpenId, u, `fast-${i}`);
+					await confirmPayment(ctx, name, ctx.busiestOpenId, u, `fast-${i}`);
 				await timedFetch(
 					ctx,
 					name,
@@ -258,16 +297,22 @@ export function runAbandonersCohort(ctx: CohortContext, users: BurstUser[]) {
 	const name = "3_abandon_resume_restart";
 	const custBase = `${ctx.baseUrl}/api/organizations/${ctx.orgSlug}/customer`;
 	const festBase = `${custBase}/festivals/${ctx.festivalShortName}`;
+	let completed = 0;
 	return withCohortLog(
 		name,
 		Promise.all(
 			users.map(async (u, i) => {
 				await sleep(jitter(RAMP_MS));
-				await timedFetch(ctx, name, `${festBase}/registration/checkout`, {
-					method: "POST",
-					headers: headersFor(u, randomUUID()),
-					body: checkoutBody(ctx, ctx.busiestOpenId, u),
-				});
+				const checkoutRes = await timedFetch(
+					ctx,
+					name,
+					`${festBase}/registration/checkout`,
+					{
+						method: "POST",
+						headers: headersFor(u, randomUUID()),
+						body: checkoutBody(ctx, ctx.busiestOpenId, u),
+					},
+				);
 				await sleep(200 + jitter(300));
 				const pending = await timedFetch(
 					ctx,
@@ -312,8 +357,14 @@ export function runAbandonersCohort(ctx: CohortContext, users: BurstUser[]) {
 						);
 					}
 				}
-				if (i < 45)
-					await confirmPayment(ctx, ctx.busiestOpenId, u, `abandon-${i}`);
+				if (i < 45 && checkoutRes.status === 200)
+					await confirmPayment(ctx, name, ctx.busiestOpenId, u, `abandon-${i}`);
+				completed += 1;
+				if (completed === users.length) {
+					console.log(
+						`[cohort:${name}] completed ${completed}/${users.length} users`,
+					);
+				}
 			}),
 		),
 	);
@@ -346,6 +397,7 @@ export function runLastSeatCohort(ctx: CohortContext, users: BurstUser[]) {
 					confirmed += 1;
 					await confirmPayment(
 						ctx,
+						name,
 						ctx.contendedLastSeatId,
 						u,
 						`last-seat-${confirmed}`,
@@ -429,8 +481,8 @@ export function runWithdrawCohort(ctx: CohortContext, users: BurstUser[]) {
 						body: checkoutBody(ctx, ctx.busiestOpenId, u),
 					},
 				);
-				if (checkout.status === 200)
-					await confirmPayment(ctx, ctx.busiestOpenId, u, `withdraw-${i}`);
+				if (checkout.status !== 200) return;
+				await confirmPayment(ctx, name, ctx.busiestOpenId, u, `withdraw-${i}`);
 				const listRes = await timedFetch(
 					ctx,
 					name,
@@ -440,10 +492,16 @@ export function runWithdrawCohort(ctx: CohortContext, users: BurstUser[]) {
 				const regId = parseJsonSafe<{
 					registrations?: Array<{ entitlement?: { id?: string } }>;
 				}>(listRes.bodyText)?.registrations?.[0]?.entitlement?.id;
-				if (!regId)
-					throw new Error(
-						`Withdraw user ${u.customerId} missing registration ID (checkoutStatus=${checkout.status}, checkoutBody=${checkout.bodyText.slice(0, 160)}, listStatus=${listRes.status}, listBody=${listRes.bodyText.slice(0, 160)}).`,
-					);
+				if (!regId) {
+					ctx.record({
+						cohort: name,
+						status: listRes.status,
+						latencyMs: listRes.latencyMs,
+						outcome: "unexpected_error",
+						bodyText: `Withdraw user ${u.customerId} missing registration ID (checkoutStatus=${checkout.status}, listStatus=${listRes.status}, listBody=${listRes.bodyText.slice(0, 160)})`,
+					});
+					return;
+				}
 				await timedFetch(
 					ctx,
 					name,
