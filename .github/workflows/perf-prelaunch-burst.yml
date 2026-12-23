@@ -145,10 +145,18 @@ jobs:
             fi
             export DB_PASSWORD
 
-            SCRIPT_PATH="packages/backend/scripts/perf-prelaunch-burst.ts"
-            if [ "${SCENARIO:-burst}" = "realistic" ]; then
-              SCRIPT_PATH="packages/backend/scripts/perf-jan12-realistic.ts"
-            fi
+            case "${SCENARIO:-burst}" in
+              burst)
+                SCRIPT_PATH="packages/backend/scripts/perf-prelaunch-burst.ts"
+                ;;
+              realistic)
+                SCRIPT_PATH="packages/backend/scripts/perf-jan12-realistic.ts"
+                ;;
+              *)
+                echo "::error::Invalid scenario '${SCENARIO:-}'. Allowed values: burst, realistic."
+                exit 1
+                ;;
+            esac
             export SCRIPT_PATH
 
             echo "=== Running ${SCRIPT_PATH} in transient Bun container ==="
@@ -157,6 +165,7 @@ jobs:
               --network "$COMPOSE_NET" \
               -e DB_PASSWORD \
               -e SCRIPT_PATH \
+              -e DB_POOL_MAX=40 \
               -e PGHOST=postgres \
               -e PGPORT=5432 \
               -e PGUSER=festivaladmin \
@@ -178,7 +187,7 @@ jobs:
                 cd /app
                 bun install --frozen-lockfile
                 bun run build:common
-                bun run "$SCRIPT_PATH"
+                timeout -k 15s 10m bun run "$SCRIPT_PATH"
               ' || RUN_EXIT=$?
 
             unset DB_PASSWORD

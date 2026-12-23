@@ -33,6 +33,7 @@ The v1.1.0 release maintains a strict, bounded concurrency policy and empirical 
 - [Alerts and Synthetics (`cloud-setup/monitoring/alerts-and-synthetics.md`)](../../cloud-setup/monitoring/alerts-and-synthetics.md) — Alert thresholds, synthetic probes, and triage runbooks.
 - [Production Hardening (`cloud-setup/hardening/README.md`)](../../cloud-setup/hardening/README.md) — Edge, network, Nginx, and host hardening controls.
 - [Class Registration Phase 5: Performance (`specs/class-registration/phase-5-performance.md`)](../../specs/class-registration/phase-5-performance.md) — Phase 5 concurrency and defense-in-depth plan (`#496`).
+- [Int Burst & Realistic Launch Tests (`docs/performance/int-burst-and-realistic-tests.md`)](./int-burst-and-realistic-tests.md) — Architecture of `perf-prelaunch-burst.yml`, `perf-prelaunch-burst.ts`, `perf-jan12-realistic.ts`, comparison with `perf-test.yml`, and full `2026-12-22` run log.
 
 ---
 

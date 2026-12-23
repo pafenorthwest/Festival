@@ -1,0 +1,148 @@
+# Integration Host Burst & Realistic Launch Tests
+
+This document describes the architecture, safety controls, teardown guarantees, and empirical `2026-12-22` run log for the in-process Integration (`Int`) host performance workflows (`.github/workflows/perf-prelaunch-burst.yml`), covering both `perf-prelaunch-burst.ts` and `perf-jan12-realistic.ts`, and compares them against the external `perf-test.yml` suite.
+
+For the full historical benchmark archive and v0.3.0–v1.1.0 tables, see [release-benchmarks.md](./release-benchmarks.md).
+
+---
+
+## 1. How `.github/workflows/perf-prelaunch-burst.yml` Works
+
+`.github/workflows/perf-prelaunch-burst.yml` (`Pre-Launch Burst Test (Int Host)`) runs high-contention, webhook-confirmed registration scenarios directly against the real PostgreSQL 17 instance on the `Int` host (`ubuntu-s-2vcpu-2gb`) without exposing webhook secrets externally or touching the live `festival_db` / `orgs` schema data.
+
+### Safety Guards & Inputs
+
+- **Job `guard-check`** runs before any SSH connection:
+  - Restricts `github.actor` to authorized maintainers (`gustobru`, `ericpassmore`, `gttps`).
+  - Requires `confirmation == 'RUN_BURST_TEST'`.
+- **Workflow inputs**:
+  - `confirmation`: literal string `'RUN_BURST_TEST'`.
+  - `dry_run`: boolean (default `false`); runs RAM check, DB/network resolution, `pg_isready`, and schema count check, then exits cleanly without launching a Bun container.
+  - `scenario`: choice (`burst` | `realistic`, default `burst`). Remote script validates `SCENARIO` with a strict `case` statement and exits `1` on any other value.
+- **Concurrency**: `group: perf-prelaunch-burst-int`, `cancel-in-progress: false` so two burst runs never overlap on the `2vcpu-2gb` droplet.
+
+### Host Checks & Container Isolation
+
+1. **Git checkout**: Fetches and checks out the exact `DEPLOY_SHA` (`github.sha`) in `/opt/Festival` (detached HEAD).
+2. **Memory safety check**: Runs `free -m` and aborts if available RAM (`Mem:` column 7) is below **300 MB**.
+3. **Database & network resolution**:
+   - Reads `POSTGRES_DB` (or `DATABASE`) from `cloud-setup/.env`, falling back to `festival_octv3_db` if present, else the first non-template DB.
+   - Resolves the running Postgres container ID via `docker compose ps -q postgres` and inspects its Docker Compose network (`COMPOSE_NET`).
+   - Runs `pg_isready` and logs the count of pre-existing `it_perf_burst_*` schemas.
+4. **Transient container execution**:
+   - Runs `docker run --rm --network "$COMPOSE_NET"` with `oven/bun:1.4.2-alpine`, mounting `/opt/Festival:/src:ro`.
+   - Passes `-e DB_POOL_MAX=40` so the burst container and live backend do not contend over PostgreSQL's `max_connections = 200` on the `2vcpu-2gb` droplet.
+   - Copies workspace manifests, `packages/common`, and `packages/backend` into `/app`, runs `bun install --frozen-lockfile`, builds `common`, and executes:
+     ```sh
+     timeout -k 15s 10m bun run "$SCRIPT_PATH"
+     ```
+     so a wedged script fails fast after 10 minutes (SIGKILL after +15s) instead of hanging until the 30-minute SSH timeout.
+5. **Secret handling**:
+   - Reads `DB_PASSWORD` from `cloud-setup/.env` (stripping surrounding quotes and `\r`) and passes it as an environment variable rather than embedding it in the shell script text.
+   - Inside the container, constructs `DATABASE_URL` via Bun using `encodeURIComponent(process.env.DB_PASSWORD)` and `encodeURIComponent(process.env.PGDATABASE)`, exports `DATABASE_URL`, and immediately runs `unset DB_PASSWORD`.
+   - After `docker run` exits, the host script also runs `unset DB_PASSWORD` and logs the remaining `it_perf_burst_*` schema count (warning if the count changed upward).
+6. **Schema isolation & teardown**:
+   - Every run creates a unique ephemeral schema `it_perf_burst_<12-hex-chars>` via `provisionPostgresTestSchema(schema)` and `initializePostgresSchema(schema)`.
+   - Teardown drops the ephemeral schema with `DROP SCHEMA IF EXISTS <schema> CASCADE`.
+
+---
+
+## 2. `perf-prelaunch-burst.ts` Structure
+
+Source: `packages/backend/scripts/perf-prelaunch-burst.ts` and `packages/backend/scripts/perf-prelaunch-burst-seed.ts`.
+
+Seeds an isolated organization, festival (`burst-2027`), Piano division, Solo & Ensemble subtypes, teacher membership, **500** customer/child/session records (`burst-cust-0000`..`0499`), plus 1 primary user for the ensemble draft (`burst-cust-ens-primary`), and 3 classes:
+- `busiest-open` (Solo, `capacity = 500`)
+- `contended-last-seat` (Solo, `capacity = 5`)
+- `ensemble-cap-6` (Ensemble, `capacity = 10`, `minimumPerformers = 3`, `maximumPerformers = 6`)
+
+Uses an in-process `Bun.serve` on `127.0.0.1:0` with a stubbed `ClassCheckoutStorefront` and real PostgreSQL 17. Executes **3 sequential zero-ramp `Promise.all` bursts**:
+
+| Burst | Concurrency | Target | Notes |
+| :--- | :--- | :--- | :--- |
+| **Burst 1** | 500 | `POST .../registration/checkout` on `busiest-open` | Resets `checkout_intents.status = 'approved'` after Burst 1 so users can re-checkout in Burst 2. |
+| **Burst 2** | 500 | `POST .../registration/checkout` on `contended-last-seat` (`cap = 5`) | First 5 HTTP `200` responses call `confirmVerifiedPayment` directly (`gid://shopify/Order/contended-<slot>`). Expected conflicts: `sold_out`, `class_capacity_full`, `capacity`, `checkout_attachment_incomplete`. |
+| **Burst 3** | 200 | `POST .../ensembles/join` on `ensemble-cap-6` (`max = 6`) | Expected conflicts: `maximum`, `performers`, `ensemble`. |
+
+### `runPostBurstDbChecks`
+
+Reports and enforces:
+- `checkoutIntentsByStatus`
+- `classCheckoutExecutionsByStateCheckpoint`
+- `checkoutCartsTotal`
+- `busiestOpenIntentLines`
+- `contendedRegisteredCount` (**must be <= 5**)
+- `ensembleActiveMembers` (**must be <= 6**)
+- `duplicateActiveRegistrations` (**must be 0**)
+- `recoveryRequiredAttachmentConflicts`
+- `strandedCreatingIntents` (**must be 0**)
+
+Exit code is set to `1` if `totalUnexpected > 0 || maxP95 > 2500`.
+
+---
+
+## 3. `perf-jan12-realistic.ts` Structure
+
+Source: `packages/backend/scripts/perf-jan12-realistic.ts`, `packages/backend/scripts/perf-jan12-realistic-cohorts.ts`, and `packages/backend/scripts/perf-jan12-realistic-seed.ts`.
+
+Reuses `seedBurstEnvironment` (500 users + 3 classes + ensemble draft) and adds `seedExtraUsersAndWaitlistClass` (**100** extra users + 1 filler user who occupies the single seat of `waitlist-full`, `capacity = 1`). Total: **600 concurrent families** launched simultaneously across **7 cohorts** via `Promise.allSettled`:
+
+| Cohort | Users | Slice | Behavior |
+| :--- | :--- | :--- | :--- |
+| **`1_fast_buyers`** | 180 | `0..179` | Jitter 0–300ms → `GET eligible-classes` → `POST checkout` (`busiest-open`) → `confirmVerifiedPayment` (if `200`) → `GET class-registrations`. |
+| **`2_double_click`** | 120 | `180..299` | Jitter 0–250ms → 2 concurrent `POST checkout` with identical `Idempotency-Key` → `GET pending-checkout` → `GET class-registrations` → 3rd replay `POST checkout` with same `Idempotency-Key`. Records keys for duplicate-intent check. |
+| **`3_abandon_resume_restart`** | 90 | `300..389` | Jitter 0–200ms → `POST checkout` → sleep 200–500ms → `GET pending-checkout` → first 45 call `POST pending-checkout/:ref/resume`; last 45 call `GET` then `POST checkout/restart`. First 45 confirm payment. |
+| **`4_last_seat_contention`** | 60 | `390..449` | Jitter 0–150ms → `POST checkout` on `contended-last-seat` (`cap = 5`). First 5 HTTP `200` responses confirm payment. |
+| **`5_waitlist_churn`** | 80 | `450..529` | Jitter 0–250ms → `POST waitlist` on `waitlist-full`. First 30 withdraw; first 15 re-join. All end with `GET waitlist`. |
+| **`6_post_reg_withdrawals`** | 30 | `530..559` | Jitter 0–250ms → `POST checkout` (`busiest-open`) → `confirmVerifiedPayment` → `GET class-registrations` → `POST class-registrations/:id/withdraw`. |
+| **`7_ensemble_contention`** | 40 | `560..599` | Jitter 0–150ms → `POST ensembles/join` on `ensemble-cap-6` (`max = 6`). |
+
+### 7 Hard DB Invariants (`runPostScenarioDbChecks`)
+
+1. `duplicateActiveRegistrations === 0` (unique active registration per `(festival_class_id, child_id)`)
+2. `strandedCreatingIntents === 0` (no `creating` intent with `NULL` `cart_reference` outside `recovery_required`)
+3. `contendedRegisteredCount <= 5`
+4. `waitlistFullRegisteredCount <= 1`
+5. `ensembleActiveMembers <= 6`
+6. `duplicateDoubleClickIntents === 0` (unique `(customer_id, idempotency_key)` in `checkout_intents` for cohort 2 keys)
+7. `withdrawnRegistrations > 0`
+
+### Timeout & Teardown Hardening (PR follow-up to `51201058449`)
+
+- Every HTTP call in `timedFetch` uses `init.signal ?? AbortSignal.timeout(30_000)` and catches abort/fetch errors cleanly (recording `status: 0`, `outcome: "unexpected_error"`), preventing `Promise.allSettled` from hanging indefinitely.
+- Each cohort logs `[cohort:<name>] finished in <ms>ms` (or `rejected`) so progress is visible in CI logs.
+- `finally` wraps `stopReaper?.()`, `drain?.()`, `server.stop(true)`, and `DROP SCHEMA IF EXISTS <schema> CASCADE` in independent `try/catch` blocks so a failure in one step never skips schema cleanup.
+- `finally` always calls `await sql.close({ timeout: 5 })` (with `sql.close()` fallback) so idle PostgreSQL TCP sockets never keep the Bun event loop alive after `main()` finishes.
+
+---
+
+## 4. `perf-test.yml` vs. `perf-prelaunch-burst.yml`
+
+| Dimension | `perf-test.yml` | `perf-prelaunch-burst.yml` |
+| :--- | :--- | :--- |
+| **Load path** | GitHub Actions runner → Cloudflare / TLS / Nginx → live backend container → PostgreSQL 17 | Transient `oven/bun:1.4.2-alpine` container on `Int` compose network → in-process `Bun.serve` (`127.0.0.1:0`) → PostgreSQL 17 |
+| **Tenant / schema** | Dedicated `perf-test` organization in live `orgs` schema (seeded by `04-perf-test.sql`, cleaned up post-run) | Ephemeral `it_perf_burst_*` schema dropped on exit |
+| **Workloads** | `perf:children` + Scenarios S1–S5 (child creation, waitlist race, funnel, flash-mob, queue churn, E2E journey) | `burst` (3 bursts: 500 `busiest-open`, 500 `contended-last-seat`, 200 `ensemble-cap-6`) or `realistic` (600 families, 7 cohorts) |
+| **Shopify storefront & webhooks** | Not exercised (read/waitlist/child/pending-checkout/restart paths only) | Stubbed storefront + direct in-process `confirmVerifiedPayment` calls |
+| **Why local→`int` synthetic webhooks don't work on `perf-test`** | Production/integration Shopify webhook signing secrets stay scoped to the `Int` host and Shopify integration boundary; synthetic paid webhooks are never sent from local machines or external CI runners to `https://int.artsfestival.online`. | Calling `confirmVerifiedPayment` inside the ephemeral schema tests real DB locking, idempotency, capacity enforcement, and withdrawal state transitions without weakening webhook auth on `Int`. |
+
+---
+
+## 5. Session Run Log (`2026-12-22`)
+
+| Run ID | Workflow | Commit / Ref | Config / Scope | Outcome & Key Metrics |
+| :--- | :--- | :--- | :--- | :--- |
+| `51143135539` | `integration.yml` | `e02e8c9e` | Deploy + verify + smoke | **PASS** (`verify`, `deploy-integration`, `smoke-test`) |
+| `51146508561` | `perf-test.yml` | `e02e8c9e` | `concurrency=500`, `suite=all`, pre-`#575` | **PASS** (0 errors): `perf:children` P95 `2028.2ms`; S1 Step 2 P95 `3973.9ms`; S2 P95 `3801.0ms`; S3 P95 `1438.3ms` (`562.7 req/s`); S4 Phase 2 P95 `3225.1ms`; S5 P95 `16851.2ms` |
+| `51147810453` | `hardening-verify.yml` | `e02e8c9e` | Host & edge hardening check | **PASS** |
+| `51147816337` | `monitoring-verify.yml` | `e02e8c9e` | Monitoring stack check | **PASS** |
+| `51150775436` | `integration.yml` | `877bbccc` | Post-`#575` deploy + verify + smoke | **PASS** (`verify`, `deploy-integration`, `smoke-test`) |
+| `51152089681` | `perf-test.yml` | `877bbccc` | `concurrency=500`, `suite=all`, post-`#575` | **PASS** (0 errors, 83s): `perf:children` P95 `1880.3ms` (`-7.3%`); S2 P95 `3239.9ms` (`-14.8%`); S3 P95 `1290.8ms` (`656.2 req/s`); S4 Phase 2 P95 `2749.0ms` (`-14.8%`); S5 P95 `15508.4ms` (`-8.0%`) |
+| `51152429909` | `perf-test.yml` | `877bbccc` | `concurrency=1000`, `apply_seed=false` | **Failed (expected seed collision)**: prior state was not reset when `apply_seed=false`; superseded by `51152733280` with `apply_seed=true` |
+| `51152733280` | `perf-test.yml` | `877bbccc` | `concurrency=1000`, `suite=all`, `apply_seed=true`, post-`#575` | **PASS** (0 errors, 25,000 / 25,000 HTTP 200/201, 113s): `perf:children` P95 `3028.6ms`; S1 Step 2 P95 `7821.9ms`; S2 P95 `7235.4ms`; S3 P95 `1306.4ms` (`626.2 req/s`); S4 Phase 2 P95 `5430.8ms`; S5 P95 `28700.2ms` |
+| `51161132367` | `integration.yml` | `8c4829ad` | Deploy + verify + smoke | **PASS** (`verify`, `deploy-integration`, `smoke-test`) |
+| `51163559209` | `perf-test.yml` | `8c4829ad` | `concurrency=1000`, `suite=all`, `apply_seed=true` | **PASS** (0 errors, 25,000 / 25,000 HTTP 200/201): `perf:children` P95 `2967.4ms`; S1 Step 2 P95 `8419.1ms`; S2 P95 `5849.2ms`; S3 P95 `1164.9ms` (`693.3 req/s`); S4 Phase 2 P95 `7336.5ms`; S5 P95 `29650.0ms` |
+| `51188929781` | `e2e-phase1.yml` | `8c4829ad` | External Phase 1 E2E smoke + HTTP edge negative smoke | **PASS** (`4` pass, `12` skip, `0` fail); 10/10 HTTP edge negative smoke pass (noted missing HSTS, CSP, and `Cache-Control: no-store` on unauthenticated `401` responses) |
+| `51196937428` | `perf-prelaunch-burst.yml` | `aa885b73` | `dry_run=true` | **PASS** (`available=1243 MB` / `total=1967 MB`, `DB_NAME=festival_octv3_db`, `COMPOSE_NET=festival-cloud_default`, `0` orphaned schemas) |
+| `51197145221` | `perf-prelaunch-burst.yml` | `aa885b73` | `scenario=burst`, `dry_run=false` | **0 unexpected errors**, **0 duplicates**, **0 stranded intents**, exact caps (`contendedRegisteredCount: 5`, `ensembleActiveMembers: 6`), `0` orphaned schemas. Exit code `1` solely from `[BURST GATE WARNING] unexpected=0, maxP95Ms=8269.5` on Burst 1 `busiest-open` (500 concurrent checkouts on `2vcpu-2gb`). |
+| `51201058449` | `perf-prelaunch-burst.yml` | `aa885b73` | `scenario=realistic`, `dry_run=false` | **Timed out / hung (root cause identified & fixed)**: (1) `timedFetch` in `perf-jan12-realistic-cohorts.ts` had no `AbortSignal.timeout`, allowing stalled requests to block `Promise.allSettled` indefinitely; (2) `finally` in `perf-jan12-realistic.ts` lacked nested `try/catch` guards, so an error in `stopReaper`/`drain` could skip `DROP SCHEMA`; (3) `sql.close({ timeout: 5 })` was never called, leaving idle Postgres TCP sockets keeping the Bun event loop alive; (4) workflow lacked `timeout -k 15s 10m` and `DB_POOL_MAX=40` cap on the `2vcpu-2gb` droplet. |

@@ -378,10 +378,36 @@ async function main() {
 			process.exitCode = 1;
 		}
 	} finally {
-		await stopReaper?.();
-		await drain?.();
-		server.stop(true);
-		await sql.unsafe(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
+		try {
+			await stopReaper?.();
+		} catch (err) {
+			console.error("[teardown] stopReaper failed:", err);
+		}
+		try {
+			await drain?.();
+		} catch (err) {
+			console.error("[teardown] drain failed:", err);
+		}
+		try {
+			server.stop(true);
+		} catch (err) {
+			console.error("[teardown] server.stop failed:", err);
+		}
+		try {
+			await sql.unsafe(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
+		} catch (err) {
+			console.error(`[teardown] DROP SCHEMA ${schema} failed:`, err);
+		}
+		try {
+			await sql.close({ timeout: 5 });
+		} catch (err) {
+			console.error("[teardown] sql.close({ timeout: 5 }) failed:", err);
+			try {
+				await sql.close();
+			} catch (fallbackErr) {
+				console.error("[teardown] sql.close() fallback failed:", fallbackErr);
+			}
+		}
 	}
 }
 

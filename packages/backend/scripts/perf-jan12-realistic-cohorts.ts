@@ -56,6 +56,27 @@ const headersFor = (u: BurstUser, idempotencyKey?: string) => ({
 	...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}),
 });
 
+const FETCH_TIMEOUT_MS = 30_000;
+
+function withCohortLog<T>(cohort: string, promise: Promise<T>): Promise<T> {
+	const t0 = performance.now();
+	return promise.then(
+		(value) => {
+			console.log(
+				`[cohort:${cohort}] finished in ${(performance.now() - t0).toFixed(0)}ms`,
+			);
+			return value;
+		},
+		(err) => {
+			console.error(
+				`[cohort:${cohort}] rejected in ${(performance.now() - t0).toFixed(0)}ms:`,
+				err instanceof Error ? err.message : String(err),
+			);
+			throw err;
+		},
+	);
+}
+
 async function timedFetch(
 	ctx: CohortContext,
 	cohort: string,
@@ -64,17 +85,34 @@ async function timedFetch(
 	expectedConflicts: readonly RegExp[] = [],
 ) {
 	const t0 = performance.now();
-	const res = await fetch(url, init);
-	const bodyText = await res.text();
-	const latencyMs = performance.now() - t0;
-	ctx.record({
-		cohort,
-		status: res.status,
-		latencyMs,
-		outcome: classifyBurstOutcome(res.status, bodyText, expectedConflicts),
-		bodyText,
-	});
-	return { status: res.status, bodyText, latencyMs };
+	try {
+		const res = await fetch(url, {
+			...init,
+			signal: init.signal ?? AbortSignal.timeout(FETCH_TIMEOUT_MS),
+		});
+		const bodyText = await res.text();
+		const latencyMs = performance.now() - t0;
+		ctx.record({
+			cohort,
+			status: res.status,
+			latencyMs,
+			outcome: classifyBurstOutcome(res.status, bodyText, expectedConflicts),
+			bodyText,
+		});
+		return { status: res.status, bodyText, latencyMs };
+	} catch (err) {
+		const latencyMs = performance.now() - t0;
+		const bodyText =
+			err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+		ctx.record({
+			cohort,
+			status: 0,
+			latencyMs,
+			outcome: "unexpected_error",
+			bodyText,
+		});
+		return { status: 0, bodyText, latencyMs };
+	}
 }
 
 function parseJsonSafe<T>(text: string): T | null {
@@ -115,30 +153,33 @@ const confirmPayment = (
 export function runFastBuyers(ctx: CohortContext, users: BurstUser[]) {
 	const name = "1_fast_buyers";
 	const festBase = `${ctx.baseUrl}/api/organizations/${ctx.orgSlug}/customer/festivals/${ctx.festivalShortName}`;
-	return Promise.all(
-		users.map(async (u, i) => {
-			await sleep(jitter(300));
-			const eligibleUrl = `${festBase}/registration/eligible-classes?childId=${encodeURIComponent(u.childId)}&divisionId=${encodeURIComponent(ctx.divisionId)}&teacherId=${encodeURIComponent(ctx.teacherId)}`;
-			await timedFetch(ctx, name, eligibleUrl, { headers: headersFor(u) });
-			const checkout = await timedFetch(
-				ctx,
-				name,
-				`${festBase}/registration/checkout`,
-				{
-					method: "POST",
-					headers: headersFor(u, randomUUID()),
-					body: checkoutBody(ctx, ctx.busiestOpenId, u),
-				},
-			);
-			if (checkout.status === 200)
-				await confirmPayment(ctx, ctx.busiestOpenId, u, `fast-${i}`);
-			await timedFetch(
-				ctx,
-				name,
-				`${festBase}/registration/class-registrations`,
-				{ headers: headersFor(u) },
-			);
-		}),
+	return withCohortLog(
+		name,
+		Promise.all(
+			users.map(async (u, i) => {
+				await sleep(jitter(300));
+				const eligibleUrl = `${festBase}/registration/eligible-classes?childId=${encodeURIComponent(u.childId)}&divisionId=${encodeURIComponent(ctx.divisionId)}&teacherId=${encodeURIComponent(ctx.teacherId)}`;
+				await timedFetch(ctx, name, eligibleUrl, { headers: headersFor(u) });
+				const checkout = await timedFetch(
+					ctx,
+					name,
+					`${festBase}/registration/checkout`,
+					{
+						method: "POST",
+						headers: headersFor(u, randomUUID()),
+						body: checkoutBody(ctx, ctx.busiestOpenId, u),
+					},
+				);
+				if (checkout.status === 200)
+					await confirmPayment(ctx, ctx.busiestOpenId, u, `fast-${i}`);
+				await timedFetch(
+					ctx,
+					name,
+					`${festBase}/registration/class-registrations`,
+					{ headers: headersFor(u) },
+				);
+			}),
+		),
 	);
 }
 
@@ -153,49 +194,55 @@ export function runDoubleClickCohort(
 	const conflicts = [
 		/idempotency|in_progress|already|conflict|pending_checkout_exists/i,
 	];
-	return Promise.all(
-		users.map(async (u) => {
-			await sleep(jitter(250));
-			const idemKey = randomUUID();
-			recordedKeys.push({ customerId: u.customerId, idempotencyKey: idemKey });
-			const init = {
-				method: "POST",
-				headers: headersFor(u, idemKey),
-				body: checkoutBody(ctx, ctx.busiestOpenId, u),
-			};
-			await Promise.all([
-				timedFetch(
+	return withCohortLog(
+		name,
+		Promise.all(
+			users.map(async (u) => {
+				await sleep(jitter(250));
+				const idemKey = randomUUID();
+				recordedKeys.push({
+					customerId: u.customerId,
+					idempotencyKey: idemKey,
+				});
+				const init = {
+					method: "POST",
+					headers: headersFor(u, idemKey),
+					body: checkoutBody(ctx, ctx.busiestOpenId, u),
+				};
+				await Promise.all([
+					timedFetch(
+						ctx,
+						name,
+						`${festBase}/registration/checkout`,
+						init,
+						conflicts,
+					),
+					timedFetch(
+						ctx,
+						name,
+						`${festBase}/registration/checkout`,
+						init,
+						conflicts,
+					),
+				]);
+				await timedFetch(ctx, name, `${custBase}/pending-checkout`, {
+					headers: headersFor(u),
+				});
+				await timedFetch(
+					ctx,
+					name,
+					`${festBase}/registration/class-registrations`,
+					{ headers: headersFor(u) },
+				);
+				await timedFetch(
 					ctx,
 					name,
 					`${festBase}/registration/checkout`,
 					init,
 					conflicts,
-				),
-				timedFetch(
-					ctx,
-					name,
-					`${festBase}/registration/checkout`,
-					init,
-					conflicts,
-				),
-			]);
-			await timedFetch(ctx, name, `${custBase}/pending-checkout`, {
-				headers: headersFor(u),
-			});
-			await timedFetch(
-				ctx,
-				name,
-				`${festBase}/registration/class-registrations`,
-				{ headers: headersFor(u) },
-			);
-			await timedFetch(
-				ctx,
-				name,
-				`${festBase}/registration/checkout`,
-				init,
-				conflicts,
-			);
-		}),
+				);
+			}),
+		),
 	);
 }
 
@@ -203,61 +250,64 @@ export function runAbandonersCohort(ctx: CohortContext, users: BurstUser[]) {
 	const name = "3_abandon_resume_restart";
 	const custBase = `${ctx.baseUrl}/api/organizations/${ctx.orgSlug}/customer`;
 	const festBase = `${custBase}/festivals/${ctx.festivalShortName}`;
-	return Promise.all(
-		users.map(async (u, i) => {
-			await sleep(jitter(200));
-			await timedFetch(ctx, name, `${festBase}/registration/checkout`, {
-				method: "POST",
-				headers: headersFor(u, randomUUID()),
-				body: checkoutBody(ctx, ctx.busiestOpenId, u),
-			});
-			await sleep(200 + jitter(300));
-			const pending = await timedFetch(
-				ctx,
-				name,
-				`${custBase}/pending-checkout`,
-				{ headers: headersFor(u) },
-			);
-			if (i < Math.floor(users.length / 2)) {
-				const ref = parseJsonSafe<{
-					checkout?: { recoveryReference?: string };
-				}>(pending.bodyText)?.checkout?.recoveryReference;
-				if (ref) {
-					await timedFetch(
-						ctx,
-						name,
-						`${custBase}/pending-checkout/${encodeURIComponent(ref)}/resume`,
-						{ method: "POST", headers: headersFor(u, randomUUID()) },
-						[/resume|recovery|pending|paid|completed|conflict|invalid|not_/i],
-					);
-				}
-			} else {
-				const restartGet = await timedFetch(
+	return withCohortLog(
+		name,
+		Promise.all(
+			users.map(async (u, i) => {
+				await sleep(jitter(200));
+				await timedFetch(ctx, name, `${festBase}/registration/checkout`, {
+					method: "POST",
+					headers: headersFor(u, randomUUID()),
+					body: checkoutBody(ctx, ctx.busiestOpenId, u),
+				});
+				await sleep(200 + jitter(300));
+				const pending = await timedFetch(
 					ctx,
 					name,
-					`${festBase}/registration/checkout/restart`,
+					`${custBase}/pending-checkout`,
 					{ headers: headersFor(u) },
 				);
-				const ref = parseJsonSafe<{ recoveryReference?: string | null }>(
-					restartGet.bodyText,
-				)?.recoveryReference;
-				if (ref) {
-					await timedFetch(
+				if (i < Math.floor(users.length / 2)) {
+					const ref = parseJsonSafe<{
+						checkout?: { recoveryReference?: string };
+					}>(pending.bodyText)?.checkout?.recoveryReference;
+					if (ref) {
+						await timedFetch(
+							ctx,
+							name,
+							`${custBase}/pending-checkout/${encodeURIComponent(ref)}/resume`,
+							{ method: "POST", headers: headersFor(u, randomUUID()) },
+							[/resume|recovery|pending|paid|completed|conflict|invalid|not_/i],
+						);
+					}
+				} else {
+					const restartGet = await timedFetch(
 						ctx,
 						name,
 						`${festBase}/registration/checkout/restart`,
-						{
-							method: "POST",
-							headers: headersFor(u),
-							body: JSON.stringify({ recoveryReference: ref }),
-						},
-						[/restart|recovery|not_|conflict|invalid/i],
+						{ headers: headersFor(u) },
 					);
+					const ref = parseJsonSafe<{ recoveryReference?: string | null }>(
+						restartGet.bodyText,
+					)?.recoveryReference;
+					if (ref) {
+						await timedFetch(
+							ctx,
+							name,
+							`${festBase}/registration/checkout/restart`,
+							{
+								method: "POST",
+								headers: headersFor(u),
+								body: JSON.stringify({ recoveryReference: ref }),
+							},
+							[/restart|recovery|not_|conflict|invalid/i],
+						);
+					}
 				}
-			}
-			if (i < 45)
-				await confirmPayment(ctx, ctx.busiestOpenId, u, `abandon-${i}`);
-		}),
+				if (i < 45)
+					await confirmPayment(ctx, ctx.busiestOpenId, u, `abandon-${i}`);
+			}),
+		),
 	);
 }
 
@@ -268,30 +318,33 @@ export function runLastSeatCohort(ctx: CohortContext, users: BurstUser[]) {
 		/sold_out|SOLD_OUT|class_capacity_full|capacity|checkout_attachment_incomplete/i,
 	];
 	let confirmed = 0;
-	return Promise.all(
-		users.map(async (u) => {
-			await sleep(jitter(150));
-			const res = await timedFetch(
-				ctx,
-				name,
-				url,
-				{
-					method: "POST",
-					headers: headersFor(u, randomUUID()),
-					body: checkoutBody(ctx, ctx.contendedLastSeatId, u),
-				},
-				conflicts,
-			);
-			if (res.status === 200 && confirmed < 5) {
-				confirmed += 1;
-				await confirmPayment(
+	return withCohortLog(
+		name,
+		Promise.all(
+			users.map(async (u) => {
+				await sleep(jitter(150));
+				const res = await timedFetch(
 					ctx,
-					ctx.contendedLastSeatId,
-					u,
-					`last-seat-${confirmed}`,
+					name,
+					url,
+					{
+						method: "POST",
+						headers: headersFor(u, randomUUID()),
+						body: checkoutBody(ctx, ctx.contendedLastSeatId, u),
+					},
+					conflicts,
 				);
-			}
-		}),
+				if (res.status === 200 && confirmed < 5) {
+					confirmed += 1;
+					await confirmPayment(
+						ctx,
+						ctx.contendedLastSeatId,
+						u,
+						`last-seat-${confirmed}`,
+					);
+				}
+			}),
+		),
 	);
 }
 
@@ -300,49 +353,52 @@ export function runWaitlistCohort(ctx: CohortContext, users: BurstUser[]) {
 	const festBase = `${ctx.baseUrl}/api/organizations/${ctx.orgSlug}/customer/festivals/${ctx.festivalShortName}`;
 	const wlUrl = `${festBase}/classes/${encodeURIComponent(ctx.waitlistFullId)}/waitlist`;
 	const conflicts = [/waitlist|already|duplicate|not found|capacity/i];
-	return Promise.all(
-		users.map(async (u, i) => {
-			await sleep(jitter(250));
-			const body = JSON.stringify({
-				childId: u.childId,
-				parentName: `Parent ${u.idx}`,
-				parentEmail: `parent.${u.idx}@burst.test`,
-				parentPhone: "+15555550199",
-				staffAccessConsent: true,
-			});
-			await timedFetch(
-				ctx,
-				name,
-				wlUrl,
-				{ method: "POST", headers: headersFor(u), body },
-				conflicts,
-			);
-			if (i < 30) {
+	return withCohortLog(
+		name,
+		Promise.all(
+			users.map(async (u, i) => {
+				await sleep(jitter(250));
+				const body = JSON.stringify({
+					childId: u.childId,
+					parentName: `Parent ${u.idx}`,
+					parentEmail: `parent.${u.idx}@burst.test`,
+					parentPhone: "+15555550199",
+					staffAccessConsent: true,
+				});
 				await timedFetch(
 					ctx,
 					name,
-					`${wlUrl}/withdraw`,
-					{
-						method: "POST",
-						headers: headersFor(u),
-						body: JSON.stringify({ childId: u.childId }),
-					},
+					wlUrl,
+					{ method: "POST", headers: headersFor(u), body },
 					conflicts,
 				);
-				if (i < 15) {
+				if (i < 30) {
 					await timedFetch(
 						ctx,
 						name,
-						wlUrl,
-						{ method: "POST", headers: headersFor(u), body },
+						`${wlUrl}/withdraw`,
+						{
+							method: "POST",
+							headers: headersFor(u),
+							body: JSON.stringify({ childId: u.childId }),
+						},
 						conflicts,
 					);
+					if (i < 15) {
+						await timedFetch(
+							ctx,
+							name,
+							wlUrl,
+							{ method: "POST", headers: headersFor(u), body },
+							conflicts,
+						);
+					}
 				}
-			}
-			await timedFetch(ctx, name, `${festBase}/waitlist`, {
-				headers: headersFor(u),
-			});
-		}),
+				await timedFetch(ctx, name, `${festBase}/waitlist`, {
+					headers: headersFor(u),
+				});
+			}),
+		),
 	);
 }
 
@@ -350,45 +406,48 @@ export function runWithdrawCohort(ctx: CohortContext, users: BurstUser[]) {
 	const name = "6_post_reg_withdrawals";
 	const custBase = `${ctx.baseUrl}/api/organizations/${ctx.orgSlug}/customer`;
 	const festBase = `${custBase}/festivals/${ctx.festivalShortName}`;
-	return Promise.all(
-		users.map(async (u, i) => {
-			await sleep(jitter(250));
-			const checkout = await timedFetch(
-				ctx,
-				name,
-				`${festBase}/registration/checkout`,
-				{
-					method: "POST",
-					headers: headersFor(u, randomUUID()),
-					body: checkoutBody(ctx, ctx.busiestOpenId, u),
-				},
-			);
-			if (checkout.status === 200)
-				await confirmPayment(ctx, ctx.busiestOpenId, u, `withdraw-${i}`);
-			const listRes = await timedFetch(
-				ctx,
-				name,
-				`${festBase}/registration/class-registrations`,
-				{ headers: headersFor(u) },
-			);
-			const regId = parseJsonSafe<{
-				registrations?: Array<{ entitlement?: { id?: string } }>;
-			}>(listRes.bodyText)?.registrations?.[0]?.entitlement?.id;
-			if (!regId)
-				throw new Error(
-					`Withdraw user ${u.customerId} missing registration ID (checkoutStatus=${checkout.status}, checkoutBody=${checkout.bodyText.slice(0, 160)}, listStatus=${listRes.status}, listBody=${listRes.bodyText.slice(0, 160)}).`,
+	return withCohortLog(
+		name,
+		Promise.all(
+			users.map(async (u, i) => {
+				await sleep(jitter(250));
+				const checkout = await timedFetch(
+					ctx,
+					name,
+					`${festBase}/registration/checkout`,
+					{
+						method: "POST",
+						headers: headersFor(u, randomUUID()),
+						body: checkoutBody(ctx, ctx.busiestOpenId, u),
+					},
 				);
-			await timedFetch(
-				ctx,
-				name,
-				`${custBase}/class-registrations/${encodeURIComponent(regId)}/withdraw`,
-				{
-					method: "POST",
-					headers: headersFor(u),
-					body: JSON.stringify({ reason: "schedule conflict" }),
-				},
-			);
-		}),
+				if (checkout.status === 200)
+					await confirmPayment(ctx, ctx.busiestOpenId, u, `withdraw-${i}`);
+				const listRes = await timedFetch(
+					ctx,
+					name,
+					`${festBase}/registration/class-registrations`,
+					{ headers: headersFor(u) },
+				);
+				const regId = parseJsonSafe<{
+					registrations?: Array<{ entitlement?: { id?: string } }>;
+				}>(listRes.bodyText)?.registrations?.[0]?.entitlement?.id;
+				if (!regId)
+					throw new Error(
+						`Withdraw user ${u.customerId} missing registration ID (checkoutStatus=${checkout.status}, checkoutBody=${checkout.bodyText.slice(0, 160)}, listStatus=${listRes.status}, listBody=${listRes.bodyText.slice(0, 160)}).`,
+					);
+				await timedFetch(
+					ctx,
+					name,
+					`${custBase}/class-registrations/${encodeURIComponent(regId)}/withdraw`,
+					{
+						method: "POST",
+						headers: headersFor(u),
+						body: JSON.stringify({ reason: "schedule conflict" }),
+					},
+				);
+			}),
+		),
 	);
 }
 
@@ -396,24 +455,27 @@ export function runEnsembleCohort(ctx: CohortContext, users: BurstUser[]) {
 	const name = "7_ensemble_contention";
 	const url = `${ctx.baseUrl}/api/organizations/${ctx.orgSlug}/customer/festivals/${ctx.festivalShortName}/ensembles/join`;
 	const conflicts = [/maximum|performers|ensemble/i];
-	return Promise.all(
-		users.map(async (u) => {
-			await sleep(jitter(150));
-			await timedFetch(
-				ctx,
-				name,
-				url,
-				{
-					method: "POST",
-					headers: headersFor(u),
-					body: JSON.stringify({
-						joinCode: ctx.ensembleJoinCode,
-						childId: u.childId,
-					}),
-				},
-				conflicts,
-			);
-		}),
+	return withCohortLog(
+		name,
+		Promise.all(
+			users.map(async (u) => {
+				await sleep(jitter(150));
+				await timedFetch(
+					ctx,
+					name,
+					url,
+					{
+						method: "POST",
+						headers: headersFor(u),
+						body: JSON.stringify({
+							joinCode: ctx.ensembleJoinCode,
+							childId: u.childId,
+						}),
+					},
+					conflicts,
+				);
+			}),
+		),
 	);
 }
 
