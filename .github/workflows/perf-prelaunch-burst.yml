@@ -24,6 +24,16 @@ on:
         required: false
         type: boolean
         default: false
+      wave_size:
+        description: 'Users per wave for realistic scenario (0 = single burst)'
+        required: false
+        type: string
+        default: '100'
+      pool_max:
+        description: 'DB_POOL_MAX inside burst container (20 recommended for 2vcpu-2gb wave mode)'
+        required: false
+        type: string
+        default: '20'
 
 permissions:
   contents: read
@@ -41,8 +51,12 @@ jobs:
         env:
           ACTOR: ${{ github.actor }}
           CONFIRMATION: ${{ inputs.confirmation }}
+          WAVE_SIZE: ${{ inputs.wave_size }}
+          POOL_MAX: ${{ inputs.pool_max }}
         run: |
           FAILED=0
+          WAVE_SIZE="${WAVE_SIZE:-100}"
+          POOL_MAX="${POOL_MAX:-20}"
           if [ "$ACTOR" != "gustobru" ] && [ "$ACTOR" != "ericpassmore" ] && [ "$ACTOR" != "gttps" ]; then
             echo "::error::Actor '$ACTOR' is not authorized to run pre-launch burst tests. Allowed actors: gustobru, ericpassmore, gttps"
             FAILED=1
@@ -51,10 +65,18 @@ jobs:
             echo "::error::Invalid confirmation '$CONFIRMATION'. Must type 'RUN_BURST_TEST' to execute."
             FAILED=1
           fi
+          if ! [[ "$WAVE_SIZE" =~ ^[0-9]+$ ]]; then
+            echo "::error::Invalid wave_size '$WAVE_SIZE'. Must be a non-negative integer (0 = single burst)."
+            FAILED=1
+          fi
+          if ! [[ "$POOL_MAX" =~ ^[0-9]+$ ]] || [ "$POOL_MAX" -lt 1 ] || [ "$POOL_MAX" -gt 100 ]; then
+            echo "::error::Invalid pool_max '$POOL_MAX'. Must be an integer between 1 and 100."
+            FAILED=1
+          fi
           if [ "$FAILED" -ne 0 ]; then
             exit 1
           fi
-          echo "Guard check passed for $ACTOR."
+          echo "Guard check passed for $ACTOR (wave_size=$WAVE_SIZE, pool_max=$POOL_MAX)."
 
   burst-remote:
     needs: [guard-check]
@@ -68,12 +90,14 @@ jobs:
           DRY_RUN: ${{ inputs.dry_run }}
           SCENARIO: ${{ inputs.scenario || 'burst' }}
           CLEANUP_ORPHANS: ${{ inputs.cleanup_orphans || 'false' }}
+          WAVE_SIZE: ${{ inputs.wave_size }}
+          POOL_MAX: ${{ inputs.pool_max }}
         with:
           host: ${{ secrets.DO_INTEGRATION_HOST }}
           username: ${{ secrets.DO_INTEGRATION_USER || 'webadmin' }}
           key: ${{ secrets.DO_SSH_PRIVATE_KEY }}
           passphrase: ${{ secrets.DO_SSH_PASSPHRASE }}
-          envs: DEPLOY_SHA,DRY_RUN,SCENARIO,CLEANUP_ORPHANS
+          envs: DEPLOY_SHA,DRY_RUN,SCENARIO,CLEANUP_ORPHANS,WAVE_SIZE,POOL_MAX
           command_timeout: 30m
           script: |
             set -euo pipefail
@@ -218,12 +242,22 @@ jobs:
             free -m
 
             echo "=== Running ${SCRIPT_PATH} in transient Bun container ==="
+            WAVE_SIZE="${WAVE_SIZE:-100}"
+            POOL_MAX="${POOL_MAX:-20}"
+            [[ "$WAVE_SIZE" =~ ^[0-9]+$ ]]
+            [[ "$POOL_MAX" =~ ^[0-9]+$ ]] && [ "$POOL_MAX" -ge 1 ] && [ "$POOL_MAX" -le 100 ]
+            COHORT_RAMP_ARGS=()
+            if [ "$WAVE_SIZE" -gt 0 ]; then
+              COHORT_RAMP_ARGS=(-e COHORT_RAMP_MS=3000)
+            fi
             RUN_EXIT=0
             docker run --rm \
               --network "$COMPOSE_NET" \
               -e DB_PASSWORD \
               -e SCRIPT_PATH \
-              -e DB_POOL_MAX=80 \
+              -e DB_POOL_MAX="$POOL_MAX" \
+              -e REALISTIC_WAVE_SIZE="$WAVE_SIZE" \
+              "${COHORT_RAMP_ARGS[@]}" \
               -e PGHOST=postgres \
               -e PGPORT=5432 \
               -e PGUSER=festivaladmin \

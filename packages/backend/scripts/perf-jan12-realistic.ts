@@ -67,6 +67,21 @@ function makeStubStorefront(): ClassCheckoutStorefront {
 
 const POST_DB_CHECKS_TIMEOUT_MS = 30_000;
 
+function parseWaveSize(raw: string | undefined): number {
+	const t = raw?.trim();
+	if (!t) return 0;
+	const n = Number(t);
+	if (!Number.isInteger(n) || n < 0)
+		throw new Error(`Invalid REALISTIC_WAVE_SIZE '${raw}': expected >= 0 int`);
+	return n;
+}
+
+const sliceWave = <T>(xs: readonly T[], w: number, n: number): T[] =>
+	xs.slice(
+		Math.floor((xs.length * w) / n),
+		Math.floor((xs.length * (w + 1)) / n),
+	);
+
 async function runWithTimeout<T>(
 	promise: Promise<T>,
 	timeoutMs: number,
@@ -205,27 +220,37 @@ async function runPostScenarioDbChecks(params: {
 	console.log("\n=== Post-Scenario DB Invariant Checks ===");
 	console.log(JSON.stringify(summary, null, 2));
 
-	if (summary.duplicateActiveRegistrations > 0) {
-		throw new Error("Duplicate active registrations detected.");
-	}
-	if (summary.strandedCreatingIntents > 0) {
-		throw new Error("Stranded creating checkout intents detected.");
-	}
-	if (summary.contendedRegisteredCount > 5) {
-		throw new Error("Contended class exceeded capacity=5.");
-	}
-	if (summary.waitlistFullRegisteredCount > 1) {
-		throw new Error("Waitlist-full class exceeded capacity=1.");
-	}
-	if (summary.ensembleActiveMembers > 6) {
-		throw new Error("Ensemble exceeded maximumPerformers=6.");
-	}
-	if (summary.duplicateDoubleClickIntents > 0) {
-		throw new Error("Duplicate double-click checkout intents detected.");
-	}
-	if (summary.withdrawnRegistrations === 0) {
-		throw new Error("Expected withdrawn registrations > 0.");
-	}
+	const checks: Array<[boolean, string]> = [
+		[
+			summary.duplicateActiveRegistrations > 0,
+			"Duplicate active registrations detected.",
+		],
+		[
+			summary.strandedCreatingIntents > 0,
+			"Stranded creating checkout intents detected.",
+		],
+		[
+			summary.contendedRegisteredCount > 5,
+			"Contended class exceeded capacity=5.",
+		],
+		[
+			summary.waitlistFullRegisteredCount > 1,
+			"Waitlist-full class exceeded capacity=1.",
+		],
+		[
+			summary.ensembleActiveMembers > 6,
+			"Ensemble exceeded maximumPerformers=6.",
+		],
+		[
+			summary.duplicateDoubleClickIntents > 0,
+			"Duplicate double-click checkout intents detected.",
+		],
+		[
+			summary.withdrawnRegistrations === 0,
+			"Expected withdrawn registrations > 0.",
+		],
+	];
+	for (const [failed, msg] of checks) if (failed) throw new Error(msg);
 }
 
 async function main() {
@@ -350,47 +375,61 @@ async function main() {
 			record: (r) => records.push(r),
 		};
 
-		mark("starting 7 concurrent cohorts (600 users)");
-		const tRun = performance.now();
-		const cohortPromises: Array<[string, Promise<unknown>]> = [
-			["1_fast_buyers", runFastBuyers(ctx, allUsers.slice(0, 180))],
-			[
-				"2_double_click",
-				runDoubleClickCohort(ctx, allUsers.slice(180, 300), doubleClickKeys),
-			],
-			[
-				"3_abandon_resume_restart",
-				runAbandonersCohort(ctx, allUsers.slice(300, 390)),
-			],
-			[
-				"4_last_seat_contention",
-				runLastSeatCohort(ctx, allUsers.slice(390, 450)),
-			],
-			["5_waitlist_churn", runWaitlistCohort(ctx, allUsers.slice(450, 530))],
-			[
-				"6_post_reg_withdrawals",
-				runWithdrawCohort(ctx, allUsers.slice(530, 560)),
-			],
-			[
-				"7_ensemble_contention",
-				runEnsembleCohort(ctx, allUsers.slice(560, 600)),
-			],
+		const waveSize = parseWaveSize(process.env.REALISTIC_WAVE_SIZE);
+		const waveCount = waveSize > 0 ? Math.ceil(allUsers.length / waveSize) : 1;
+		const cohortSlices = [
+			allUsers.slice(0, 180),
+			allUsers.slice(180, 300),
+			allUsers.slice(300, 390),
+			allUsers.slice(390, 450),
+			allUsers.slice(450, 530),
+			allUsers.slice(530, 560),
+			allUsers.slice(560, 600),
 		];
-		const settled = await Promise.allSettled(cohortPromises.map(([, p]) => p));
-		const cohortFailures = settled.flatMap((res, idx) =>
-			res.status === "rejected"
-				? [
-						{
-							cohort: cohortPromises[idx]?.[0] ?? String(idx),
-							reason: res.reason,
-						},
-					]
-				: [],
+		mark(
+			`starting 7 cohorts (${allUsers.length} users, waveSize=${waveSize}, waves=${waveCount})`,
 		);
-		if (cohortFailures.length > 0) {
-			console.error("Cohort failures:", cohortFailures);
-			throw new Error(
-				`${cohortFailures.length} cohort(s) rejected: ${cohortFailures.map((f) => `${f.cohort}: ${f.reason instanceof Error ? f.reason.message : String(f.reason)}`).join("; ")}`,
+		const tRun = performance.now();
+		for (let w = 0; w < waveCount; w += 1) {
+			const parts = cohortSlices.map((s) => sliceWave(s, w, waveCount));
+			const [u0, u1, u2, u3, u4, u5, u6] = parts;
+			const waveUsers = parts.reduce((n, p) => n + p.length, 0);
+			const startIdx = records.length;
+			const tWave = performance.now();
+			console.log(`[wave ${w + 1}/${waveCount}] started (${waveUsers} users)`);
+			const jobs: Array<[string, Promise<unknown>]> = [
+				["1_fast_buyers", runFastBuyers(ctx, u0)],
+				["2_double_click", runDoubleClickCohort(ctx, u1, doubleClickKeys)],
+				["3_abandon_resume_restart", runAbandonersCohort(ctx, u2)],
+				["4_last_seat_contention", runLastSeatCohort(ctx, u3)],
+				["5_waitlist_churn", runWaitlistCohort(ctx, u4)],
+				["6_post_reg_withdrawals", runWithdrawCohort(ctx, u5)],
+				["7_ensemble_contention", runEnsembleCohort(ctx, u6)],
+			];
+			const settled = await Promise.allSettled(jobs.map(([, p]) => p));
+			const failed = settled.flatMap((res, i) =>
+				res.status === "rejected"
+					? [`${jobs[i]?.[0] ?? i}: ${String(res.reason)}`]
+					: [],
+			);
+			if (failed.length > 0) {
+				console.error(`Wave ${w + 1} failures:`, failed);
+				throw new Error(
+					`${failed.length} cohort(s) rejected: ${failed.join("; ")}`,
+				);
+			}
+			let ok = 0;
+			let conflict = 0;
+			let unexpected = 0;
+			let http500 = 0;
+			for (const r of records.slice(startIdx)) {
+				if (r.outcome === "success") ok += 1;
+				else if (r.outcome === "expected_conflict") conflict += 1;
+				else unexpected += 1;
+				if (r.status === 500) http500 += 1;
+			}
+			console.log(
+				`[wave ${w + 1}/${waveCount}] finished in ${(performance.now() - tWave).toFixed(0)}ms (ok=${ok}, conflict=${conflict}, unexpected=${unexpected}, http500=${http500})`,
 			);
 		}
 		const totalWallMs = performance.now() - tRun;
@@ -437,36 +476,20 @@ async function main() {
 			process.exitCode = 1;
 		}
 	} finally {
-		try {
-			await stopReaper?.();
-		} catch (err) {
-			console.error("[teardown] stopReaper failed:", err);
-		}
-		try {
-			await drain?.();
-		} catch (err) {
-			console.error("[teardown] drain failed:", err);
-		}
-		try {
-			server.stop(true);
-		} catch (err) {
-			console.error("[teardown] server.stop failed:", err);
-		}
-		try {
-			await sql.unsafe(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
-		} catch (err) {
-			console.error(`[teardown] DROP SCHEMA ${schema} failed:`, err);
-		}
-		try {
-			await sql.close({ timeout: 5 });
-		} catch (err) {
-			console.error("[teardown] sql.close({ timeout: 5 }) failed:", err);
+		const cleanup = async (label: string, fn: () => unknown) => {
 			try {
-				await sql.close();
-			} catch (fallbackErr) {
-				console.error("[teardown] sql.close() fallback failed:", fallbackErr);
+				await fn();
+			} catch (err) {
+				console.error(`[teardown] ${label} failed:`, err);
 			}
-		}
+		};
+		await cleanup("stopReaper", () => stopReaper?.());
+		await cleanup("drain", () => drain?.());
+		await cleanup("server.stop", () => server.stop(true));
+		await cleanup(`DROP SCHEMA ${schema}`, () =>
+			sql.unsafe(`DROP SCHEMA IF EXISTS ${schema} CASCADE`),
+		);
+		await cleanup("sql.close({ timeout: 5 })", () => sql.close({ timeout: 5 }));
 	}
 }
 

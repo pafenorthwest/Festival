@@ -203,7 +203,7 @@ export function runFastBuyers(ctx: CohortContext, users: BurstUser[]) {
 	return withCohortLog(
 		name,
 		Promise.all(
-			users.map(async (u, i) => {
+			users.map(async (u) => {
 				await sleep(jitter(RAMP_MS));
 				const eligibleUrl = `${festBase}/registration/eligible-classes?childId=${encodeURIComponent(u.childId)}&divisionId=${encodeURIComponent(ctx.divisionId)}&teacherId=${encodeURIComponent(ctx.teacherId)}`;
 				await timedFetch(ctx, name, eligibleUrl, { headers: headersFor(u) });
@@ -218,7 +218,13 @@ export function runFastBuyers(ctx: CohortContext, users: BurstUser[]) {
 					},
 				);
 				if (checkout.status === 200)
-					await confirmPayment(ctx, name, ctx.busiestOpenId, u, `fast-${i}`);
+					await confirmPayment(
+						ctx,
+						name,
+						ctx.busiestOpenId,
+						u,
+						`fast-${u.idx}`,
+					);
 				await timedFetch(
 					ctx,
 					name,
@@ -357,8 +363,14 @@ export function runAbandonersCohort(ctx: CohortContext, users: BurstUser[]) {
 						);
 					}
 				}
-				if (i < 45 && checkoutRes.status === 200)
-					await confirmPayment(ctx, name, ctx.busiestOpenId, u, `abandon-${i}`);
+				if (i < Math.ceil(users.length / 2) && checkoutRes.status === 200)
+					await confirmPayment(
+						ctx,
+						name,
+						ctx.busiestOpenId,
+						u,
+						`abandon-${u.idx}`,
+					);
 				completed += 1;
 				if (completed === users.length) {
 					console.log(
@@ -400,7 +412,7 @@ export function runLastSeatCohort(ctx: CohortContext, users: BurstUser[]) {
 						name,
 						ctx.contendedLastSeatId,
 						u,
-						`last-seat-${confirmed}`,
+						`last-seat-${u.idx}`,
 					);
 				}
 			}),
@@ -432,7 +444,7 @@ export function runWaitlistCohort(ctx: CohortContext, users: BurstUser[]) {
 					{ method: "POST", headers: headersFor(u), body },
 					conflicts,
 				);
-				if (i < 30) {
+				if (i < Math.floor((users.length * 3) / 8)) {
 					await timedFetch(
 						ctx,
 						name,
@@ -444,7 +456,7 @@ export function runWaitlistCohort(ctx: CohortContext, users: BurstUser[]) {
 						},
 						conflicts,
 					);
-					if (i < 15) {
+					if (i < Math.floor((users.length * 3) / 16)) {
 						await timedFetch(
 							ctx,
 							name,
@@ -469,7 +481,7 @@ export function runWithdrawCohort(ctx: CohortContext, users: BurstUser[]) {
 	return withCohortLog(
 		name,
 		Promise.all(
-			users.map(async (u, i) => {
+			users.map(async (u) => {
 				await sleep(jitter(RAMP_MS));
 				const checkout = await timedFetch(
 					ctx,
@@ -482,7 +494,13 @@ export function runWithdrawCohort(ctx: CohortContext, users: BurstUser[]) {
 					},
 				);
 				if (checkout.status !== 200) return;
-				await confirmPayment(ctx, name, ctx.busiestOpenId, u, `withdraw-${i}`);
+				await confirmPayment(
+					ctx,
+					name,
+					ctx.busiestOpenId,
+					u,
+					`withdraw-${u.idx}`,
+				);
 				const listRes = await timedFetch(
 					ctx,
 					name,
