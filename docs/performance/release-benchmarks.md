@@ -374,6 +374,7 @@ docker compose --env-file cloud-setup/.env -f cloud-setup/compose.yml exec -T po
 - **Hardening & Monitoring CI**: `hardening-verify.yml` (`51147810453`) — **PASS**; `monitoring-verify.yml` (`51147816337`) — **PASS**
 - **500 Baseline Run**: `51152089681` (`main` SHA `877bbccc`, `concurrency=500`, `suite=all`, `apply_seed=true`, 83s) — **PASS** (**0 errors** across all suites)
 - **1,000 Peak Run**: `51152733280` (`main` SHA `877bbccc`, `concurrency=1000`, `suite=all`, `apply_seed=true`, 113s) — **PASS** (**0 errors**, 25,000 / 25,000 HTTP 200/201)
+  - Preceded by `51152429909` (`concurrency=1000`, `apply_seed=false`): failed with expected seed collision because prior state was not reset; superseded by `51152733280`.
 
 #### 500 Baseline (`51152089681` — post-#575)
 
@@ -437,6 +438,16 @@ docker compose --env-file cloud-setup/.env -f cloud-setup/compose.yml exec -T po
 | `duplicateActiveRegistrations` | `0` |
 | `recoveryRequiredAttachmentConflicts` | `213` |
 | `strandedCreatingIntents` | `0` |
+
+#### `Int` Host Realistic Scenario Runs (`perf-prelaunch-burst.yml`, `scenario=realistic`)
+
+For full architecture notes and per-cohort tables, see [int-burst-and-realistic-tests.md](./int-burst-and-realistic-tests.md).
+
+| Run ID | Commit | Config | Outcome & Key Metrics |
+| :--- | :--- | :--- | :--- |
+| `51201058449` | `aa885b73` | `poolMax=80`, no ramp, `available=1231 MB` / `Swap: 0` | **Cancelled / hung in `finally`**: all 7 cohorts failed (`ECONNRESET` / `TimeoutError`); leaked `it_perf_burst_109c281fcaee` (later dropped by `cleanup_orphans=true` in `51208325738`). |
+| `51205286344` | `de883427` | `COHORT_RAMP_MS=3000`, `poolMax=40` | **Timeout (`600s` SIGTERM, exit `143`)**: 6 cohorts completed (`32.9s`–`108.1s`, Cohort 6 rejected on `TimeoutError`); Cohort 3 (`3_abandon_resume_restart`) hung until SIGTERM; leaked `it_perf_burst_3028f6824032`. |
+| `51208325738` | `256c2013` | `cleanup_orphans=true`, `COHORT_RAMP_MS=15000`, `poolMax=40`, `available=1139 MB` / `Swap: 0` | **All 7 cohorts finished (`44.7s`–`113.9s`), then hung `~8m02s` post-aggregate until `timeout 600` (exit `143`)**: saturated `2vcpu-2gb` / `poolMax=40` alongside live backend (`1,740` req, `15.3 req/s`, P50 `16014.1ms`, P95 `30004.2ms`, P99 `30008.8ms`; `200: 433`, `400: 19`, `409: 77`, `500: 15` all in `2_double_click`, `NetErr/30s timeout: 1196`). Leaked `it_perf_burst_714ce4155e06`. |
 
 ---
 
