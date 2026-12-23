@@ -155,6 +155,7 @@ Reuses `seedBurstEnvironment` (500 users + 3 classes + ensemble draft) and adds 
 | `51205286344` | `perf-prelaunch-burst.yml` | `de883427` | `scenario=realistic`, `COHORT_RAMP_MS=3000`, `poolMax=40` | **Partial pass; Cohort 6 timeout + Cohort 3 hung until `timeout` SIGTERM (`143`)**: `7_ensemble_contention` `32.9s`, `4_last_seat_contention` `32.9s`, `6_post_reg_withdrawals` rejected `42.1s` (`burst-cust-0532`, `checkoutStatus=0, TimeoutError`), `1_fast_buyers` `78.1s`, `5_waitlist_churn` `102.1s`, `2_double_click` `108.1s`, `3_abandon_resume_restart` hung until `timeout -k 15 600` sent SIGTERM at `600s`. Leaked schema: `it_perf_burst_3028f6824032`. Follow-up widens `COHORT_RAMP_MS` to `15000`, bounds `confirmPayment` to 30s, guards Cohort 3 & 6, and adds `cleanup_orphans`. |
 | `51208325738` | `perf-prelaunch-burst.yml` | `256c2013` | `scenario=realistic`, `cleanup_orphans=true`, `poolMax=40`, `COHORT_RAMP_MS=15000`, `available=1139 MB` / `Swap: 0` | **All 7 cohorts finished (`44.7s`–`113.9s`), then hung post-aggregate (`~8m02s`) until `timeout` SIGTERM (`143`)**: orphan cleanup dropped `it_perf_burst_109c281fcaee` (`2 -> 1`, 1 non-matching `it_perf_burst_*` schema left untouched). Global (`1,740` req, `113.9s`, `15.3 req/s`, P50 `16014.1ms`, P95 `30004.2ms`, P99 `30008.8ms`): `200: 433 (24.9%)`, `400: 19 (1.1%)`, `409: 77 (4.4%)`, `500: 15 (0.9%, all in 2_double_click)`, `Network Error: 1196 (68.7%)`. Leaked schema: `it_perf_burst_714ce4155e06`. See Section 6 below. |
 | `51212105453` | `perf-prelaunch-burst.yml` | `94b86db3` | `scenario=realistic`, single backend (live `backend` stopped + `trap` restart), `cleanup_orphans=true`, `poolMax=80`, `COHORT_RAMP_MS=15000`, `available=1139 MB` → `1253 MB`, `Swap: 0` | **All 7 cohorts finished (`44.2s`–`113.5s`), then all 7 invariant queries hung (`~8m03s`) until `timeout -k 15 600` exit `143`**: orphan cleanup dropped `it_perf_burst_3028f6824032`. Global (`1,731` req, `113.5s`, `15.3 req/s`, P50 `21545ms`, P95 `30005.1ms`, P99 `30008.1ms`): `200: 333 (19.2%)`, `400: 10 (0.6%)`, `409: 58 (3.4%)`, `500: 13 (0.8%, all in 2_double_click, body: {"error":"Internal server error."})`, `Network Error: 1317 (76.1%)`. Leaked schema: `it_perf_burst_dce859ed792f`. Live `backend` restarted and `/healthz` passed on attempt 1. See Section 7 below. |
+| `51232437871` | `perf-prelaunch-burst.yml` | `dd1c2554` | `scenario=realistic`, PR `#617` single backend, `wave_size=100` (6×100), `pool_max=20`, `COHORT_RAMP_MS=3000`, `cleanup_orphans=true`, `available=1207 MB` → `1249 MB`, `Swap: 0` | **Completed in `39.97s` + all 7 DB invariants PASSED (`7–15ms` each), run schema dropped cleanly**: orphan cleanup dropped `it_perf_burst_714ce4155e06` (`2 -> 1`). Global (`1,798` req, `45.0 req/s`, P50 `206.9ms`, P90 `2086.6ms`, P95 `3307.2ms`, P99 `13239.3ms`, max `14325.9ms`): `200: 1426 (79.3%)`, `400: 54 (3.0%)`, `409: 311 (17.3%)`, `500: 6 (0.3%)`, `Network Error: 1 (0.1%)`. Exit `1` solely from `unexpectedErrors=27` (`20x 409 checkout_previous_operation_pending`, `6x HTTP 500` in Wave 6 of `2_double_click`, `1x ECONNRESET` in `3_abandon_resume_restart`). Live `backend` restarted and `/healthz` passed attempt 1. See Section 8 below. |
 
 ---
 
@@ -240,3 +241,66 @@ After logging `=== Global Aggregate (All 7 Cohorts / 600 Users) ===` at `00:30:2
 ### Engineering Takeaway
 
 - Even in single-backend mode (`poolMax=80`, `available=1253 MB` after stop, `Swap: 0`), `2vcpu-2gb` + in-process `oven/bun` loadgen/server saturates under 600 simultaneous mixed checkout, waitlist, withdraw, and ensemble families.
+
+---
+
+## 8. Run `51232437871` Detail (`main` @ `dd1c2554`, PR `#617`, Single Backend, 6×100 Wave Mode, `scenario=realistic`)
+
+- **Host & runtime**: `PR #617` merge `dd1c2554`, single backend (live `backend` stopped + `trap` restart confirmed healthy on attempt 1), `wave_size=100`, `pool_max=20`, `COHORT_RAMP_MS=3000`, `cleanup_orphans=true`, `available=1207 MB` → `1249 MB`, `Swap: 0`.
+- **Orphan cleanup**: dropped `it_perf_burst_714ce4155e06` (`2 -> 1`; 1 non-matching `it_perf_burst_*` schema left untouched).
+- **Teardown**: run schema `it_perf_burst_b012a2ecad43` dropped cleanly (`Remaining it_perf_burst_* schemas after run: 1`). Live `backend` restarted and `/healthz` passed on attempt 1.
+
+### Wave Progression (6×100 Users)
+
+- **Wave 1/6** (`99` users): `6866ms` (`ok=245, conflict=37, unexpected=16, http500=0`)
+- **Wave 2/6** (`100` users): `4020ms` (`ok=235, conflict=63, unexpected=1, http500=0`)
+- **Wave 3/6** (`101` users): `4274ms` (`ok=238, conflict=63, unexpected=1, http500=0`)
+- **Wave 4/6** (`99` users): `3572ms` (`ok=235, conflict=63, unexpected=0, http500=0`)
+- **Wave 5/6** (`100` users): `4262ms` (`ok=235, conflict=63, unexpected=1, http500=0`)
+- **Wave 6/6** (`101` users): `16977ms` (`ok=238, conflict=56, unexpected=8, http500=6`)
+
+### Global Aggregate (`51232437871`)
+
+- **Totals**: `1,798` req in `39.97s` (`39972.7ms`), `45.0 req/s`
+- **Latency**: `p50=206.9ms`, `p90=2086.6ms`, `p95=3307.2ms`, `p99=13239.3ms`, `max=14325.9ms`
+- **Outcomes**: `successes: 1426`, `expectedConflicts: 345`, `unexpectedErrors: 27`
+- **Status breakdown**:
+  - `200`: `1426` (`79.3%`)
+  - `400`: `54` (`3.0%`)
+  - `409`: `311` (`17.3%`)
+  - `500`: `6` (`0.3%`)
+  - `Network Error`: `1` (`0.1%`)
+
+### Per-Cohort Breakdown (`51232437871`)
+
+| Cohort | Reqs | RPS | P50 (ms) | P90 (ms) | P95 (ms) | P99 (ms) | Max (ms) | Status Breakdown | Expected / Unexpected |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **`1_fast_buyers`** | `540` | `13.5` | `180.5` | `2003.1` | `2561.1` | `12332.6` | `13658.9` | `200: 540 (100.0%)` | `0` / `0` |
+| **`2_double_click`** | `600` | `15.0` | `207.1` | `2298.4` | `3541.9` | `13268.9` | `14091.7` | `200: 360 (60.0%)`, `409: 234 (39.0%)`, `500: 6 (1.0%)` | `214` / `26` |
+| **`3_abandon_resume_restart`** | `270` | `6.8` | `208.1` | `2065.2` | `3361.5` | `13485.9` | `13835.6` | `200: 228 (84.4%)`, `409: 41 (15.2%)`, `Network Error: 1 (0.4%)` | `41` / `1` |
+| **`4_last_seat_contention`** | `60` | `1.5` | `204.1` | `2600.3` | `2796.0` | `12162.4` | `12162.4` | `200: 5 (8.3%)`, `400: 54 (90.0%)`, `409: 1 (1.7%)` | `55` / `0` |
+| **`5_waitlist_churn`** | `198` | `5.0` | `207.9` | `1585.3` | `2563.1` | `11124.9` | `11836.2` | `200: 198 (100.0%)` | `0` / `0` |
+| **`6_post_reg_withdrawals`** | `90` | `2.3` | `260.2` | `1979.4` | `3332.6` | `14325.9` | `14325.9` | `200: 90 (100.0%)` | `0` / `0` |
+| **`7_ensemble_contention`** | `40` | `1.0` | `204.1` | `2199.3` | `2514.5` | `2782.9` | `2782.9` | `200: 5 (12.5%)`, `409: 35 (87.5%)` | `35` / `0` |
+
+### Post-Scenario DB Invariant Checks (`51232437871`)
+
+All 7 invariant queries completed in `7ms`–`15ms` (`18ms` total wall time, `[+42266ms]` to `[+42284ms]`):
+
+```json
+{
+  "duplicateActiveRegistrations": 0,
+  "strandedCreatingIntents": 0,
+  "contendedRegisteredCount": 5,
+  "waitlistFullRegisteredCount": 1,
+  "ensembleActiveMembers": 6,
+  "duplicateDoubleClickIntents": 0,
+  "withdrawnRegistrations": 56
+}
+```
+
+### `unexpectedErrors: 27` Breakdown
+
+- **`20x 409 checkout_previous_operation_pending`** in `2_double_click` — valid recovery conflict response not yet included in the script's expected-conflict regex.
+- **`6x HTTP 500 {"error":"Internal server error."}`** in Wave 6 of `2_double_click` — follow-up worth investigating; coincided with the Wave 6 spike to `16.9s` (`16977ms`) and `warn: Bun.serve() timed out a request after 10 seconds. Pass idleTimeout to configure.`.
+- **`1x ECONNRESET`** in `3_abandon_resume_restart` (`TypeError: The socket connection was closed unexpectedly`) — caused by Bun's 10s default `idleTimeout`.
