@@ -47,13 +47,17 @@ CREATE SCHEMA IF NOT EXISTS monitoring;
 REVOKE ALL ON SCHEMA monitoring FROM PUBLIC;
 GRANT USAGE ON SCHEMA monitoring TO festival_monitor;
 
+DROP FUNCTION IF EXISTS monitoring.operational_counts();
+
 CREATE OR REPLACE FUNCTION monitoring.operational_counts()
 RETURNS TABLE (
   applied_migrations integer,
   failed_shopify_webhooks integer,
   pending_shopify_webhooks integer,
   running_class_checkouts integer,
-  recovery_required_class_checkouts integer
+  recovery_required_class_checkouts integer,
+  blocked_lock_queries integer,
+  idle_in_transaction_sessions integer
 )
 LANGUAGE sql
 SECURITY DEFINER
@@ -64,7 +68,9 @@ AS $$
     (SELECT count(*)::integer FROM orgs.shopify_webhook_deliveries WHERE status = 'failed') AS failed_shopify_webhooks,
     (SELECT count(*)::integer FROM orgs.shopify_webhook_deliveries WHERE status IN ('received', 'processing')) AS pending_shopify_webhooks,
     (SELECT count(*)::integer FROM orgs.class_checkout_executions WHERE state = 'running') AS running_class_checkouts,
-    (SELECT count(*)::integer FROM orgs.class_checkout_executions WHERE state = 'recovery_required') AS recovery_required_class_checkouts;
+    (SELECT count(*)::integer FROM orgs.class_checkout_executions WHERE state = 'recovery_required') AS recovery_required_class_checkouts,
+    (SELECT count(*)::integer FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND state <> 'idle') AS blocked_lock_queries,
+    (SELECT count(*)::integer FROM pg_stat_activity WHERE state = 'idle in transaction') AS idle_in_transaction_sessions;
 $$;
 
 REVOKE ALL ON FUNCTION monitoring.operational_counts() FROM PUBLIC;
