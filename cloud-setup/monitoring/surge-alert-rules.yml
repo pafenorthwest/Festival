@@ -119,7 +119,17 @@ groups:
 
       - alert: BunIdleTimeoutDetected
         expr: |
-          sum(increase(festival_http_idle_timeouts_total[5m])) >= 1
+          (
+            sum(increase(festival_http_idle_timeouts_total[5m])) >= 1
+          )
+          or
+          (
+            sum(
+              festival_http_idle_timeouts_total
+              unless
+              (festival_http_idle_timeouts_total offset 5m)
+            ) >= 1
+          )
         for: 0m
         labels:
           severity: warning
@@ -131,7 +141,17 @@ groups:
 
       - alert: BunIdleTimeoutBurst
         expr: |
-          sum(increase(festival_http_idle_timeouts_total[5m])) >= 5
+          (
+            sum(increase(festival_http_idle_timeouts_total[5m])) >= 5
+          )
+          or
+          (
+            sum(
+              festival_http_idle_timeouts_total
+              unless
+              (festival_http_idle_timeouts_total offset 5m)
+            ) >= 5
+          )
         for: 0m
         labels:
           severity: critical

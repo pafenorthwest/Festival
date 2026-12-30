@@ -270,6 +270,65 @@ tests:
               description: "At least 5 Bun.serve() idle request timeouts were logged within 5m."
               runbook: "cloud-setup/monitoring/alerts-and-synthetics.md"
 
+  - name: BunIdleTimeoutDetected and BunIdleTimeoutBurst fire on cold-start series
+    interval: 1m
+    input_series:
+      - series: 'festival_http_idle_timeouts_total'
+        values: '_ _ 1 5 5 5 5 5 5 5'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: BunIdleTimeoutDetected
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: BunIdleTimeoutDetected
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              owner: platform-ops
+            exp_annotations:
+              summary: "Bun.serve() idle request timeout detected"
+              description: "One or more Bun.serve() idle request timeouts were logged within 5m."
+              runbook: "cloud-setup/monitoring/alerts-and-synthetics.md"
+      - eval_time: 2m
+        alertname: BunIdleTimeoutBurst
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: BunIdleTimeoutBurst
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              owner: platform-ops
+            exp_annotations:
+              summary: "Burst of Bun.serve() idle request timeouts detected"
+              description: "At least 5 Bun.serve() idle request timeouts were logged within 5m."
+              runbook: "cloud-setup/monitoring/alerts-and-synthetics.md"
+      - eval_time: 9m
+        alertname: BunIdleTimeoutDetected
+        exp_alerts: []
+      - eval_time: 9m
+        alertname: BunIdleTimeoutBurst
+        exp_alerts: []
+
+  - name: BunIdleTimeoutBurst fires immediately on cold-start series appearing with value 5
+    interval: 1m
+    input_series:
+      - series: 'festival_http_idle_timeouts_total'
+        values: '_ _ 5 5 5 5 5 5 5'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: BunIdleTimeoutBurst
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: BunIdleTimeoutBurst
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              owner: platform-ops
+            exp_annotations:
+              summary: "Burst of Bun.serve() idle request timeouts detected"
+              description: "At least 5 Bun.serve() idle request timeouts were logged within 5m."
+              runbook: "cloud-setup/monitoring/alerts-and-synthetics.md"
+
   - name: PostgresLockWaitQueriesHigh fires after 1m when > 5
     interval: 1m
     input_series:
