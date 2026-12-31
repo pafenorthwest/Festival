@@ -1,0 +1,370 @@
+rule_files:
+  - surge-alert-rules.yml
+
+evaluation_interval: 1m
+
+tests:
+  - name: Healthy baseline emits zero surge alerts
+    interval: 1m
+    input_series:
+      - series: 'festival_http_request_duration_seconds_bucket{route_group="/api/checkout",le="1.0"}'
+        values: '0+10x15'
+      - series: 'festival_http_request_duration_seconds_bucket{route_group="/api/checkout",le="2.5"}'
+        values: '0+10x15'
+      - series: 'festival_http_request_duration_seconds_bucket{route_group="/api/checkout",le="10.0"}'
+        values: '0+10x15'
+      - series: 'festival_http_request_duration_seconds_bucket{route_group="/api/checkout",le="+Inf"}'
+        values: '0+10x15'
+      - series: 'festival_http_requests_total{method="POST",route_group="/api/checkout",status_class="5xx"}'
+        values: '0x15'
+      - series: 'festival_operational_recovery_required_class_checkouts'
+        values: '0x15'
+      - series: 'node_cpu_seconds_total{instance="prod-1",cpu="0",mode="idle"}'
+        values: '0+40x15'
+      - series: 'pg_stat_database_numbackends{datname="festival_octv3_db"}'
+        values: '20x15'
+      - series: 'pg_settings_max_connections'
+        values: '200x15'
+      - series: 'node_memory_MemAvailable_bytes{instance="prod-1"}'
+        values: '1073741824x15'
+      - series: 'festival_http_idle_timeouts_total'
+        values: '0x15'
+      - series: 'festival_operational_blocked_lock_queries'
+        values: '0x15'
+      - series: 'festival_operational_idle_in_transaction_sessions'
+        values: '0x15'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: CheckoutP95LatencyWarning
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: CheckoutP95LatencyCritical
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: CheckoutHttp5xxDetected
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: RecoveryRequiredSpikeDetected
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: HostCpuHighWarning
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: HostCpuHighCritical
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: PostgresConnectionsCritical
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: HostMemoryAvailableCritical
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: BunIdleTimeoutDetected
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: BunIdleTimeoutBurst
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: PostgresLockWaitQueriesHigh
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: PostgresIdleInTransactionHigh
+        exp_alerts: []
+
+  - name: CheckoutP95LatencyWarning fires after 2m when p95 > 2.5s
+    interval: 1m
+    input_series:
+      - series: 'festival_http_request_duration_seconds_bucket{route_group="/api/checkout",le="2.5"}'
+        values: '0+5x10'
+      - series: 'festival_http_request_duration_seconds_bucket{route_group="/api/checkout",le="5.0"}'
+        values: '0+10x10'
+      - series: 'festival_http_request_duration_seconds_bucket{route_group="/api/checkout",le="+Inf"}'
+        values: '0+10x10'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: CheckoutP95LatencyWarning
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: CheckoutP95LatencyWarning
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              owner: platform-ops
+            exp_annotations:
+              summary: "Checkout API p95 latency exceeded 2.5s"
+              description: "Frontend Nginx p95 latency for route_group=/api/checkout has remained above 2.5s for 2m."
+              runbook: "cloud-setup/monitoring/alerts-and-synthetics.md"
+
+  - name: CheckoutP95LatencyCritical fires after 1m when p95 > 8.0s
+    interval: 1m
+    input_series:
+      - series: 'festival_http_request_duration_seconds_bucket{route_group="/api/checkout",le="5.0"}'
+        values: '0+5x10'
+      - series: 'festival_http_request_duration_seconds_bucket{route_group="/api/checkout",le="15.0"}'
+        values: '0+10x10'
+      - series: 'festival_http_request_duration_seconds_bucket{route_group="/api/checkout",le="+Inf"}'
+        values: '0+10x10'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: CheckoutP95LatencyCritical
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: CheckoutP95LatencyCritical
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              owner: platform-ops
+            exp_annotations:
+              summary: "Checkout API p95 latency exceeded 8.0s"
+              description: "Frontend Nginx p95 latency for route_group=/api/checkout has remained above 8.0s for 1m."
+              runbook: "cloud-setup/monitoring/alerts-and-synthetics.md"
+
+  - name: CheckoutHttp5xxDetected fires immediately on single checkout 5xx and resolves after 5m
+    interval: 1m
+    input_series:
+      - series: 'festival_http_requests_total{method="POST",route_group="/api/checkout",status_class="5xx"}'
+        values: '_ _ 1x10'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: CheckoutHttp5xxDetected
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: CheckoutHttp5xxDetected
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              owner: platform-ops
+            exp_annotations:
+              summary: "Checkout API HTTP 5xx response detected"
+              description: "One or more HTTP 5xx responses were served on route_group=/api/checkout within 5m."
+              runbook: "cloud-setup/monitoring/alerts-and-synthetics.md"
+      - eval_time: 8m
+        alertname: CheckoutHttp5xxDetected
+        exp_alerts: []
+
+  - name: RecoveryRequiredSpikeDetected fires immediately when delta > 10 in 5m
+    interval: 1m
+    input_series:
+      - series: 'festival_operational_recovery_required_class_checkouts'
+        values: '0 0 12 12 12'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: RecoveryRequiredSpikeDetected
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: RecoveryRequiredSpikeDetected
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              owner: platform-ops
+            exp_annotations:
+              summary: "Spike in recovery-required class checkouts detected"
+              description: "festival_operational_recovery_required_class_checkouts increased by more than 10 within 5m."
+              runbook: "cloud-setup/monitoring/alerts-and-synthetics.md"
+
+  - name: HostCpuHighWarning and HostCpuHighCritical fire at >80% and >90%
+    interval: 1m
+    input_series:
+      - series: 'node_cpu_seconds_total{instance="prod-1",cpu="0",mode="idle"}'
+        values: '0+3x10'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: HostCpuHighWarning
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: HostCpuHighWarning
+        exp_alerts:
+          - exp_labels:
+              instance: prod-1
+              severity: warning
+              owner: platform-ops
+            exp_annotations:
+              summary: "Host CPU utilization exceeded 80%"
+              description: "Host CPU utilization has remained above 80% for 2m."
+              runbook: "cloud-setup/monitoring/alerts-and-synthetics.md"
+      - eval_time: 2m
+        alertname: HostCpuHighCritical
+        exp_alerts:
+          - exp_labels:
+              instance: prod-1
+              severity: critical
+              owner: platform-ops
+            exp_annotations:
+              summary: "Host CPU utilization exceeded 90%"
+              description: "Host CPU utilization has remained above 90% for 1m."
+              runbook: "cloud-setup/monitoring/alerts-and-synthetics.md"
+
+  - name: PostgresConnectionsCritical fires after 1m when >90% of max_connections
+    interval: 1m
+    input_series:
+      - series: 'pg_stat_database_numbackends{datname="festival_octv3_db"}'
+        values: '185x5'
+      - series: 'pg_settings_max_connections'
+        values: '200x5'
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: PostgresConnectionsCritical
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: PostgresConnectionsCritical
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              owner: platform-ops
+            exp_annotations:
+              summary: "PostgreSQL connections exceeded 90% of max_connections"
+              description: "Active PostgreSQL backends have exceeded 90% of pg_settings_max_connections for 1m."
+              runbook: "cloud-setup/monitoring/alerts-and-synthetics.md"
+
+  - name: HostMemoryAvailableCritical fires after 1m when < 256 MiB
+    interval: 1m
+    input_series:
+      - series: 'node_memory_MemAvailable_bytes{instance="prod-1"}'
+        values: '200000000x5'
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: HostMemoryAvailableCritical
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: HostMemoryAvailableCritical
+        exp_alerts:
+          - exp_labels:
+              instance: prod-1
+              severity: critical
+              owner: platform-ops
+            exp_annotations:
+              summary: "Host available memory dropped below 256 MiB"
+              description: "node_memory_MemAvailable_bytes has remained below 256 MiB for 1m."
+              runbook: "cloud-setup/monitoring/alerts-and-synthetics.md"
+
+  - name: BunIdleTimeoutDetected and BunIdleTimeoutBurst fire at >=1 and >=5 in 5m
+    interval: 1m
+    input_series:
+      - series: 'festival_http_idle_timeouts_total'
+        values: '0 0 1 5 5 5'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: BunIdleTimeoutDetected
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: BunIdleTimeoutDetected
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              owner: platform-ops
+            exp_annotations:
+              summary: "Bun.serve() idle request timeout detected"
+              description: "One or more Bun.serve() idle request timeouts were logged within 5m."
+              runbook: "cloud-setup/monitoring/alerts-and-synthetics.md"
+      - eval_time: 2m
+        alertname: BunIdleTimeoutBurst
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: BunIdleTimeoutBurst
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              owner: platform-ops
+            exp_annotations:
+              summary: "Burst of Bun.serve() idle request timeouts detected"
+              description: "At least 5 Bun.serve() idle request timeouts were logged within 5m."
+              runbook: "cloud-setup/monitoring/alerts-and-synthetics.md"
+
+  - name: BunIdleTimeoutDetected and BunIdleTimeoutBurst fire on cold-start series
+    interval: 1m
+    input_series:
+      - series: 'festival_http_idle_timeouts_total'
+        values: '_ _ 1 5 5 5 5 5 5 5'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: BunIdleTimeoutDetected
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: BunIdleTimeoutDetected
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              owner: platform-ops
+            exp_annotations:
+              summary: "Bun.serve() idle request timeout detected"
+              description: "One or more Bun.serve() idle request timeouts were logged within 5m."
+              runbook: "cloud-setup/monitoring/alerts-and-synthetics.md"
+      - eval_time: 2m
+        alertname: BunIdleTimeoutBurst
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: BunIdleTimeoutBurst
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              owner: platform-ops
+            exp_annotations:
+              summary: "Burst of Bun.serve() idle request timeouts detected"
+              description: "At least 5 Bun.serve() idle request timeouts were logged within 5m."
+              runbook: "cloud-setup/monitoring/alerts-and-synthetics.md"
+      - eval_time: 9m
+        alertname: BunIdleTimeoutDetected
+        exp_alerts: []
+      - eval_time: 9m
+        alertname: BunIdleTimeoutBurst
+        exp_alerts: []
+
+  - name: BunIdleTimeoutBurst fires immediately on cold-start series appearing with value 5
+    interval: 1m
+    input_series:
+      - series: 'festival_http_idle_timeouts_total'
+        values: '_ _ 5 5 5 5 5 5 5'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: BunIdleTimeoutBurst
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: BunIdleTimeoutBurst
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              owner: platform-ops
+            exp_annotations:
+              summary: "Burst of Bun.serve() idle request timeouts detected"
+              description: "At least 5 Bun.serve() idle request timeouts were logged within 5m."
+              runbook: "cloud-setup/monitoring/alerts-and-synthetics.md"
+
+  - name: PostgresLockWaitQueriesHigh fires after 1m when > 5
+    interval: 1m
+    input_series:
+      - series: 'festival_operational_blocked_lock_queries'
+        values: '0 6 6 6'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: PostgresLockWaitQueriesHigh
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: PostgresLockWaitQueriesHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              owner: platform-ops
+            exp_annotations:
+              summary: "PostgreSQL lock-waiting queries exceeded 5"
+              description: "More than 5 non-idle PostgreSQL sessions have been waiting on locks for 1m."
+              runbook: "cloud-setup/monitoring/alerts-and-synthetics.md"
+
+  - name: PostgresIdleInTransactionHigh fires after 1m when > 5
+    interval: 1m
+    input_series:
+      - series: 'festival_operational_idle_in_transaction_sessions'
+        values: '0 6 6 6'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: PostgresIdleInTransactionHigh
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: PostgresIdleInTransactionHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              owner: platform-ops
+            exp_annotations:
+              summary: "PostgreSQL idle-in-transaction sessions exceeded 5"
+              description: "More than 5 PostgreSQL sessions have remained idle in transaction for 1m."
+              runbook: "cloud-setup/monitoring/alerts-and-synthetics.md"

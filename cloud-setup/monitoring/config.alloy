@@ -103,7 +103,7 @@ loki.process "nginx_metrics" {
       prefix            = "festival_"
       description       = "HTTP request latency in seconds from frontend Nginx"
       source            = "request_time"
-      buckets           = [0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 1.5, 2.5, 5.0, 10.0]
+      buckets           = [0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 1.5, 2.5, 5.0, 10.0, 15.0, 30.0]
       max_idle_duration = "24h"
     }
   }
@@ -181,7 +181,7 @@ loki.source.docker "backend_dns_failover" {
   host          = "tcp://docker-socket-proxy:2375"
   targets       = discovery.relabel.backend_container.output
   relabel_rules = discovery.relabel.backend_stderr.rules
-  forward_to    = [loki.process.backend_dns_failover_metrics.receiver, loki.process.backend_dns_lease_exhausted_metrics.receiver]
+  forward_to    = [loki.process.backend_dns_failover_metrics.receiver, loki.process.backend_dns_lease_exhausted_metrics.receiver, loki.process.backend_http_idle_timeout_metrics.receiver]
 }
 
 loki.process "backend_dns_failover_metrics" {
@@ -289,6 +289,46 @@ loki.process "backend_dns_lease_exhausted_metrics" {
       prefix            = "festival_"
       description       = "Total upstream DNS-address lease exhaustion events in CustomerAccountTransport"
       source            = "policy"
+      action            = "inc"
+      max_idle_duration = "24h"
+    }
+  }
+
+  // Zero log lines leave the host.
+  forward_to = []
+}
+
+loki.process "backend_http_idle_timeout_metrics" {
+  stage.regex {
+    expression = "(?P<idle_timeout>Bun\\.serve\\(\\) timed out a request)"
+  }
+
+  stage.template {
+    source   = "event"
+    template = "{{ if .idle_timeout }}bun_idle_timeout{{ else }}none{{ end }}"
+  }
+
+  stage.labels {
+    values = {
+      event = "",
+    }
+  }
+
+  stage.match {
+    selector = "{event!=\"bun_idle_timeout\"}"
+    action   = "drop"
+  }
+
+  stage.label_drop {
+    values = ["event"]
+  }
+
+  stage.metrics {
+    metric.counter {
+      name              = "http_idle_timeouts_total"
+      prefix            = "festival_"
+      description       = "Total Bun.serve() HTTP idle request timeouts logged by backend stderr"
+      source            = "idle_timeout"
       action            = "inc"
       max_idle_duration = "24h"
     }
