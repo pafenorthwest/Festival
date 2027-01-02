@@ -8,6 +8,8 @@ import {
 	PERFORMER_TRANSITION_SECONDS,
 	resolveGenerationClassDateWindow,
 	resolveSchedulingClassDateWindow,
+	type SchedulingCapacityCatalogClass,
+	type SchedulingCapacityClassRule,
 	type SchedulingCapacityIssue,
 	type SchedulingCapacityResponse,
 } from "@festival/common";
@@ -346,101 +348,121 @@ function EffectiveClassRules(props: { data: SchedulingCapacityResponse }) {
 						</thead>
 						<tbody>
 							<For each={rows()}>
-								{({ catalogClass, rule }) => (
-									<tr>
-										<th scope="row">
-											{rule?.code ?? "Code missing"}
-											<small>{catalogClass.displayName}</small>
-										</th>
-										<td>{catalogClass.performanceMinutes ?? "—"}</td>
-										<td>
-											{rule?.playingMinutes ?? "—"}
-											<Show
-												when={
-													rule &&
-													catalogClass.performanceMinutes !== undefined &&
-													catalogClass.performanceMinutes !==
-														rule.playingMinutes
-												}
-											>
-												<small>Differs from published value</small>
-											</Show>
-										</td>
-										<td>{rule?.oralMinutes ?? "—"}</td>
-										<td>
-											{rule
-												? `${effectiveSchedulingSectionLimits(rule).min}–${effectiveSchedulingSectionLimits(rule).max}`
-												: "—"}
-										</td>
-										<td>
-											{rule
-												? rule.sectionLimits
-													? "Override"
-													: "Default"
-												: "—"}
-										</td>
-										<td>
-											<Show
-												when={rule && effectiveSchedulingPlacementGroup(rule)}
-												fallback="—"
-											>
-												{(group) => (
-													<>
-														{group().maxSectionsPerPlacementGroup === null
-															? "All sections"
-															: `Up to ${group().maxSectionsPerPlacementGroup} sections`}
-														<Show when={group().allowTueWedSplit}>
-															<small>Tuesday/Wednesday split allowed</small>
-														</Show>
-													</>
-												)}
-											</Show>
-										</td>
-										<td>
-											<Show when={rule} fallback="—">
-												{(configured) => {
-													const generation = resolveGenerationClassDateWindow(
-														configured(),
-														props.data.review.wednesdayDeadlineDate,
-													);
-													const capacity = resolveSchedulingClassDateWindow(
-														configured(),
-														props.data.review.wednesdayDeadlineDate,
-													);
-													return (
-														<>
-															{describeFinishDates(
-																generation.earliestFinishDate,
-																generation.latestFinishDate,
-															) || "Unrestricted"}
-															<Show when={generation.missingWednesday}>
-																<small>Wednesday deadline required</small>
-															</Show>
-															<Show when={generation.inverted}>
-																<small>Empty generation date range</small>
-															</Show>
-															<Show
-																when={
-																	isWednesdayDeadlineCode(configured().code) &&
-																	generation.latestFinishDate !==
-																		capacity.latestFinishDate
-																}
-															>
-																<small>
-																	Generation applies Wednesday limit
-																</small>
-															</Show>
-														</>
-													);
-												}}
-											</Show>
-										</td>
-									</tr>
+								{(row) => (
+									<EffectiveClassRuleRow
+										{...row}
+										wednesdayDeadlineDate={
+											props.data.review.wednesdayDeadlineDate
+										}
+									/>
 								)}
 							</For>
 						</tbody>
 					</table>
 				</div>
+			</Show>
+		</>
+	);
+}
+
+function EffectiveClassRuleRow(props: {
+	catalogClass: SchedulingCapacityCatalogClass;
+	rule?: SchedulingCapacityClassRule;
+	wednesdayDeadlineDate: string | null;
+}) {
+	const limits = createMemo(() =>
+		props.rule ? effectiveSchedulingSectionLimits(props.rule) : undefined,
+	);
+	return (
+		<tr>
+			<th scope="row">
+				{props.rule?.code ?? "Code missing"}
+				<small>{props.catalogClass.displayName}</small>
+			</th>
+			<td>{props.catalogClass.performanceMinutes ?? "—"}</td>
+			<td>
+				{props.rule?.playingMinutes ?? "—"}
+				<Show
+					when={
+						props.rule &&
+						props.catalogClass.performanceMinutes !== undefined &&
+						props.catalogClass.performanceMinutes !== props.rule.playingMinutes
+					}
+				>
+					<small>Differs from published value</small>
+				</Show>
+			</td>
+			<td>{props.rule?.oralMinutes ?? "—"}</td>
+			<td>
+				<Show when={limits()} fallback="—">
+					{(sectionLimits) => `${sectionLimits().min}–${sectionLimits().max}`}
+				</Show>
+			</td>
+			<td>
+				<Show when={limits()} fallback="—">
+					{(sectionLimits) =>
+						sectionLimits().source === "override" ? "Override" : "Default"
+					}
+				</Show>
+			</td>
+			<td>
+				<Show
+					when={props.rule && effectiveSchedulingPlacementGroup(props.rule)}
+					fallback="—"
+				>
+					{(group) => (
+						<>
+							{group().maxSectionsPerPlacementGroup === null
+								? "All sections"
+								: `Up to ${group().maxSectionsPerPlacementGroup} sections`}
+							<Show when={group().allowTueWedSplit}>
+								<small>Tuesday/Wednesday split allowed</small>
+							</Show>
+						</>
+					)}
+				</Show>
+			</td>
+			<td>
+				<Show when={props.rule} fallback="—">
+					{(rule) => (
+						<GenerationClassFinishDates
+							rule={rule()}
+							wednesdayDeadlineDate={props.wednesdayDeadlineDate}
+						/>
+					)}
+				</Show>
+			</td>
+		</tr>
+	);
+}
+
+function GenerationClassFinishDates(props: {
+	rule: SchedulingCapacityClassRule;
+	wednesdayDeadlineDate: string | null;
+}) {
+	const generation = () =>
+		resolveGenerationClassDateWindow(props.rule, props.wednesdayDeadlineDate);
+	const capacity = () =>
+		resolveSchedulingClassDateWindow(props.rule, props.wednesdayDeadlineDate);
+	return (
+		<>
+			{describeFinishDates(
+				generation().earliestFinishDate,
+				generation().latestFinishDate,
+			) || "Unrestricted"}
+			<Show when={generation().missingWednesday}>
+				<small>Wednesday deadline required</small>
+			</Show>
+			<Show when={generation().inverted}>
+				<small>Empty generation date range</small>
+			</Show>
+			<Show
+				when={
+					isWednesdayDeadlineCode(props.rule.code) &&
+					generation().latestFinishDate !== capacity().latestFinishDate
+				}
+			>
+				<small>Generation applies Wednesday limit</small>
 			</Show>
 		</>
 	);

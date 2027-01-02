@@ -293,7 +293,7 @@ describe("registration workspace actions", () => {
 				),
 			).toBe(true);
 			const row = allEls(mounted.root).find(
-				(el) => el.tag === "article" && textOf(el).includes("Junior Solo"),
+				(el) => el.props.role === "row" && textOf(el).includes("Junior Solo"),
 			);
 			if (!row) throw new Error("Expected the Junior Solo class row.");
 			expect(textOf(row)).toContain("In cart");
@@ -343,7 +343,7 @@ describe("registration workspace actions", () => {
 			await flush();
 			expect(mounted.boundaryErrors).toEqual([]);
 			const row = allEls(mounted.root).find(
-				(el) => el.tag === "article" && textOf(el).includes("Junior Solo"),
+				(el) => el.props.role === "row" && textOf(el).includes("Junior Solo"),
 			);
 			if (!row) throw new Error("Expected the Junior Solo class row.");
 			expect(textOf(row)).toContain("Waitlist confirmed");
@@ -1107,10 +1107,7 @@ describe("Issue #505: registration draft preservation", () => {
 
 		const findClassRow = (className: string) =>
 			allEls(mounted.root).find(
-				(el) =>
-					el.tag === "article" &&
-					String(el.props.class ?? "").includes("parent-list-row") &&
-					textOf(el).includes(className),
+				(el) => el.props.role === "row" && textOf(el).includes(className),
 			);
 
 		try {

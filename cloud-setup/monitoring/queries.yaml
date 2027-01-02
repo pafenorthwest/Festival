@@ -5,7 +5,9 @@ festival_operational:
       failed_shopify_webhooks,
       pending_shopify_webhooks,
       running_class_checkouts,
-      recovery_required_class_checkouts
+      recovery_required_class_checkouts,
+      blocked_lock_queries,
+      idle_in_transaction_sessions
     FROM monitoring.operational_counts();
   master: true
   metrics:
@@ -24,6 +26,12 @@ festival_operational:
     - recovery_required_class_checkouts:
         usage: "GAUGE"
         description: "Count of recovery_required rows in orgs.class_checkout_executions"
+    - blocked_lock_queries:
+        usage: "GAUGE"
+        description: "Count of active non-idle sessions waiting on a lock in pg_stat_activity"
+    - idle_in_transaction_sessions:
+        usage: "GAUGE"
+        description: "Count of sessions in idle in transaction state in pg_stat_activity"
 
 festival_security:
   query: |

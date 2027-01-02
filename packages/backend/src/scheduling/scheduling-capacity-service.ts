@@ -5,6 +5,7 @@ import {
 	type SchedulingCapacityConfig,
 	type SchedulingCapacityHours,
 	type SchedulingCapacityInput,
+	type SchedulingCapacityInterval,
 	type SchedulingCapacityResponse,
 	schedulingAdjudicatorWindowIssues,
 	schedulingCapacityDateIssues,
@@ -23,7 +24,7 @@ type CapacityResources = Omit<SchedulingCapacityInput, "config">;
 type CapacityProposal = Omit<SaveSchedulingCapacityConfig, "actorUid">;
 export type SchedulingCapacityRegistrationReader = Pick<
 	ClassRegistrationService,
-	"listSchedulingEligibleRegistrations"
+	"countRegisteredByClass"
 >;
 
 function getConfigScope({ schedule, classes }: CapacityResources) {
@@ -81,14 +82,24 @@ function validateConfig(
 	}
 }
 
+function intervalKey({ startTime, endTime }: SchedulingCapacityInterval) {
+	return [startTime, endTime];
+}
+
 function hoursKey(hours: SchedulingCapacityHours): string {
+	const windows = hours.reservationWindows;
 	return JSON.stringify([
 		hours.startTime,
 		hours.endTime,
 		hours.dayType,
-		hours.lunch ? [hours.lunch.startTime, hours.lunch.endTime] : null,
-		hours.breaks.map(({ startTime, endTime }) => [startTime, endTime]).sort(),
-		hours.reservationWindows,
+		hours.lunch ? intervalKey(hours.lunch) : null,
+		hours.breaks.map(intervalKey).sort(),
+		windows
+			? [
+					windows.lunch && intervalKey(windows.lunch),
+					windows.breaks.map(intervalKey),
+				]
+			: null,
 	]);
 }
 
@@ -123,8 +134,8 @@ function validateChangedHours(
 			changedOverride ||
 			!old ||
 			Boolean(old.useDefaultHours) !== Boolean(row.useDefaultHours) ||
-			JSON.stringify(old.blockedIntervals) !==
-				JSON.stringify(row.blockedIntervals);
+			JSON.stringify(old.blockedIntervals.map(intervalKey).sort()) !==
+				JSON.stringify(row.blockedIntervals.map(intervalKey).sort());
 		if (!changedRoomDay) continue;
 		const issue = changedOverride ? schedulingCapacityHoursIssue(row) : null;
 		const effectiveHours = row.useDefaultHours ? config.defaultHours : row;
@@ -252,17 +263,13 @@ export class SchedulingCapacityService {
 	private async loadResources(
 		festival: FestivalRecord,
 	): Promise<CapacityResources> {
-		const [{ schedule, classes }, registrations] = await Promise.all([
+		const [{ schedule, classes }, confirmedCounts] = await Promise.all([
 			this.dailyRooms.getScheduleWithCatalog(festival, true),
-			this.registrations.listSchedulingEligibleRegistrations(
+			this.registrations.countRegisteredByClass(
 				festival.organizationId,
 				festival.id,
 			),
 		]);
-		const counts = new Map<string, number>();
-		for (const { festivalClassId } of registrations) {
-			counts.set(festivalClassId, (counts.get(festivalClassId) ?? 0) + 1);
-		}
-		return { schedule, classes, confirmedCounts: Object.fromEntries(counts) };
+		return { schedule, classes, confirmedCounts };
 	}
 }

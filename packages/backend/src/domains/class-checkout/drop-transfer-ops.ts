@@ -73,6 +73,28 @@ export async function getEntitlementOp(
 	return entitlements.getClassEntitlement(organizationId, classEntitlementId);
 }
 
+const CAS_CONFLICT =
+	"Registration state changed concurrently; update rejected.";
+
+async function casUpdateOrNull(
+	entitlements: CheckoutCommerceReadPort,
+	organizationId: string,
+	entitlementId: string,
+	patch: {
+		status: ClassEntitlement["status"];
+		festivalClassId?: string;
+		expectedStatus: ClassEntitlement["status"] | ClassEntitlement["status"][];
+	},
+): Promise<ClassEntitlement | null> {
+	if (!entitlements.updateClassEntitlement) return null;
+	return entitlements.updateClassEntitlement(
+		organizationId,
+		entitlementId,
+		patch,
+		patch.expectedStatus,
+	);
+}
+
 export async function updateEntitlementStatusOrThrow(
 	entitlements: CheckoutCommerceReadPort,
 	params: {
@@ -82,65 +104,46 @@ export async function updateEntitlementStatusOrThrow(
 		expectedStatus: ClassEntitlement["status"] | ClassEntitlement["status"][];
 	},
 ): Promise<ClassEntitlement> {
-	const updated = entitlements.updateClassEntitlement
-		? await entitlements.updateClassEntitlement(
-				params.organizationId,
-				params.entitlementId,
-				{ status: params.status, expectedStatus: params.expectedStatus },
-				params.expectedStatus,
-			)
-		: null;
-	if (!updated) {
-		throw new AppError(
-			"Registration state changed concurrently; update rejected.",
-			409,
-		);
-	}
+	const updated = await casUpdateOrNull(
+		entitlements,
+		params.organizationId,
+		params.entitlementId,
+		{ status: params.status, expectedStatus: params.expectedStatus },
+	);
+	if (!updated) throw new AppError(CAS_CONFLICT, 409);
 	return updated;
 }
 
-async function updateEntitlementTransferOrThrow(
-	entitlements: CheckoutCommerceReadPort,
-	params: {
-		organizationId: string;
-		entitlementId: string;
-		targetFestivalClassId: string;
-		status: ClassEntitlement["status"];
-	},
-): Promise<ClassEntitlement> {
-	const updated = entitlements.updateClassEntitlement
-		? await entitlements.updateClassEntitlement(
-				params.organizationId,
-				params.entitlementId,
-				{
-					festivalClassId: params.targetFestivalClassId,
-					status: params.status,
-					expectedStatus: ["confirmed", "waitlisted"],
-				},
-				["confirmed", "waitlisted"],
-			)
-		: null;
-	if (!updated) {
-		throw new AppError(
-			"Registration state changed concurrently; transfer rejected.",
-			409,
-		);
-	}
-	return updated;
+async function resolveSourceCapacity(
+	ctx: DropTransferOpsContext,
+	existing: ClassEntitlement,
+): Promise<number | null> {
+	if (existing.status !== "confirmed") return null;
+	return resolveClassCapacity(
+		ctx.capacityResolver,
+		existing.organizationId,
+		existing.festivalId,
+		existing.festivalClassId,
+	);
 }
 
 async function executePromotionTxOp(
 	txCtx: DropTransferOpsContext,
 	existing: ClassEntitlement,
 	input: PromotionActionInput,
-): Promise<WaitlistPromotionResult> {
+	options?: { throwOnCasMiss?: boolean },
+): Promise<WaitlistPromotionResult | null> {
 	const previousState = entitlementStateSnapshot(existing);
-	const updated = await updateEntitlementStatusOrThrow(txCtx.entitlements, {
-		organizationId: input.organizationId,
-		entitlementId: existing.id,
-		status: "confirmed",
-		expectedStatus: "waitlisted",
-	});
+	const updated = await casUpdateOrNull(
+		txCtx.entitlements,
+		input.organizationId,
+		existing.id,
+		{ status: "confirmed", expectedStatus: "waitlisted" },
+	);
+	if (!updated) {
+		if (options?.throwOnCasMiss === false) return null;
+		throw new AppError(CAS_CONFLICT, 409);
+	}
 	const changeLog = await txCtx.changeRepo.createChangeLog({
 		organizationId: input.organizationId,
 		festivalId: existing.festivalId,
@@ -172,8 +175,18 @@ export async function executePromotionOp(
 	existing: ClassEntitlement,
 	input: PromotionActionInput,
 ): Promise<WaitlistPromotionResult> {
-	return runDropTransferTransaction(ctx, (txDeps) =>
-		executePromotionTxOp({ ...ctx, ...txDeps }, existing, input),
+	return runDropTransferTransaction(
+		ctx,
+		async (txDeps) => {
+			const result = await executePromotionTxOp(
+				{ ...ctx, ...txDeps },
+				existing,
+				input,
+			);
+			if (!result) throw new AppError(CAS_CONFLICT, 409);
+			return result;
+		},
+		{ organizationId: input.organizationId, entitlementIds: [existing.id] },
 	);
 }
 
@@ -195,17 +208,31 @@ async function promoteTopWaitlistedTxOp(
 		festivalClassId: input.festivalClassId,
 		status: "waitlisted",
 	});
-	const top = waitlisted.sort(
+	const sorted = waitlisted.sort(
 		(a, b) =>
 			a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id),
-	)[0];
-	if (!top) return null;
-	return executePromotionTxOp(txCtx, top, {
-		organizationId: input.organizationId,
-		actorUid: input.actorUid,
-		actorRole: input.actorRole ?? "system",
-		reason: input.reason ?? "Waitlist promotion on drop/transfer",
-	});
+	);
+	if (sorted.length === 0) return null;
+	for (const candidate of sorted) {
+		const promoted = await executePromotionTxOp(
+			txCtx,
+			candidate,
+			{
+				organizationId: input.organizationId,
+				actorUid: input.actorUid,
+				actorRole: input.actorRole ?? "system",
+				reason: input.reason ?? "Waitlist promotion on drop/transfer",
+			},
+			{ throwOnCasMiss: false },
+		);
+		if (promoted) return promoted;
+	}
+	return {
+		classEntitlementId: "",
+		festivalClassId: input.festivalClassId,
+		promoted: false,
+		message: "No eligible waitlisted registrations could be promoted.",
+	};
 }
 
 export async function promoteTopWaitlistedUnlockedOp(
@@ -306,46 +333,62 @@ async function runDropTxBody(
 	return { updated, changeLog, promotedWaitlistEntitlements, preparedRefund };
 }
 
+export type CommittedDropResult = {
+	result: DropRegistrationResult;
+	pendingDispatch: Parameters<typeof finalizePendingDropRefund>[1] | null;
+};
+
+export async function commitDropOp(
+	ctx: DropTransferOpsContext,
+	existing: ClassEntitlement,
+	input: DropRegistrationInput,
+): Promise<CommittedDropResult> {
+	const shouldRefund = Boolean(input.issueRefund ?? input.requestRefund);
+	if (shouldRefund) {
+		resolveDropRefundAmountCents(existing, input.refundAmountCents);
+	}
+	const sourceCapacity = await resolveSourceCapacity(ctx, existing);
+	const txResult = await runDropTransferTransaction(
+		ctx,
+		(txDeps) =>
+			runDropTxBody(
+				{ ...ctx, ...txDeps },
+				{ existing, input, shouldRefund, sourceCapacity },
+			),
+		{ organizationId: existing.organizationId, entitlementIds: [existing.id] },
+	);
+	return {
+		result: {
+			success: true,
+			classEntitlementId: existing.id,
+			classEntitlement: txResult.updated,
+			changeLog: txResult.changeLog,
+			refundEvent: txResult.preparedRefund?.refundEvent ?? null,
+			promotedWaitlistEntitlements: txResult.promotedWaitlistEntitlements,
+		},
+		pendingDispatch: txResult.preparedRefund?.pendingDispatch ?? null,
+	};
+}
+
+export async function finalizeCommittedDropRefundOp(
+	ctx: DropTransferOpsContext,
+	committed: CommittedDropResult,
+): Promise<DropRegistrationResult> {
+	if (!committed.pendingDispatch) return committed.result;
+	const refundEvent = await finalizePendingDropRefund(
+		ctx.changeRepo,
+		committed.pendingDispatch,
+	);
+	return { ...committed.result, refundEvent };
+}
+
 export async function executeDropOp(
 	ctx: DropTransferOpsContext,
 	existing: ClassEntitlement,
 	input: DropRegistrationInput,
 ): Promise<DropRegistrationResult> {
-	const shouldRefund = Boolean(input.issueRefund ?? input.requestRefund);
-	if (shouldRefund) {
-		resolveDropRefundAmountCents(existing, input.refundAmountCents);
-	}
-	const sourceCapacity =
-		existing.status === "confirmed"
-			? await resolveClassCapacity(
-					ctx.capacityResolver,
-					existing.organizationId,
-					existing.festivalId,
-					existing.festivalClassId,
-				)
-			: null;
-	const txResult = await runDropTransferTransaction(ctx, (txDeps) =>
-		runDropTxBody(
-			{ ...ctx, ...txDeps },
-			{ existing, input, shouldRefund, sourceCapacity },
-		),
-	);
-	const refundEvent = txResult.preparedRefund
-		? txResult.preparedRefund.pendingDispatch
-			? await finalizePendingDropRefund(
-					ctx.changeRepo,
-					txResult.preparedRefund.pendingDispatch,
-				)
-			: txResult.preparedRefund.refundEvent
-		: null;
-	return {
-		success: true,
-		classEntitlementId: existing.id,
-		classEntitlement: txResult.updated,
-		changeLog: txResult.changeLog,
-		refundEvent,
-		promotedWaitlistEntitlements: txResult.promotedWaitlistEntitlements,
-	};
+	const committed = await commitDropOp(ctx, existing, input);
+	return finalizeCommittedDropRefundOp(ctx, committed);
 }
 
 async function runTransferTxBody(
@@ -368,12 +411,22 @@ async function runTransferTxBody(
 	const nextStatus: ClassEntitlement["status"] =
 		targetConfirmed.length < targetCapacity ? "confirmed" : "waitlisted";
 	const previousState = entitlementStateSnapshot(existing);
-	const updated = await updateEntitlementTransferOrThrow(txCtx.entitlements, {
-		organizationId: orgId,
-		entitlementId: existing.id,
-		targetFestivalClassId: input.targetFestivalClassId,
-		status: nextStatus,
-	});
+	const updated = await casUpdateOrNull(
+		txCtx.entitlements,
+		orgId,
+		existing.id,
+		{
+			festivalClassId: input.targetFestivalClassId,
+			status: nextStatus,
+			expectedStatus: ["confirmed", "waitlisted"],
+		},
+	);
+	if (!updated) {
+		throw new AppError(
+			"Registration state changed concurrently; transfer rejected.",
+			409,
+		);
+	}
 	const changeLog = await txCtx.changeRepo.createChangeLog({
 		organizationId: orgId,
 		festivalId: existing.festivalId,
@@ -418,20 +471,15 @@ export async function executeTransferOp(
 	},
 ): Promise<TransferRegistrationResult> {
 	const { existing, input, targetCapacity } = params;
-	const sourceCapacity =
-		existing.status === "confirmed"
-			? await resolveClassCapacity(
-					ctx.capacityResolver,
-					existing.organizationId,
-					existing.festivalId,
-					existing.festivalClassId,
-				)
-			: null;
-	const txResult = await runDropTransferTransaction(ctx, (txDeps) =>
-		runTransferTxBody(
-			{ ...ctx, ...txDeps },
-			{ existing, input, targetCapacity, sourceCapacity },
-		),
+	const sourceCapacity = await resolveSourceCapacity(ctx, existing);
+	const txResult = await runDropTransferTransaction(
+		ctx,
+		(txDeps) =>
+			runTransferTxBody(
+				{ ...ctx, ...txDeps },
+				{ existing, input, targetCapacity, sourceCapacity },
+			),
+		{ organizationId: existing.organizationId, entitlementIds: [existing.id] },
 	);
 	return {
 		success: true,

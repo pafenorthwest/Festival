@@ -60,6 +60,10 @@ export class PostgresMembershipCommerceRepository
 		await this.ensureReady();
 	}
 
+	getTransactionSchema(): string {
+		return this.schema;
+	}
+
 	withTransaction(tx: Pick<typeof sql, "unsafe">) {
 		return this.classEntitlements.withTransaction(tx);
 	}

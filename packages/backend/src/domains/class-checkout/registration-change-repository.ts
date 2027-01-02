@@ -86,6 +86,7 @@ export function normalizeUpdateRefundEventInput(
 export interface RegistrationChangeRepository {
 	ensureReady?(): Promise<void>;
 	prepareTransaction?(): Promise<void>;
+	getTransactionSchema?(): string;
 	withTransaction?(tx: SqlRunner): RegistrationChangeRepository;
 	createTransactionSnapshot?(): () => void;
 	createChangeLog(
@@ -212,6 +213,10 @@ export class PostgresRegistrationChangeRepository
 
 	async prepareTransaction(): Promise<void> {
 		await this.ensureReady();
+	}
+
+	getTransactionSchema(): string {
+		return this.schema;
 	}
 
 	withTransaction(tx: SqlRunner): PostgresRegistrationChangeRepository {

@@ -5,11 +5,13 @@ import type {
 	SchedulingCapacityConfig,
 	SchedulingCapacityResponse,
 } from "@festival/common";
+import { sql } from "bun";
 import { createApp } from "../src/app.js";
 import type { AuthVerifier } from "../src/auth/types.js";
 import {
 	ClassRegistrationService,
 	InMemoryClassRegistrationRepository,
+	PostgresClassRegistrationRepository,
 } from "../src/domains/class-registration/index.js";
 import { InMemoryOrganizationRepository } from "../src/repo/in-memory-organization-repository.js";
 import type { OrganizationRepository } from "../src/repo/organization-repository.js";
@@ -239,7 +241,7 @@ it("persists festival defaults while preserving room-day overrides and validatin
 		new InMemoryRoomRepository(),
 	);
 	const request = requests(undefined, {
-		registrations: { listSchedulingEligibleRegistrations: async () => [] },
+		registrations: { countRegisteredByClass: async () => ({}) },
 	});
 	const judge = (await (
 		await request("/adjudicators", "POST", {
@@ -379,7 +381,7 @@ it("keeps historical invalid hours editable without blocking other room-days", a
 	const configRepository = new InMemorySchedulingCapacityConfigRepository();
 	const request = requests(undefined, {
 		configRepository,
-		registrations: { listSchedulingEligibleRegistrations: async () => [] },
+		registrations: { countRegisteredByClass: async () => ({}) },
 	});
 	const hours = {
 		startTime: "09:00",
@@ -428,7 +430,7 @@ it("previews proposed scheduling dates and section limits without changing the s
 		new InMemoryRoomRepository(),
 	);
 	const request = requests(undefined, {
-		registrations: { listSchedulingEligibleRegistrations: async () => [] },
+		registrations: { countRegisteredByClass: async () => ({}) },
 	});
 	const dates = ["2027-03-31", "2027-04-01", "2027-04-02"];
 	const judge = (await (
@@ -524,7 +526,7 @@ it("validates scheduling date scope, Wednesday and section limits for previews a
 		new InMemoryRoomRepository(),
 	);
 	const request = requests(undefined, {
-		registrations: { listSchedulingEligibleRegistrations: async () => [] },
+		registrations: { countRegisteredByClass: async () => ({}) },
 	});
 	const config: SchedulingCapacityConfig = { classRules: [], roomDays: [] };
 	const rule = {
@@ -544,7 +546,15 @@ it("validates scheduling date scope, Wednesday and section limits for previews a
 		},
 		{
 			...config,
+			festivalDates: { startDate: "2027-03-31", endDate: "2027-04-03" },
+		},
+		{
+			...config,
 			festivalDates: { startDate: "2027-04-02", endDate: "2027-04-01" },
+		},
+		{
+			...config,
+			festivalDates: { startDate: "2027-02-30", endDate: "2027-04-01" },
 		},
 		{ ...config, wednesdayDeadline: "2027-04-01" },
 		{ ...config, wednesdayDeadline: "2027-03-24" },
@@ -561,8 +571,14 @@ it("validates scheduling date scope, Wednesday and section limits for previews a
 		},
 		...[
 			{ min: 0, max: 2 },
+			{ min: -1, max: 2 },
+			{ min: 1, max: -1 },
 			{ min: 3, max: 2 },
+			{ min: 1.5, max: 2 },
 			{ min: 1, max: 2.5 },
+			{ min: null, max: 2 },
+			{ min: 1, max: null },
+			null,
 		].map((sectionLimits) => ({
 			...config,
 			classRules: [{ ...rule, sectionLimits }],
@@ -588,7 +604,7 @@ it("previews and revisions generation settings without rewriting historical room
 		new InMemoryRoomRepository(),
 	);
 	const request = requests(undefined, {
-		registrations: { listSchedulingEligibleRegistrations: async () => [] },
+		registrations: { countRegisteredByClass: async () => ({}) },
 	});
 	const judge = (await (
 		await request("/adjudicators", "POST", {
@@ -702,7 +718,7 @@ it("rejects direct room-day edits that make flexible reservations impossible", a
 		new InMemoryRoomRepository(),
 	);
 	const request = requests(undefined, {
-		registrations: { listSchedulingEligibleRegistrations: async () => [] },
+		registrations: { countRegisteredByClass: async () => ({}) },
 	});
 	const hours = {
 		startTime: "09:00",
@@ -802,7 +818,7 @@ it("allows unrelated revisions with stale eligible classes but rejects newly inv
 		new InMemoryRoomRepository(),
 	);
 	const request = requests(undefined, {
-		registrations: { listSchedulingEligibleRegistrations: async () => [] },
+		registrations: { countRegisteredByClass: async () => ({}) },
 	});
 	const judge = (await (
 		await request("/adjudicators", "POST", {
@@ -860,6 +876,75 @@ it("allows unrelated revisions with stale eligible classes but rejects newly inv
 	).json();
 	expect(current.revision).toBe(2);
 	expect(current.config).toEqual(unrelated);
+});
+
+it("allows unrelated edits when stored interval keys differ from request order", async () => {
+	const { requests, firstRoom, secondRoom, scope } = await setup(
+		new InMemoryOrganizationRepository(),
+		new InMemoryRoomRepository(),
+	);
+	const configRepository = new InMemorySchedulingCapacityConfigRepository();
+	const request = requests(undefined, {
+		configRepository,
+		registrations: { countRegisteredByClass: async () => ({}) },
+	});
+	// PostgreSQL JSONB may return interval keys in a different order than the
+	// request schema. The inherited break conflicts with a blocked interval
+	// after a default-hours change. The old override also needs a repair.
+	const hours = {
+		startTime: "09:00",
+		endTime: "13:00",
+		dayType: "half" as const,
+		lunch: null,
+		breaks: [],
+		reservationWindows: {
+			lunch: null,
+			breaks: [{ endTime: "11:10", startTime: "11:00" }],
+		},
+	};
+	const config: SchedulingCapacityConfig = {
+		defaultHours: hours,
+		classRules: [],
+		roomDays: [
+			{
+				...hours,
+				date: "2027-03-31",
+				roomId: firstRoom.id,
+				useDefaultHours: true,
+				blockedIntervals: [{ endTime: "11:30", startTime: "11:00" }],
+				verifications: [],
+			},
+			{
+				...hours,
+				date: "2027-03-31",
+				roomId: secondRoom.id,
+				endTime: "10:30",
+				blockedIntervals: [],
+				verifications: [],
+			},
+		],
+	};
+	await configRepository.saveConfig(scope, {
+		expectedRevision: 0,
+		config,
+		actorUid: "admin",
+	});
+	const proposed = { ...config, accompanistGapMinutes: 8 };
+	const body = { expectedRevision: 1, config: proposed };
+	const previewResponse = await request("/capacity/preview", "POST", body);
+	expect(previewResponse.status).toBe(200);
+	const preview: SchedulingCapacityResponse = await previewResponse.json();
+	for (const { roomId } of config.roomDays) {
+		const row = preview.review.roomDays.find(
+			(item) => item.roomId === roomId && item.date === "2027-03-31",
+		);
+		expect(row?.issues.map(({ code }) => code)).toContain(
+			"invalid-room-intervals",
+		);
+	}
+	const saved = await request("/capacity", "PUT", body);
+	expect(saved.status).toBe(200);
+	expect(await saved.json()).toEqual({ ...preview, revision: 2 });
 });
 
 it("reviews confirmed demand and saved resources through the admin capacity API", async () => {
@@ -999,6 +1084,15 @@ it("reviews confirmed demand and saved resources through the admin capacity API"
 	};
 	expect(
 		(
+			await app.request(`/api${base}/capacity/preview`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ expectedRevision: 0, config }),
+			})
+		).status,
+	).toBe(401);
+	expect(
+		(
 			await request(
 				"/capacity/preview",
 				"POST",
@@ -1057,15 +1151,72 @@ it("reviews confirmed demand and saved resources through the admin capacity API"
 });
 
 integrationIt(
-	"persists capacity revisions and rejects concurrent stale saves in PostgreSQL",
+	"persists generation configuration, counts confirmed demand with missing timestamps, and rejects concurrent stale saves in PostgreSQL",
 	async () => {
 		const schema = await capacityPostgresSchema();
-		const { requests, firstRoom, classes } = await setup(
-			new PostgresOrganizationRepository(schema),
+		const repository = new PostgresOrganizationRepository(schema);
+		const { requests, firstRoom, classes, scope } = await setup(
+			repository,
 			new PostgresRoomRepository(schema),
 		);
+		const [firstClass, secondClass] = classes;
+		const otherFestival = await repository.createFestival({
+			id: "festival-2028",
+			organizationId: scope.organizationId,
+			code: "2028",
+			shortName: "2028",
+			name: "Festival 2028",
+			startDate: "2028-03-31",
+			endDate: "2028-04-02",
+		});
+		const otherClass = await repository.createFestivalClassConfiguration({
+			...firstClass,
+			festivalId: otherFestival.id,
+			shopifyProductGid: "gid://shopify/Product/3",
+			shopifyVariantGid: "gid://shopify/ProductVariant/3",
+		});
+		await sql.unsafe(
+			`INSERT INTO ${schema}.festival_customers
+			 (id, organization_id, shopify_customer_gid, name, created_at, updated_at)
+			 VALUES ('parent', $1, 'gid://shopify/Customer/1', 'Parent', NOW(), NOW())`,
+			[scope.organizationId],
+		);
+		await sql.unsafe(
+			`INSERT INTO ${schema}.festival_children
+			 (id, organization_id, parent_customer_id, display_name, created_at)
+			 VALUES ('child-a', $1, 'parent', 'Alice', NOW()),
+			        ('child-b', $1, 'parent', 'Bob', NOW()),
+			        ('child-c', $1, 'parent', 'Charlie', NOW())`,
+			[scope.organizationId],
+		);
+		await sql.unsafe(
+			`INSERT INTO ${schema}.class_registrations
+			 (id, organization_id, festival_id, festival_class_id, parent_customer_id, child_id, state, registered_at)
+			 VALUES ('valid', $1, $2, $3, 'parent', 'child-a', 'registered', '2026-12-01T00:00:00Z'),
+			        ('missing-time', $1, $2, $3, 'parent', 'child-b', 'registered', NULL),
+			        ('waitlisted', $1, $2, $3, 'parent', 'child-c', 'waitlist', NULL),
+			        ('second-class', $1, $2, $4, 'parent', 'child-b', 'registered', '2026-12-01T00:00:00Z'),
+			        ('withdrawn', $1, $2, $4, 'parent', 'child-c', 'withdrawn', '2026-12-01T00:00:00Z'),
+			        ('other-festival', $1, $5, $6, 'parent', 'child-a', 'registered', NULL)`,
+			[
+				scope.organizationId,
+				scope.festivalId,
+				firstClass.id,
+				secondClass.id,
+				otherFestival.id,
+				otherClass.id,
+			],
+		);
 		const registrations = new ClassRegistrationService(
-			new InMemoryClassRegistrationRepository(),
+			new PostgresClassRegistrationRepository(schema),
+		);
+		await expect(
+			registrations.listSchedulingEligibleRegistrations(
+				scope.organizationId,
+				scope.festivalId,
+			),
+		).rejects.toThrow(
+			"Registered class registration missing-time is missing registeredAt.",
 		);
 		function createRequests() {
 			return requests(new PostgresDailyRoomAssignmentRepository(schema), {
@@ -1076,6 +1227,15 @@ integrationIt(
 			});
 		}
 		const request = createRequests();
+		const confirmedCounts = { [firstClass.id]: 2, [secondClass.id]: 1 };
+		const initialResponse = await request("/capacity");
+		expect(initialResponse.status).toBe(200);
+		const initial: SchedulingCapacityResponse = await initialResponse.json();
+		expect(initial.revision).toBe(0);
+		expect(initial.confirmedCounts).toEqual(confirmedCounts);
+		expect(initial.review.classes).toContainEqual(
+			expect.objectContaining({ classId: firstClass.id, confirmedCount: 2 }),
+		);
 		const judgeResponse = await request("/adjudicators", "POST", {
 			name: "Generation Adjudicator",
 			qualifiedClassIds: [classes[0].id],
@@ -1127,6 +1287,12 @@ integrationIt(
 			],
 		};
 		const requestBody = { expectedRevision: 0, config };
+		expect(
+			(await request("/capacity", "GET", undefined, "outsider")).status,
+		).toBe(403);
+		expect(
+			(await request("/capacity", "PUT", requestBody, "outsider")).status,
+		).toBe(403);
 		const previewResponse = await request(
 			"/capacity/preview",
 			"POST",
@@ -1146,11 +1312,25 @@ integrationIt(
 			request("/capacity", "PUT", requestBody),
 		]);
 		expect(saves.map(({ status }) => status).sort()).toEqual([200, 409]);
-		const freshRequest = createRequests();
-		const saved: SchedulingCapacityResponse = await (
-			await freshRequest("/capacity")
+		const successfulSave: SchedulingCapacityResponse = await (saves[0]
+			.status === 200
+			? saves[0]
+			: saves[1]
 		).json();
+		expect(successfulSave.confirmedCounts).toEqual(confirmedCounts);
+		expect(successfulSave.review.classes).toContainEqual(
+			expect.objectContaining({
+				classId: firstClass.id,
+				confirmedCount: 2,
+				code: "PS.8-9",
+			}),
+		);
+		const freshRequest = createRequests();
+		const freshResponse = await freshRequest("/capacity");
+		expect(freshResponse.status).toBe(200);
+		const saved: SchedulingCapacityResponse = await freshResponse.json();
 		expect(saved.revision).toBe(1);
 		expect(saved.config).toEqual(config);
+		expect(saved).toEqual(successfulSave);
 	},
 );

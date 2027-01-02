@@ -6,6 +6,7 @@ async function source() {
 	const files = [
 		"../src/domains/class-checkout/checkout-intent-repository.ts",
 		"../src/domains/class-checkout/checkout-intent-queries.ts",
+		"../src/domains/class-checkout/checkout-intent-status-queries.ts",
 		"../src/domains/class-checkout/checkout-intent-registration-queries.ts",
 		"../src/domains/class-checkout/checkout-intent-helpers.ts",
 		"../src/domains/class-checkout/registration-metadata-queries.ts",
@@ -113,6 +114,21 @@ describe("PostgresCheckoutRepository", () => {
 		expect(flat).toContain(
 			"UPDATE $" +
 				"{safeSchema}.registration_metadata SET repertoire_json = $1::jsonb WHERE id = $2 AND organization_id = $3",
+		);
+	});
+
+	it("guards markFailed and resolveIntent SQL with status predicates and optional organization_id", async () => {
+		const flat = normalized(await source());
+		expect(flat).toContain(
+			"AND status IN ('creating', 'ready', 'checkout_started') RETURNING cart_reference",
+		);
+		expect(flat).toContain("AND organization_id = $2");
+		expect(flat).toContain(
+			"SET status = 'superseded' WHERE reference IN ( SELECT cart_reference FROM updated WHERE cart_reference IS NOT NULL ) AND status IN ('ready', 'checkout_started')",
+		);
+		expect(flat).toContain("AND organization_id = $3");
+		expect(flat).toContain(
+			"status IN ('creating', 'ready', 'checkout_started', 'needs_review') OR ( $2::text IN ('approved', 'needs_review') AND status IN ('failed', 'expired', 'superseded') )",
 		);
 	});
 });

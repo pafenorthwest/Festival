@@ -6,8 +6,9 @@ import {
 	PERFORMER_TRANSITION_SECONDS,
 	type SchedulingCapacityConfig,
 } from "@festival/common";
-import { For } from "solid-js";
+import { For, Show } from "solid-js";
 import { Button } from "../components/Button.js";
+import { SchedulingCapacityNumberField } from "./SchedulingCapacityNumberField.js";
 
 type DateSettings = Pick<
 	SchedulingCapacityConfig,
@@ -36,19 +37,17 @@ export function SchedulingCapacityDatesEditor(props: {
 			...props.settings,
 		}).filter(isWednesdayDate);
 	const gaps = () => effectiveSchedulingGaps(props.settings);
+	const staleDeadline = () => {
+		const deadline = props.settings.wednesdayDeadline;
+		return deadline && !wednesdays().includes(deadline) ? deadline : undefined;
+	};
+	const deadlineOptions = () => {
+		const stale = staleDeadline();
+		return stale ? [...wednesdays(), stale].sort() : wednesdays();
+	};
 
 	function changeRange(festivalDates: DateSettings["festivalDates"]) {
-		const wednesdayDeadline = props.settings.wednesdayDeadline;
-		const withinRange =
-			!festivalDates ||
-			(wednesdayDeadline &&
-				festivalDates.startDate <= wednesdayDeadline &&
-				wednesdayDeadline <= festivalDates.endDate);
-		props.onChange({
-			...props.settings,
-			festivalDates,
-			wednesdayDeadline: withinRange ? wednesdayDeadline : undefined,
-		});
+		props.onChange({ ...props.settings, festivalDates });
 	}
 
 	return (
@@ -99,6 +98,7 @@ export function SchedulingCapacityDatesEditor(props: {
 				<span>Wednesday deadline</span>
 				<select
 					value={props.settings.wednesdayDeadline ?? ""}
+					aria-invalid={Boolean(staleDeadline())}
 					onChange={(event) =>
 						props.onChange({
 							...props.settings,
@@ -110,45 +110,40 @@ export function SchedulingCapacityDatesEditor(props: {
 						First Wednesday in scheduling dates{" "}
 						{wednesdays()[0] ? `(${wednesdays()[0]})` : "(none)"}
 					</option>
-					<For each={wednesdays()}>
-						{(date) => <option value={date}>{date}</option>}
+					<For each={deadlineOptions()}>
+						{(date) => (
+							<option value={date}>
+								{date}
+								{date === staleDeadline() ? " (unavailable)" : ""}
+							</option>
+						)}
 					</For>
 				</select>
 			</label>
+			<Show when={staleDeadline()}>
+				<p role="alert">
+					Choose a Wednesday within the scheduling dates, or use the first
+					Wednesday default.
+				</p>
+			</Show>
 			<h4>Generation gaps</h4>
 			<div class="scheduling-capacity-fields">
-				<label class="field">
-					<span>Accompanist gap (minutes)</span>
-					<input
-						type="number"
-						min="1"
-						step="1"
-						required
-						value={gaps().accompanistGapMinutes}
-						onInput={(event) =>
-							props.onChange({
-								...props.settings,
-								accompanistGapMinutes: event.currentTarget.valueAsNumber,
-							})
-						}
-					/>
-				</label>
-				<label class="field">
-					<span>Transition and staff form gap (minutes)</span>
-					<input
-						type="number"
-						min="1"
-						step="1"
-						required
-						value={gaps().transitionFormGapMinutes}
-						onInput={(event) =>
-							props.onChange({
-								...props.settings,
-								transitionFormGapMinutes: event.currentTarget.valueAsNumber,
-							})
-						}
-					/>
-				</label>
+				<SchedulingCapacityNumberField
+					label="Accompanist gap (minutes)"
+					min={1}
+					value={gaps().accompanistGapMinutes}
+					onChange={(accompanistGapMinutes) =>
+						props.onChange({ ...props.settings, accompanistGapMinutes })
+					}
+				/>
+				<SchedulingCapacityNumberField
+					label="Transition and staff form gap (minutes)"
+					min={1}
+					value={gaps().transitionFormGapMinutes}
+					onChange={(transitionFormGapMinutes) =>
+						props.onChange({ ...props.settings, transitionFormGapMinutes })
+					}
+				/>
 			</div>
 			<p>
 				Fixed scheduling policies: {PERFORMER_TRANSITION_SECONDS} seconds per

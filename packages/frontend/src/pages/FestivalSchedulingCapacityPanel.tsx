@@ -17,12 +17,12 @@ import { SchedulingCapacityDatesEditor } from "./SchedulingCapacityDatesEditor.j
 import { SchedulingCapacityHoursEditor } from "./SchedulingCapacityHoursEditor.js";
 import { SchedulingCapacityReport } from "./SchedulingCapacityReport.js";
 import { SchedulingCapacityRoomDayEditor } from "./SchedulingCapacityRoomDayEditor.js";
-
 import {
 	classDraft,
 	datesDraft,
 	defaultsDraft,
 	type Editor,
+	emptyClassRule,
 	emptyHours,
 	roomDraft,
 	saveLabels,
@@ -35,7 +35,7 @@ export function FestivalSchedulingCapacityPanel(props: {
 	refresh: number;
 	roomDayRequest?: { date: string; roomId: string; button: HTMLButtonElement };
 	onSave?: (saved: SchedulingCapacityResponse) => void;
-	onRefresh?: () => void;
+	onRefresh?: (latest: SchedulingCapacityResponse) => void;
 }) {
 	const [capacity, { mutate, refetch }] = createResource(
 		() => props.refresh,
@@ -137,16 +137,7 @@ export function FestivalSchedulingCapacityPanel(props: {
 				mode: "class",
 				base: snapshot,
 				catalogClass,
-				rule: rule ?? {
-					classId: catalogClass.id,
-					code: "",
-					playingMinutes: 0,
-					oralMinutes: 0,
-					requiredPianoType: null,
-					minimumPianoCount: 0,
-					otherEquipment: "",
-					allowTueWedSplit: false,
-				},
+				rule: rule ?? emptyClassRule(catalogClass.id),
 			},
 			button,
 		);
@@ -227,14 +218,25 @@ export function FestivalSchedulingCapacityPanel(props: {
 		closeEditor();
 	}
 
+	async function refreshCapacity() {
+		try {
+			const latest = await refetch();
+			// A newer load can supersede this one while it is pending. refetch()
+			// still returns the superseded response, so only publish the panel's
+			// current capacity.
+			if (latest && latest === data()) props.onRefresh?.(latest);
+		} catch {
+			// The panel already shows its own load error with a Retry button.
+		}
+	}
+
 	function revisionConflict() {
 		setConflict(true);
 		setPreview(undefined);
 		setError(
 			"Capacity settings changed. Reopen this editor to use the latest settings and preview again.",
 		);
-		void refetch();
-		props.onRefresh?.();
+		void refreshCapacity();
 	}
 
 	async function submitEditor() {
@@ -300,7 +302,7 @@ export function FestivalSchedulingCapacityPanel(props: {
 				<Button
 					type="button"
 					variant="secondary"
-					onClick={() => void refetch()}
+					onClick={() => void refreshCapacity()}
 				>
 					Retry
 				</Button>

@@ -46,6 +46,7 @@ async function resolveTerminalIntent(
 	await state.checkout.resolveIntent(
 		decision.checkoutIntentId,
 		decision.status,
+		decision.organizationId,
 	);
 }
 

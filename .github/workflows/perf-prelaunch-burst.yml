@@ -1,0 +1,291 @@
+name: Pre-Launch Burst Test (Int Host)
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: "Type 'RUN_BURST_TEST' to execute (safety safeguard)"
+        required: true
+        type: string
+      dry_run:
+        description: 'Check memory, compose network, and DB readiness without running bursts'
+        required: false
+        type: boolean
+        default: false
+      scenario:
+        description: 'Scenario script to run on Int host'
+        type: choice
+        default: 'burst'
+        options:
+          - burst
+          - realistic
+      cleanup_orphans:
+        description: 'Drop orphaned it_perf_burst_* ephemeral test schemas before running'
+        required: false
+        type: boolean
+        default: false
+      wave_size:
+        description: 'Users per wave for realistic scenario (0 = single burst)'
+        required: false
+        type: string
+        default: '100'
+      pool_max:
+        description: 'DB_POOL_MAX inside burst container (20 recommended for 2vcpu-2gb wave mode)'
+        required: false
+        type: string
+        default: '20'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: perf-prelaunch-burst-int
+  cancel-in-progress: false
+
+jobs:
+  guard-check:
+    name: Safety guard check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate actor and confirmation
+        env:
+          ACTOR: ${{ github.actor }}
+          CONFIRMATION: ${{ inputs.confirmation }}
+          WAVE_SIZE: ${{ inputs.wave_size }}
+          POOL_MAX: ${{ inputs.pool_max }}
+        run: |
+          FAILED=0
+          WAVE_SIZE="${WAVE_SIZE:-100}"
+          POOL_MAX="${POOL_MAX:-20}"
+          if [ "$ACTOR" != "gustobru" ] && [ "$ACTOR" != "ericpassmore" ] && [ "$ACTOR" != "gttps" ]; then
+            echo "::error::Actor '$ACTOR' is not authorized to run pre-launch burst tests. Allowed actors: gustobru, ericpassmore, gttps"
+            FAILED=1
+          fi
+          if [ "$CONFIRMATION" != "RUN_BURST_TEST" ]; then
+            echo "::error::Invalid confirmation '$CONFIRMATION'. Must type 'RUN_BURST_TEST' to execute."
+            FAILED=1
+          fi
+          if ! [[ "$WAVE_SIZE" =~ ^[0-9]+$ ]]; then
+            echo "::error::Invalid wave_size '$WAVE_SIZE'. Must be a non-negative integer (0 = single burst)."
+            FAILED=1
+          fi
+          if ! [[ "$POOL_MAX" =~ ^[0-9]+$ ]] || [ "$POOL_MAX" -lt 1 ] || [ "$POOL_MAX" -gt 100 ]; then
+            echo "::error::Invalid pool_max '$POOL_MAX'. Must be an integer between 1 and 100."
+            FAILED=1
+          fi
+          if [ "$FAILED" -ne 0 ]; then
+            exit 1
+          fi
+          echo "Guard check passed for $ACTOR (wave_size=$WAVE_SIZE, pool_max=$POOL_MAX)."
+
+  burst-remote:
+    needs: [guard-check]
+    runs-on: ubuntu-latest
+    environment: integration
+    steps:
+      - name: Run pre-launch burst test on Integration Host via SSH
+        uses: appleboy/ssh-action@v1.2.0
+        env:
+          DEPLOY_SHA: ${{ github.sha }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          SCENARIO: ${{ inputs.scenario || 'burst' }}
+          CLEANUP_ORPHANS: ${{ inputs.cleanup_orphans || 'false' }}
+          WAVE_SIZE: ${{ inputs.wave_size }}
+          POOL_MAX: ${{ inputs.pool_max }}
+        with:
+          host: ${{ secrets.DO_INTEGRATION_HOST }}
+          username: ${{ secrets.DO_INTEGRATION_USER || 'webadmin' }}
+          key: ${{ secrets.DO_SSH_PRIVATE_KEY }}
+          passphrase: ${{ secrets.DO_SSH_PASSPHRASE }}
+          envs: DEPLOY_SHA,DRY_RUN,SCENARIO,CLEANUP_ORPHANS,WAVE_SIZE,POOL_MAX
+          command_timeout: 30m
+          script: |
+            set -euo pipefail
+            [[ "$DEPLOY_SHA" =~ ^[0-9a-f]{40}$ ]]
+            cd /opt/Festival
+            git fetch origin "$DEPLOY_SHA"
+            git checkout --detach "$DEPLOY_SHA"
+
+            echo "=== Host memory check ==="
+            free -m
+            AVAIL_MB=$(free -m | awk '/^Mem:/ {print $7}')
+            if [ -z "$AVAIL_MB" ] || ! [[ "$AVAIL_MB" =~ ^[0-9]+$ ]]; then
+              echo "::error::Unable to parse available memory from free -m."
+              exit 1
+            fi
+            echo "Available memory: ${AVAIL_MB} MB (minimum required: 300 MB)"
+            if [ "$AVAIL_MB" -lt 300 ]; then
+              echo "::error::Aborting burst test: available RAM (${AVAIL_MB} MB) is below 300 MB safety threshold."
+              exit 1
+            fi
+
+            DB_NAME=""
+            if [ -f cloud-setup/.env ]; then
+              DB_NAME=$(grep -E '^POSTGRES_DB=' cloud-setup/.env | head -n 1 | cut -d '=' -f 2- | tr -d '"\047\r' | xargs || true)
+              if [ -z "$DB_NAME" ]; then
+                DB_NAME=$(grep -E '^DATABASE=' cloud-setup/.env | head -n 1 | cut -d '=' -f 2- | tr -d '"\047\r' | xargs || true)
+              fi
+            fi
+            if [ -z "$DB_NAME" ]; then
+              DB_NAME=$(docker compose --env-file cloud-setup/.env -f cloud-setup/compose.yml exec -T postgres psql -U festivaladmin -d postgres -t -A -c "SELECT datname FROM pg_database WHERE datname = 'festival_octv3_db' LIMIT 1;" | tr -d '\r')
+            fi
+            if [ -z "$DB_NAME" ]; then
+              DB_NAME=$(docker compose --env-file cloud-setup/.env -f cloud-setup/compose.yml exec -T postgres psql -U festivaladmin -d postgres -t -A -c "SELECT datname FROM pg_database WHERE datname NOT IN ('postgres','template0','template1') ORDER BY datname LIMIT 1;" | tr -d '\r')
+            fi
+            if [ -z "$DB_NAME" ]; then
+              echo "::error::Unable to resolve target PostgreSQL database name."
+              exit 1
+            fi
+            echo "Resolved database: $DB_NAME"
+
+            PG_CONTAINER=$(docker compose --env-file cloud-setup/.env -f cloud-setup/compose.yml ps -q postgres)
+            if [ -z "$PG_CONTAINER" ]; then
+              echo "::error::Postgres container is not running."
+              exit 1
+            fi
+            COMPOSE_NET=$(docker inspect --format '{{range $k, $v := .NetworkSettings.Networks}}{{$k}}{{"\n"}}{{end}}' "$PG_CONTAINER" | grep -v '^$' | head -n 1)
+            if [ -z "$COMPOSE_NET" ]; then
+              echo "::error::Unable to resolve Docker Compose network for postgres container."
+              exit 1
+            fi
+            echo "Resolved compose network: $COMPOSE_NET"
+
+            docker compose --env-file cloud-setup/.env -f cloud-setup/compose.yml exec -T postgres pg_isready -h 127.0.0.1 -U festivaladmin -d "$DB_NAME"
+            EXISTING_SCHEMAS=$(docker compose --env-file cloud-setup/.env -f cloud-setup/compose.yml exec -T postgres psql -U festivaladmin -d "$DB_NAME" -t -A -c "SELECT count(*) FROM information_schema.schemata WHERE schema_name LIKE 'it_perf_burst_%';" | tr -d '\r')
+            echo "Existing it_perf_burst_* schemas before run: ${EXISTING_SCHEMAS}"
+
+            if [ "${CLEANUP_ORPHANS:-false}" = "true" ]; then
+              echo "=== Cleaning up orphaned it_perf_burst_* schemas ==="
+              ORPHAN_LIST=$(docker compose --env-file cloud-setup/.env -f cloud-setup/compose.yml exec -T postgres psql -U festivaladmin -d "$DB_NAME" -t -A -c "SELECT schema_name FROM information_schema.schemata WHERE schema_name ~ '^it_perf_burst_[0-9a-f]{12}$' ORDER BY schema_name;" | tr -d '\r')
+              DROPPED_COUNT=0
+              while IFS= read -r SCHEMA_NAME; do
+                [ -z "$SCHEMA_NAME" ] && continue
+                if [[ "$SCHEMA_NAME" =~ ^it_perf_burst_[0-9a-f]{12}$ ]]; then
+                  echo "Dropping orphan schema: ${SCHEMA_NAME}"
+                  docker compose --env-file cloud-setup/.env -f cloud-setup/compose.yml exec -T postgres psql -U festivaladmin -d "$DB_NAME" -v ON_ERROR_STOP=1 -c "DROP SCHEMA IF EXISTS \"${SCHEMA_NAME}\" CASCADE;"
+                  DROPPED_COUNT=$((DROPPED_COUNT + 1))
+                else
+                  echo "::warning::Skipping unexpected schema name: ${SCHEMA_NAME}"
+                fi
+              done <<< "$ORPHAN_LIST"
+              AFTER_CLEANUP_SCHEMAS=$(docker compose --env-file cloud-setup/.env -f cloud-setup/compose.yml exec -T postgres psql -U festivaladmin -d "$DB_NAME" -t -A -c "SELECT count(*) FROM information_schema.schemata WHERE schema_name LIKE 'it_perf_burst_%';" | tr -d '\r')
+              echo "Dropped ${DROPPED_COUNT} orphan schema(s). Count before cleanup: ${EXISTING_SCHEMAS}, after cleanup: ${AFTER_CLEANUP_SCHEMAS}."
+              EXISTING_SCHEMAS="$AFTER_CLEANUP_SCHEMAS"
+            fi
+
+            if [ "$DRY_RUN" = "true" ]; then
+              echo "Dry run requested: skipping burst execution."
+              exit 0
+            fi
+
+            if [ ! -f cloud-setup/.env ]; then
+              echo "::error::cloud-setup/.env is missing."
+              exit 1
+            fi
+            DB_PASSWORD=$(grep -E '^DB_PASSWORD=' cloud-setup/.env | head -n 1 | cut -d '=' -f 2- | tr -d '\r' || true)
+            if [[ "$DB_PASSWORD" =~ ^\".*\"$ ]]; then
+              DB_PASSWORD="${DB_PASSWORD:1:${#DB_PASSWORD}-2}"
+            elif [[ "$DB_PASSWORD" =~ ^\'.*\'$ ]]; then
+              DB_PASSWORD="${DB_PASSWORD:1:${#DB_PASSWORD}-2}"
+            fi
+            if [ -z "$DB_PASSWORD" ]; then
+              echo "::error::DB_PASSWORD is missing or empty in cloud-setup/.env."
+              exit 1
+            fi
+            export DB_PASSWORD
+
+            case "${SCENARIO:-burst}" in
+              burst)
+                SCRIPT_PATH="packages/backend/scripts/perf-prelaunch-burst.ts"
+                ;;
+              realistic)
+                SCRIPT_PATH="packages/backend/scripts/perf-jan12-realistic.ts"
+                ;;
+              *)
+                echo "::error::Invalid scenario '${SCENARIO:-}'. Allowed values: burst, realistic."
+                exit 1
+                ;;
+            esac
+            export SCRIPT_PATH
+
+            CLEANUP_DONE=0
+            cleanup() {
+              local rc=$?
+              if [ "$CLEANUP_DONE" -eq 1 ]; then
+                return "$rc"
+              fi
+              CLEANUP_DONE=1
+              unset DB_PASSWORD
+              echo "=== Restoring live Int backend ==="
+              docker compose --env-file cloud-setup/.env -f cloud-setup/compose.yml start backend || true
+              HEALTH_OK=0
+              for i in $(seq 1 15); do
+                if curl -fsS --max-time 2 https://int.artsfestival.online/healthz >/dev/null 2>&1 || curl -fsS --max-time 2 http://127.0.0.1:8080/healthz >/dev/null 2>&1; then
+                  echo "Live backend health check passed on attempt ${i}."
+                  HEALTH_OK=1
+                  break
+                fi
+                sleep 2
+              done
+              if [ "$HEALTH_OK" -ne 1 ]; then
+                echo "::warning::Live backend did not return 200 from /healthz within 30s."
+              fi
+              return "$rc"
+            }
+            trap cleanup EXIT
+            trap 'cleanup; exit 130' INT
+            trap 'cleanup; exit 143' TERM
+
+            echo "=== Stopping live Int backend for single-backend burst run ==="
+            docker compose --env-file cloud-setup/.env -f cloud-setup/compose.yml stop backend
+            echo "=== Host memory check after stopping backend ==="
+            free -m
+
+            echo "=== Running ${SCRIPT_PATH} in transient Bun container ==="
+            WAVE_SIZE="${WAVE_SIZE:-100}"
+            POOL_MAX="${POOL_MAX:-20}"
+            [[ "$WAVE_SIZE" =~ ^[0-9]+$ ]]
+            [[ "$POOL_MAX" =~ ^[0-9]+$ ]] && [ "$POOL_MAX" -ge 1 ] && [ "$POOL_MAX" -le 100 ]
+            COHORT_RAMP_ARGS=()
+            if [ "$WAVE_SIZE" -gt 0 ]; then
+              COHORT_RAMP_ARGS=(-e COHORT_RAMP_MS=3000)
+            fi
+            RUN_EXIT=0
+            docker run --rm \
+              --network "$COMPOSE_NET" \
+              -e DB_PASSWORD \
+              -e SCRIPT_PATH \
+              -e DB_POOL_MAX="$POOL_MAX" \
+              -e REALISTIC_WAVE_SIZE="$WAVE_SIZE" \
+              "${COHORT_RAMP_ARGS[@]}" \
+              -e PGHOST=postgres \
+              -e PGPORT=5432 \
+              -e PGUSER=festivaladmin \
+              -e PGDATABASE="$DB_NAME" \
+              -v /opt/Festival:/src:ro \
+              oven/bun:1.4.2-alpine \
+              sh -eu -c '
+                DATABASE_URL="$(bun -e '\''const pw = encodeURIComponent(process.env.DB_PASSWORD ?? ""); const db = encodeURIComponent(process.env.PGDATABASE ?? ""); process.stdout.write(`postgres://festivaladmin:${pw}@postgres:5432/${db}`);'\'')"
+                export DATABASE_URL
+                unset DB_PASSWORD
+
+                mkdir -p /app/packages/frontend /app/packages/shopify-confirmation
+                cp /src/package.json /src/bun.lock /src/tsconfig.json /src/tsconfig.base.json /app/
+                cp /src/packages/frontend/package.json /app/packages/frontend/
+                cp /src/packages/shopify-confirmation/package.json /app/packages/shopify-confirmation/
+                cp -r /src/packages/common /app/packages/common
+                cp -r /src/packages/backend /app/packages/backend
+
+                cd /app
+                bun install --frozen-lockfile
+                bun run build:common
+                timeout -k 15 600 bun run "$SCRIPT_PATH"
+              ' || RUN_EXIT=$?
+
+            unset DB_PASSWORD
+            REMAINING_SCHEMAS=$(docker compose --env-file cloud-setup/.env -f cloud-setup/compose.yml exec -T postgres psql -U festivaladmin -d "$DB_NAME" -t -A -c "SELECT count(*) FROM information_schema.schemata WHERE schema_name LIKE 'it_perf_burst_%';" | tr -d '\r' || echo "unknown")
+            echo "Remaining it_perf_burst_* schemas after run: ${REMAINING_SCHEMAS}"
+            if [ "$REMAINING_SCHEMAS" != "0" ] && [ "$REMAINING_SCHEMAS" != "$EXISTING_SCHEMAS" ]; then
+              echo "::warning::Detected remaining it_perf_burst_* schema(s) after burst run (before=${EXISTING_SCHEMAS}, after=${REMAINING_SCHEMAS})."
+            fi
+            exit "$RUN_EXIT"

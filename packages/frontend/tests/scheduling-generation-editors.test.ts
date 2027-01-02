@@ -74,17 +74,21 @@ describe("generation configuration controls", () => {
 			}),
 		);
 		try {
-			expect(control(view.root, "Accompanist gap").props.value).toBe(7);
-			change(
-				control(view.root, "Accompanist gap"),
-				{ valueAsNumber: 8 },
-				"onInput",
-			);
-			change(
-				control(view.root, "Transition and staff form gap"),
-				{ valueAsNumber: 9 },
-				"onInput",
-			);
+			const accompanistGap = control(view.root, "Accompanist gap");
+			const formGap = control(view.root, "Transition and staff form gap");
+			expect(accompanistGap.props.value).toBe(7);
+			accompanistGap.props.value = "";
+			change(accompanistGap, { valueAsNumber: NaN }, "onInput");
+			expect(settings().accompanistGapMinutes).toBeUndefined();
+			expect(accompanistGap.props.required).toBe(true);
+			change(formGap, { valueAsNumber: 9 }, "onInput");
+			expect(accompanistGap.props.value).toBe("");
+			formGap.props.value = "";
+			change(formGap, { valueAsNumber: NaN }, "onInput");
+			expect(settings().transitionFormGapMinutes).toBe(9);
+			change(accompanistGap, { valueAsNumber: 8 }, "onInput");
+			expect(formGap.props.value).toBe("");
+			change(formGap, { valueAsNumber: 10 }, "onInput");
 			change(
 				control(view.root, "Scheduling start date"),
 				{ value: "2027-04-14" },
@@ -92,7 +96,7 @@ describe("generation configuration controls", () => {
 			);
 			expect(settings()).toMatchObject({
 				accompanistGapMinutes: 8,
-				transitionFormGapMinutes: 9,
+				transitionFormGapMinutes: 10,
 				festivalDates: { startDate: "2027-04-14", endDate: "2027-04-14" },
 			});
 			expect(view.boundaryErrors).toEqual([]);
@@ -129,11 +133,21 @@ describe("generation configuration controls", () => {
 				checked: true,
 			});
 			change(control(view.root, "Placement group size"), { value: "limit" });
+			const maxSections = control(
+				view.root,
+				"Maximum sections per placement group",
+			);
+			maxSections.props.value = "";
+			change(maxSections, { valueAsNumber: NaN }, "onInput");
+			expect(rule().maxSectionsPerPlacementGroup).toBe(2);
+			expect(maxSections.props.required).toBe(true);
 			change(
-				control(view.root, "Maximum sections per placement group"),
-				{ valueAsNumber: 3 },
+				control(view.root, "Oral adjudication"),
+				{ valueAsNumber: 11 },
 				"onInput",
 			);
+			expect(maxSections.props.value).toBe("");
+			change(maxSections, { valueAsNumber: 3 }, "onInput");
 			expect(rule()).toMatchObject({
 				allowTueWedSplit: true,
 				maxSectionsPerPlacementGroup: 3,

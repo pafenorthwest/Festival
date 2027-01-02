@@ -682,4 +682,29 @@ describe("Customer Checkout Recovery Routes", () => {
 		expect(requestInRepo?.consumedAtIso).toBeNull();
 		expect(ctx.storefrontCalls).toHaveLength(0);
 	});
+
+	it("aborts replacement intent creation when markFailed returns false", async () => {
+		const ctx = await createTestContext();
+		const { rawToken, intent } = await seedRecovery(ctx);
+		const markFailedSpy = spyOn(
+			ctx.checkoutRepo,
+			"markFailed",
+		).mockResolvedValueOnce(false);
+		const createIntentSpy = spyOn(ctx.checkoutRepo, "createIntent");
+
+		const res = await ctx.app.request(
+			`/organizations/${ctx.org.slug}/customer/checkout-recovery/${rawToken}/checkout`,
+			{
+				method: "POST",
+				headers: {
+					Cookie: `${CUSTOMER_SESSION_COOKIE}=sess-cust-1`,
+					"X-CSRF-Token": CUSTOMER_CSRF,
+					Origin: PUBLIC_ORIGIN,
+				},
+			},
+		);
+		expect(res.status).toBe(409);
+		expect(markFailedSpy).toHaveBeenCalledWith(intent.id, ctx.org.id);
+		expect(createIntentSpy).not.toHaveBeenCalled();
+	});
 });

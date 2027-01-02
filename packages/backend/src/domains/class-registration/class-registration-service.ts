@@ -99,6 +99,13 @@ export class ClassRegistrationService {
 		return this.repository.getCapacitySummary(organizationId, festivalClassId);
 	}
 
+	countRegisteredByClass(
+		organizationId: string,
+		festivalId: string,
+	): Promise<Record<string, number>> {
+		return this.repository.countRegisteredByClass(organizationId, festivalId);
+	}
+
 	listSchedulingEligibleRegistrations(
 		organizationId: string,
 		festivalId: string,

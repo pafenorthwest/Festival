@@ -323,6 +323,24 @@ export async function queryClassRegistrationCapacitySummary(
 	};
 }
 
+export async function queryRegisteredCountsByClass(
+	runner: SqlRunner,
+	schema: string,
+	organizationId: string,
+	festivalId: string,
+): Promise<Record<string, number>> {
+	const rows = (await runner.unsafe(
+		`SELECT festival_class_id, COUNT(*)::integer AS registered_count
+		 FROM ${schema}.class_registrations
+		 WHERE organization_id = $1 AND festival_id = $2 AND state = 'registered'
+		 GROUP BY festival_class_id`,
+		[organizationId, festivalId],
+	)) as Array<{ festival_class_id: string; registered_count: number | string }>;
+	return Object.fromEntries(
+		rows.map((row) => [row.festival_class_id, Number(row.registered_count)]),
+	);
+}
+
 export async function querySchedulingEligibleRegistrations(
 	runner: SqlRunner,
 	schema: string,

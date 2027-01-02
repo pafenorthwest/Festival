@@ -2468,7 +2468,8 @@ describe("Customer Registration Routes", () => {
 
 	describe("POST checkout soft-capacity waitlist rejection (#145 + #284)", () => {
 		it("returns 400 sold_out with structured failures and waitlistedClassIds when multi-line cart contains a waitlisted class", async () => {
-			const orgRepo = new InMemoryOrganizationRepository();
+			const now = new Date("2026-05-01T12:00:00.000Z");
+			const orgRepo = new InMemoryOrganizationRepository(() => now);
 			const org = await orgRepo.createOrganization({
 				name: "Pacific Arts",
 				slug: "fest",
@@ -2589,7 +2590,6 @@ describe("Customer Registration Routes", () => {
 				status: "confirmed",
 			});
 
-			const now = new Date("2026-05-01T12:00:00.000Z");
 			const { customer, session } = await custRepo.createCustomerSession({
 				sessionId: "sess_1",
 				organizationId: org.id,
