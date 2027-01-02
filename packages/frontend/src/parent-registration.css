@@ -407,6 +407,81 @@
 	gap: 8px;
 	flex-shrink: 0;
 }
+.parent-shell .parent-field-hint {
+	display: block;
+	margin: 4px 0 14px;
+	color: #6d7178;
+	font-size: 12.5px;
+}
+/* Class results: a listing table that restacks into compact cards when its
+   own container is narrow (the side navigation shrinks the content area). */
+.parent-shell .parent-class-table-wrap {
+	container-type: inline-size;
+}
+.parent-shell .parent-class-table {
+	background: var(--bullet-panel);
+}
+.parent-shell
+	.parent-class-table
+	:is(.listing-table-header, .listing-table-row) {
+	grid-template-columns:
+		minmax(0, 2.4fr) minmax(5.5rem, 0.9fr) 4.5rem 4.5rem 5.75rem 4.5rem
+		minmax(7.5rem, 1fr);
+}
+.parent-shell .parent-class-table [role="columnheader"] {
+	overflow-wrap: normal;
+}
+.parent-shell .parent-class-table [role="cell"],
+.parent-shell .parent-class-table [role="columnheader"] {
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+.parent-shell .parent-class-table [role="columnheader"]:last-child {
+	text-align: end;
+}
+.parent-shell .parent-class-name {
+	display: grid;
+	gap: 4px;
+	justify-items: start;
+}
+.parent-shell .parent-class-name small {
+	font-size: 12.5px;
+	line-height: 1.35;
+}
+@container (max-width: 46rem) {
+	.parent-shell .parent-class-table .listing-table-header {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		padding: 0;
+		border: 0;
+		overflow: hidden;
+		clip: rect(0 0 0 0);
+		white-space: nowrap;
+	}
+	.parent-shell .parent-class-table .listing-table-row {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 10px 16px;
+		padding: 14px 16px;
+	}
+	.parent-shell
+		.parent-class-table
+		:is(.parent-class-name, .parent-class-status, .parent-class-action) {
+		grid-column: 1 / -1;
+	}
+	.parent-shell .parent-class-table [data-label]::before {
+		content: attr(data-label);
+		display: block;
+		color: #6d7178;
+		font-size: 11px;
+		font-weight: 700;
+		letter-spacing: 0.06em;
+		text-transform: uppercase;
+	}
+	.parent-shell .parent-class-action > * {
+		width: 100%;
+	}
+}
 .parent-shell .parent-status,
 .parent-shell .badge:not(:where(.customer-children-table .badge)) {
 	display: inline-flex;

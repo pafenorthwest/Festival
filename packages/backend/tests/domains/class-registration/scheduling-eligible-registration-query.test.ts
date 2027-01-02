@@ -27,6 +27,11 @@ describe("scheduling eligible registration handoff", () => {
 		});
 		repo.restoreState(snapshot);
 
+		expect(await repo.countRegisteredByClass("org", "festival")).toEqual({
+			class: 1,
+		});
+		expect(await repo.countRegisteredByClass("other", "festival")).toEqual({});
+		expect(await repo.countRegisteredByClass("org", "other")).toEqual({});
 		expect(
 			await repo.listSchedulingEligibleRegistrations(
 				"org",

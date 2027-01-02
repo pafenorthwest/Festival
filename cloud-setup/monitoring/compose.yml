@@ -18,6 +18,11 @@ services:
     mem_limit: 16m
     security_opt:
       - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
   postgres-exporter:
     image: prometheuscommunity/postgres-exporter:v0.17.1
@@ -38,6 +43,11 @@ services:
     read_only: true
     security_opt:
       - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
   alloy:
     image: grafana/alloy:v1.5.1
@@ -65,9 +75,14 @@ services:
       - postgres-exporter
     networks:
       - monitoring_internal
-    mem_limit: 96m
+    mem_limit: 192m
     security_opt:
       - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
 volumes:
   alloy_data:

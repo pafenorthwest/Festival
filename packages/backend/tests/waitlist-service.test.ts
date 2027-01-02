@@ -1,7 +1,11 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
 import { CUSTOMER_STAFF_ACCESS_PRIVACY_NOTICE_VERSION } from "@festival/common";
 import { InMemoryClassEntitlementRepository } from "../src/commerce/class-entitlement-repository.js";
 import { InMemoryCustomerAccountRepository } from "../src/customer/in-memory-customer-account-repository.js";
+import {
+	ClassRegistrationService,
+	InMemoryClassRegistrationRepository,
+} from "../src/domains/class-registration/index.js";
 import { InMemoryOrganizationRepository } from "../src/repo/in-memory-organization-repository.js";
 import { InMemoryWaitlistRepository } from "../src/waitlist/in-memory-waitlist-repository.js";
 import { WaitlistService } from "../src/waitlist/waitlist-service.js";
@@ -487,6 +491,80 @@ describe("WaitlistService", () => {
 				staffAccessConsent: true,
 			});
 			expect(again.alreadyJoined).toBe(true);
+		});
+
+		it("queries confirmed class entitlements when checking active enrollment", async () => {
+			const f = await createFixture();
+			f.setPlacedCount(2);
+			const listSpy = spyOn(f.entitlementRepo, "listClassEntitlements");
+
+			await f.service.joinWaitlist({
+				organizationId: f.org.id,
+				festivalId: f.festival.id,
+				festivalClassId: f.classConfig.id,
+				parentCustomerId: f.parentCustomer.id,
+				childId: f.child.id,
+				parentName: "John Doe",
+				parentEmail: "john@example.com",
+				parentPhone: "555-123-4567",
+				staffAccessConsent: true,
+			});
+
+			expect(listSpy).toHaveBeenCalledWith({
+				organizationId: f.org.id,
+				festivalClassId: f.classConfig.id,
+				childId: f.child.id,
+				status: "confirmed",
+			});
+		});
+
+		it("projects canonical waitlist entry without calling findEntryById when sharing canonical store", async () => {
+			const f = await createFixture();
+			f.setPlacedCount(2);
+			const classRegRepo = new InMemoryClassRegistrationRepository();
+			const classRegistrations = new ClassRegistrationService(classRegRepo);
+			const waitlistRepo = Object.assign(new InMemoryWaitlistRepository(), {
+				sharesCanonicalRegistrationStore: true as const,
+			});
+			const findEntrySpy = spyOn(waitlistRepo, "findEntryById");
+			const service = new WaitlistService({
+				waitlistRepo,
+				orgRepo: f.orgRepo,
+				customerRepo: f.customerRepo,
+				entitlementCount: async () => 2,
+				entitlementRepository: f.entitlementRepo,
+				classRegistrations,
+			});
+
+			const result = await service.joinWaitlist({
+				organizationId: f.org.id,
+				festivalId: f.festival.id,
+				festivalClassId: f.classConfig.id,
+				parentCustomerId: f.parentCustomer.id,
+				childId: f.child.id,
+				parentName: "John Doe",
+				parentEmail: "john@example.com",
+				parentPhone: "555-123-4567",
+				staffAccessConsent: true,
+			});
+
+			const canonical = await classRegistrations.findById(
+				f.org.id,
+				result.registrationId,
+			);
+			expect(canonical).not.toBeNull();
+			expect(canonical?.state).toBe("waitlist");
+			expect(findEntrySpy).not.toHaveBeenCalled();
+			expect(result.entry).toMatchObject({
+				id: canonical?.id,
+				status: "active",
+				joinedAt: canonical?.queuedAt ?? canonical?.createdAt,
+				festivalClassId: f.classConfig.id,
+				childId: f.child.id,
+				parentName: "John Doe",
+				parentEmail: "john@example.com",
+				parentPhone: "555-123-4567",
+			});
 		});
 	});
 

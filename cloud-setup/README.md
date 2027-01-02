@@ -141,6 +141,7 @@ treating the stack as a public production service.
 
 ## Related Documentation
 
+- [Production PostgreSQL Backups (`cloud-setup/backup/README.md`)](backup/README.md) — install, schedule, inspect, modify, and stop the production database backup job.
 - [Host Monitoring Stack (`cloud-setup/monitoring/README.md`)](monitoring/README.md) — optional isolated host, container, PostgreSQL, and HTTP telemetry under `/opt/monitoring/`.
 - [Monitoring Alerts, Synthetics, and Runbooks (`cloud-setup/monitoring/alerts-and-synthetics.md`)](monitoring/alerts-and-synthetics.md) — Grafana Cloud alert rules, synthetic checks, dashboard queries, and alert triage runbooks.
 - [Production Edge and Network Hardening (`cloud-setup/hardening/README.md`)](hardening/README.md) — edge firewalling (`UFW` + `DOCKER-USER`), port/route verification, secret rotation, and incident containment runbooks.

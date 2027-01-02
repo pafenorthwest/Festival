@@ -73,7 +73,7 @@ CREATE FUNCTION orgs.lock_class_capacity_cutoff() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 BEGIN
-    PERFORM pg_advisory_xact_lock(hashtextextended('orgs:class-capacity-cutoff', 0));
+    PERFORM pg_advisory_xact_lock(hashtextextended(TG_TABLE_SCHEMA || ':class-capacity-cutoff', 0));
     RETURN NULL;
 END;
 $$;
@@ -3194,6 +3194,13 @@ CREATE INDEX idx_class_checkout_executions_running_lease ON orgs.class_checkout_
 
 
 --
+-- Name: idx_class_entitlements_active_child_class; Type: INDEX; Schema: orgs; Owner: -
+--
+
+CREATE UNIQUE INDEX idx_class_entitlements_active_child_class ON orgs.class_entitlements USING btree (organization_id, festival_class_id, child_id) WHERE (status = ANY (ARRAY['confirmed'::text, 'waitlisted'::text]));
+
+
+--
 -- Name: idx_class_entitlements_checkout_intent; Type: INDEX; Schema: orgs; Owner: -
 --
 
@@ -3894,17 +3901,31 @@ CREATE TRIGGER lock_class_capacity_cutoff BEFORE INSERT OR DELETE OR UPDATE ON o
 
 
 --
--- Name: class_registrations lock_class_capacity_cutoff; Type: TRIGGER; Schema: orgs; Owner: -
---
-
-CREATE TRIGGER lock_class_capacity_cutoff BEFORE INSERT OR DELETE OR UPDATE ON orgs.class_registrations FOR EACH STATEMENT EXECUTE FUNCTION orgs.lock_class_capacity_cutoff();
-
-
---
 -- Name: festival_class_configurations lock_class_capacity_cutoff; Type: TRIGGER; Schema: orgs; Owner: -
 --
 
 CREATE TRIGGER lock_class_capacity_cutoff BEFORE INSERT OR DELETE OR UPDATE ON orgs.festival_class_configurations FOR EACH STATEMENT EXECUTE FUNCTION orgs.lock_class_capacity_cutoff();
+
+
+--
+-- Name: class_registrations lock_class_capacity_cutoff_delete; Type: TRIGGER; Schema: orgs; Owner: -
+--
+
+CREATE TRIGGER lock_class_capacity_cutoff_delete AFTER DELETE ON orgs.class_registrations FOR EACH ROW WHEN ((old.state = 'registered'::text)) EXECUTE FUNCTION orgs.lock_class_capacity_cutoff();
+
+
+--
+-- Name: class_registrations lock_class_capacity_cutoff_insert; Type: TRIGGER; Schema: orgs; Owner: -
+--
+
+CREATE TRIGGER lock_class_capacity_cutoff_insert AFTER INSERT ON orgs.class_registrations FOR EACH ROW WHEN ((new.state = 'registered'::text)) EXECUTE FUNCTION orgs.lock_class_capacity_cutoff();
+
+
+--
+-- Name: class_registrations lock_class_capacity_cutoff_update; Type: TRIGGER; Schema: orgs; Owner: -
+--
+
+CREATE TRIGGER lock_class_capacity_cutoff_update AFTER UPDATE ON orgs.class_registrations FOR EACH ROW WHEN (((old.state = 'registered'::text) OR (new.state = 'registered'::text))) EXECUTE FUNCTION orgs.lock_class_capacity_cutoff();
 
 
 --

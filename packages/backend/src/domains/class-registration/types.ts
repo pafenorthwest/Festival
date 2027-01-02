@@ -190,6 +190,10 @@ export interface ClassRegistrationRepository {
 		organizationId: string,
 		festivalClassId: string,
 	): Promise<ClassRegistrationCapacitySummary | null>;
+	countRegisteredByClass(
+		organizationId: string,
+		festivalId: string,
+	): Promise<Record<string, number>>;
 	listSchedulingEligibleRegistrations(
 		organizationId: string,
 		festivalId: string,

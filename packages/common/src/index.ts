@@ -1,4 +1,5 @@
 export * from "./accompanist.js";
+export * from "./admin-registration-metrics.js";
 export * from "./availability.js";
 export * from "./billing.js";
 export * from "./catalog.js";

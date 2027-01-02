@@ -1,10 +1,9 @@
-import { createMemo, For, Match, Show, Switch } from "solid-js";
+import { createMemo, Show } from "solid-js";
 import { Button } from "../../components/Button.js";
 import { FestivalPieceEditor } from "../../components/FestivalPieceEditor.js";
 import { FestivalRegistrationCartView } from "../../components/FestivalRegistrationCartView.js";
 import { FestivalRegistrationContext } from "../../components/FestivalRegistrationContext.js";
 import { FestivalRegistrationPerformanceOptions } from "../../components/FestivalRegistrationPerformanceOptions.js";
-import { buildFestivalRegistrationClassPath } from "../../lib/routes.js";
 import {
 	doesClassRequireConcerto,
 	isInstrumentSelectionValid,
@@ -14,11 +13,9 @@ import { AvailableOffersSection } from "./AvailableOffersSection.js";
 import { ClassRegistrationSummarySidebar } from "./ClassRegistrationSummarySidebar.js";
 import { EnsembleDraftPanel } from "./EnsembleDraftPanel.js";
 import { EnsembleWorkspaceSection } from "./EnsembleWorkspaceSection.js";
+import { FestivalClassResultsTable } from "./FestivalClassResultsTable.js";
 import { RegistrationBlockersPanel } from "./RegistrationBlockersPanel.js";
-import {
-	collectRegistrationBlockers,
-	formatPrerequisiteBlockerMessage,
-} from "./registrationBlockers.js";
+import { collectRegistrationBlockers } from "./registrationBlockers.js";
 import { SharedFormWaitlistControls } from "./SharedFormWaitlistControls.js";
 import type {
 	FestivalClassRegistrationPageProps,
@@ -72,132 +69,6 @@ export function FestivalRegistrationCartSection(props: RegistrationViewProps) {
 					: "Continue registration"}
 			</Button>
 		</>
-	);
-}
-
-function ClassRowActionButton(props: {
-	page: FestivalClassRegistrationPageProps;
-	state: FestivalRegistrationPageState;
-	classId: string;
-	status: string;
-}) {
-	const { page, state } = props;
-	const isWaitlist = () => props.status === "Waitlist";
-	return (
-		<Switch>
-			<Match when={props.status === "Purchased"}>
-				<Button
-					type="button"
-					variant="secondary"
-					onClick={() => page.app.navigate(`/org/${page.slug}/account/classes`)}
-				>
-					View registration
-				</Button>
-			</Match>
-			<Match
-				when={
-					props.status !== "In cart" && props.status !== "Waitlist confirmed"
-				}
-			>
-				<Button
-					type="button"
-					variant={isWaitlist() ? "secondary" : "primary"}
-					disabled={
-						state.isRegistrationBlocked() ||
-						state.options.classesLoading() ||
-						(!isWaitlist() &&
-							!state.classOptionEligibility.isEligible(props.classId))
-					}
-					onClick={() =>
-						page.app.navigate(
-							buildFestivalRegistrationClassPath(
-								page.slug,
-								page.festivalSlug,
-								props.classId,
-							),
-						)
-					}
-				>
-					{isWaitlist()
-						? state.classOptionEligibility.getOption(props.classId)
-								?.waitlistRequiredPrerequisite
-							? "View Waitlist"
-							: "Join Waitlist"
-						: "Register"}
-				</Button>
-			</Match>
-		</Switch>
-	);
-}
-
-function WorkspaceClassRow(props: {
-	page: FestivalClassRegistrationPageProps;
-	state: FestivalRegistrationPageState;
-	cls: FestivalRegistrationPageState["eligibleClasses"] extends () => (infer T)[]
-		? T
-		: never;
-}) {
-	const { state, cls } = props;
-	const rowStatus = () => {
-		return !state.isPurchased(cls.id) && state.isWaitlistConfirmed(cls.id)
-			? "Waitlist confirmed"
-			: state.status(cls.id);
-	};
-	return (
-		<article class="parent-list-row">
-			<div class="parent-row-main">
-				<div class="parent-row-heading">
-					<h3>{cls.displayName}</h3>
-					<Show when={cls.collaborative}>
-						<span class="parent-badge parent-status-neutral">
-							Ensemble ({cls.minimumPerformers ?? 3}–
-							{cls.maximumPerformers ?? 6})
-						</span>
-					</Show>
-					<span
-						class={`parent-badge ${rowStatus() === "Available" || rowStatus() === "Waitlist confirmed" ? "parent-status-available" : rowStatus() === "Waitlist" ? "parent-status-waitlist" : "parent-status-neutral"}`}
-					>
-						{rowStatus()}
-					</span>
-				</div>
-				<p>
-					Ages {cls.minimumAge}–{cls.maximumAge} · Up to{" "}
-					{cls.maximumPerformancePieces}{" "}
-					{cls.maximumPerformancePieces === 1 ? "piece" : "pieces"} ·{" "}
-					{cls.performanceMinutes} minutes
-				</p>
-				<Show
-					when={
-						!state.classOptionEligibility.isEligible(cls.id) &&
-						rowStatus() !== "In cart" &&
-						rowStatus() !== "Purchased" &&
-						rowStatus() !== "Waitlist" &&
-						rowStatus() !== "Waitlist confirmed"
-					}
-				>
-					<p class="muted">
-						{(() => {
-							const info = state.classOptionEligibility.getOption(cls.id);
-							if (info?.reasonCode === "MISSING_PREREQUISITE") {
-								return formatPrerequisiteBlockerMessage(
-									info.missingPrerequisite ?? info.dependencyDescriptor,
-								);
-							}
-							return state.classOptionEligibility.selectedReason(cls.id);
-						})()}
-					</p>
-				</Show>
-			</div>
-			<div class="parent-row-actions">
-				<strong>${cls.price}</strong>
-				<ClassRowActionButton
-					page={props.page}
-					state={state}
-					classId={cls.id}
-					status={rowStatus()}
-				/>
-			</div>
-		</article>
 	);
 }
 
@@ -258,20 +129,20 @@ export function FestivalRegistrationWorkspaceView(
 				<Show when={state.options.classesLoading()}>
 					<p role="status">Loading classes…</p>
 				</Show>
-				<section class="parent-panel">
-					<For each={state.eligibleClasses()}>
-						{(cls) => <WorkspaceClassRow page={page} state={state} cls={cls} />}
-					</For>
-					<Show
-						when={
-							!state.options.classesLoading() &&
-							!state.options.classesError() &&
-							state.eligibleClasses().length === 0
-						}
-					>
+				<Show when={state.eligibleClasses().length > 0}>
+					<FestivalClassResultsTable page={page} state={state} />
+				</Show>
+				<Show
+					when={
+						!state.options.classesLoading() &&
+						!state.options.classesError() &&
+						state.eligibleClasses().length === 0
+					}
+				>
+					<section class="parent-panel">
 						<p>No age-appropriate classes are available for this selection.</p>
-					</Show>
-				</section>
+					</section>
+				</Show>
 			</Show>
 			<p class="parent-note">
 				Class availability is checked again at checkout. Adding a class does not

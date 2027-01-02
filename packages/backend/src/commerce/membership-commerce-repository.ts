@@ -169,6 +169,7 @@ export interface MembershipCommerceRepository {
 		organizationId: string,
 		id: string,
 		status: ClassEntitlementStatus,
+		expectedStatus?: ClassEntitlementStatus | ClassEntitlementStatus[],
 	): Promise<ClassEntitlement | null>;
 }
 
@@ -416,12 +417,14 @@ export class InMemoryMembershipCommerceRepository
 		organizationId: string,
 		id: string,
 		status: ClassEntitlementStatus,
+		expectedStatus?: ClassEntitlementStatus | ClassEntitlementStatus[],
 	) {
 		return updateClassEntitlementStatusInStore(
 			this.state,
 			organizationId,
 			id,
 			status,
+			expectedStatus,
 		);
 	}
 }

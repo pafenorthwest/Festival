@@ -1,6 +1,10 @@
 import type { ClassEntitlement } from "@festival/common";
 import { sql } from "bun";
 import {
+	acquireClassCapacityLockTx,
+	acquireClassRegistrationAdvisoryLocksTx,
+} from "../class-registration/index.js";
+import {
 	type ClassCheckoutDomainEvent,
 	ClassCheckoutEventBus,
 } from "./events.js";
@@ -11,6 +15,11 @@ export interface DropTransferTransactionalDeps {
 	entitlements: CheckoutCommerceReadPort;
 	changeRepo: RegistrationChangeRepository;
 	eventBus?: ClassCheckoutEventBus;
+}
+
+export interface DropTransferTransactionOptions {
+	organizationId?: string;
+	entitlementIds?: readonly string[];
 }
 
 interface SnapshotCapable {
@@ -133,9 +142,20 @@ function prepareNonSqlBindings(deps: DropTransferTransactionalDeps): {
 	};
 }
 
+function resolveTransactionSchema(
+	deps: DropTransferTransactionalDeps,
+): string | null {
+	return (
+		deps.entitlements.getTransactionSchema?.() ??
+		deps.changeRepo.getTransactionSchema?.() ??
+		null
+	);
+}
+
 export async function runDropTransferTransaction<T>(
 	deps: DropTransferTransactionalDeps,
 	work: (txDeps: DropTransferTransactionalDeps) => Promise<T>,
+	options?: DropTransferTransactionOptions,
 ): Promise<T> {
 	const stagedEvents: ClassCheckoutDomainEvent[] = [];
 	const stagedBus = new ClassCheckoutEventBus();
@@ -156,8 +176,21 @@ export async function runDropTransferTransaction<T>(
 	let result: T;
 	try {
 		result = usesSqlTx
-			? await sql.begin(async (tx) =>
-					work({
+			? await sql.begin(async (tx) => {
+					const schema = resolveTransactionSchema(deps);
+					if (schema) {
+						// Acquire capacity cutoff lock before any reads, capacity checks, or updates
+						// so DropTransferService serializes cleanly with concurrent checkouts.
+						await acquireClassCapacityLockTx(tx, schema);
+						if (options?.organizationId && options.entitlementIds?.length) {
+							await acquireClassRegistrationAdvisoryLocksTx(
+								tx,
+								options.organizationId,
+								options.entitlementIds,
+							);
+						}
+					}
+					return work({
 						entitlements: deps.entitlements.withTransaction
 							? deps.entitlements.withTransaction(tx)
 							: nonSql.entitlements,
@@ -165,8 +198,8 @@ export async function runDropTransferTransaction<T>(
 							? deps.changeRepo.withTransaction(tx)
 							: nonSql.changeRepo,
 						eventBus: stagedBus,
-					}),
-				)
+					});
+				})
 			: await work({
 					entitlements: nonSql.entitlements,
 					changeRepo: nonSql.changeRepo,

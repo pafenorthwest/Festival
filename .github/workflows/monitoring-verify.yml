@@ -168,6 +168,16 @@ jobs:
             prom/prometheus:v3.1.0 \
             test rules /monitoring/upstream-dns-alert-rules.test.yml
 
+          docker run --rm --entrypoint promtool \
+            -v "$PWD/cloud-setup/monitoring:/monitoring:ro" \
+            prom/prometheus:v3.1.0 \
+            check rules /monitoring/surge-alert-rules.yml
+
+          docker run --rm --entrypoint promtool \
+            -v "$PWD/cloud-setup/monitoring:/monitoring:ro" \
+            prom/prometheus:v3.1.0 \
+            test rules /monitoring/surge-alert-rules.test.yml
+
       - name: Full container stack smoke, integration, and resource budget verification
         run: |
           set -euo pipefail
@@ -428,6 +438,8 @@ jobs:
               "festival_operational_pending_shopify_webhooks": 5.0,
               "festival_operational_running_class_checkouts": 0.0,
               "festival_operational_recovery_required_class_checkouts": 0.0,
+              "festival_operational_blocked_lock_queries": 0.0,
+              "festival_operational_idle_in_transaction_sessions": 0.0,
           }
           for metric, expected in expected_exact.items():
               m = re.search(rf'^{re.escape(metric)}(?:\{{[^}}]*\}})?\s+([0-9.eE+-]+)$', text, re.MULTILINE)
@@ -698,9 +710,9 @@ jobs:
 
           if alloy_mem_mib is None:
               sys.exit("ERROR: Could not find alloy container in docker stats")
-          if alloy_mem_mib >= 96.0:
-              sys.exit(f"ERROR: Alloy memory usage {alloy_mem_mib:.2f} MiB exceeded 96 MiB budget")
-          print(f"Alloy outage memory check passed: {alloy_mem_mib:.2f} MiB < 96 MiB (RestartCount=0, OOMKilled=false)")
+          if alloy_mem_mib >= 192.0:
+              sys.exit(f"ERROR: Alloy memory usage {alloy_mem_mib:.2f} MiB exceeded 192 MiB budget")
+          print(f"Alloy outage memory check passed: {alloy_mem_mib:.2f} MiB < 192 MiB (RestartCount=0, OOMKilled=false)")
           PY
 
           echo "=== 12. Restoring remote_write proxy to 200 and verifying recovery ==="
@@ -770,7 +782,7 @@ jobs:
           print("| Metric | Steady State | During 70s 503 Outage | Budget / Target |")
           print("| --- | --- | --- | --- |")
           for svc, budget in (
-              ("alloy", "96 MiB"),
+              ("alloy", "192 MiB"),
               ("postgres-exporter", "24 MiB"),
               ("docker-socket-proxy", "16 MiB"),
           ):

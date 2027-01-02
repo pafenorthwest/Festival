@@ -237,7 +237,7 @@ export async function startNewMembershipCartAndCheckout(
 			},
 		);
 	} catch (_error) {
-		await deps.checkout.markFailed(intent.id);
+		await deps.checkout.markFailed(intent.id, input.organizationId);
 		throw retryableCheckoutError();
 	}
 }
@@ -298,7 +298,7 @@ export async function resumeMembershipCheckoutOutcome(
 			},
 		);
 	} catch (_error) {
-		await deps.checkout.markFailed(outcome.intent.id);
+		await deps.checkout.markFailed(outcome.intent.id, input.organizationId);
 		throw retryableCheckoutError();
 	}
 }

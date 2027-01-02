@@ -68,8 +68,6 @@ jobs:
             psql -h 127.0.0.1 -p 5432 -U postgres -d postgres -v ON_ERROR_STOP=1 \
             -c "DROP DATABASE IF EXISTS festival_parity;" \
             -c "CREATE DATABASE festival_parity;"
-          docker run --rm --network host -e PGPASSWORD=postgres -v "${PWD}:/workspace:ro" -w /workspace postgres:17-alpine \
-            psql -h 127.0.0.1 -p 5432 -U postgres -d festival_parity -v ON_ERROR_STOP=1 -f database/postgres17-schema.sql
           DATABASE_URL="postgres://postgres:postgres@127.0.0.1:5432/festival_parity" bun run migrate
           docker run --rm --network host -e PGPASSWORD=postgres postgres:17-alpine \
             pg_dump -h 127.0.0.1 -p 5432 -U postgres -d festival_parity \
@@ -124,6 +122,7 @@ jobs:
             test "$(git rev-parse HEAD)" = "$DEPLOY_SHA"
             git diff --quiet
             git diff --cached --quiet
+            docker compose --env-file cloud-setup/.env -f cloud-setup/compose.yml stop backend frontend postgres || true
             bash cloud-setup/03-prepare-images.sh
             docker compose --env-file cloud-setup/.env -f cloud-setup/compose.yml up -d postgres --wait
             docker run --rm --network festival-cloud_default --env-file cloud-setup/.env \
@@ -131,6 +130,8 @@ jobs:
               -e DB_USER=festivaladmin -e DB_SSL=false -e DB_SCHEMA=orgs \
               -v "${PWD}:/app:ro" -w /app oven/bun:1.4.2-alpine bun run scripts/migrate.ts
             docker compose --env-file cloud-setup/.env -f cloud-setup/compose.yml up -d --no-build --pull never
+            docker image prune -f
+            docker builder prune -f --filter "until=24h"
 
   smoke-test:
     needs: deploy-integration

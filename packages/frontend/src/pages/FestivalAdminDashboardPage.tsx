@@ -1,6 +1,7 @@
 import { createEffect, createResource, createSignal, Show } from "solid-js";
 import type { FestivalAppController } from "../app/useFestivalAppController.js";
 import { AccessDeniedPanel } from "../components/AccessDeniedPanel.js";
+import { AdminRegistrationSurgeMetrics } from "../components/AdminRegistrationSurgeMetrics.js";
 import { Button } from "../components/Button.js";
 import { getAdminFestival } from "../lib/api.js";
 import { readSafeResource } from "../lib/readSafeResource.js";
@@ -168,6 +169,21 @@ export function FestivalAdminDashboardPage(props: {
 							<strong>Communications</strong>
 							<span>Manage message templates and view delivery logs.</span>
 						</button>
+						<button
+							type="button"
+							class="admin-workflow-card"
+							onClick={() =>
+								document
+									.getElementById("registration-surge-metrics")
+									?.scrollIntoView({ behavior: "smooth" })
+							}
+						>
+							<strong>Surge Metrics</strong>
+							<span>
+								Read-only view of unpaid carts, time-to-pay, and class buffer
+								usage.
+							</span>
+						</button>
 						<Show when={props.app.canAccessRegistrarLookup?.()}>
 							<button
 								type="button"
@@ -193,6 +209,11 @@ export function FestivalAdminDashboardPage(props: {
 							</button>
 						</Show>
 					</div>
+
+					<AdminRegistrationSurgeMetrics
+						slug={props.slug}
+						idToken={userToken()}
+					/>
 
 					<Show when={props.app.isDropTransferEnabled()}>
 						<section

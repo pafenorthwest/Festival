@@ -93,6 +93,14 @@ export class PostgresOrganizationRepository
 		return res;
 	}
 
+	override listFestivals(
+		...args: Parameters<OrganizationRepository["listFestivals"]>
+	) {
+		return this.readCache.getOrLoadFestivals(args[0], () =>
+			super.listFestivals(...args),
+		);
+	}
+
 	override findFestivalByShortName(
 		...args: Parameters<OrganizationRepository["findFestivalByShortName"]>
 	) {

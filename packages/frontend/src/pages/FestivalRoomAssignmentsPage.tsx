@@ -351,7 +351,7 @@ export function FestivalRoomAssignmentsPage(props: {
 						refresh={capacityRefresh()}
 						roomDayRequest={roomDayRequest()}
 						onSave={(saved) => mutateCapacitySummary(saved)}
-						onRefresh={(latest) => mutateCapacitySummary(latest)}
+						onRefresh={() => void refetchCapacitySummary()}
 					/>
 				)}
 			</Show>

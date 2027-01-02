@@ -12,7 +12,7 @@ Deploy or update this stack independently from application releases so monitorin
 - **Zero host ports**: All 3 containers (`docker-socket-proxy`, `postgres-exporter`, `alloy`) publish `0` host ports. Telemetry flows outbound only over HTTPS `remote_write` to Grafana Cloud.
 - **Scoped Docker discovery**: `docker-socket-proxy` exposes read-only container and network endpoints (`CONTAINERS: 1`, `NETWORKS: 1`) required by Alloy Docker discovery without mounting the raw Docker socket into Alloy.
 - **PostgreSQL 17 exporter compatibility**: Runs `prometheuscommunity/postgres-exporter:v0.17.1` with `--extend.query-path` and `--collector.stat_checkpointer` for PostgreSQL 17 compatibility.
-- **Low RAM footprint & bounded buffering**: Designed for low memory overhead on a 2 GB host (136 MiB combined container memory ceiling: `16m` proxy, `24m` postgres-exporter, `96m` alloy; `COMPOSE_PARALLEL_LIMIT=1` serial image pulls). `config.alloy` configures bounded `wal` and `queue_config` limits to protect the 96 MiB Alloy memory cap during `remote_write` interruptions.
+- **Low RAM footprint & bounded buffering**: Designed for low memory overhead on a 2 GB host (232 MiB combined container memory ceiling: `16m` proxy, `24m` postgres-exporter, `192m` alloy; `COMPOSE_PARALLEL_LIMIT=1` serial image pulls). `config.alloy` configures bounded `wal` and `queue_config` limits to protect the 192 MiB Alloy memory cap during `remote_write` interruptions.
 - **Privacy & PII boundary**: Zero log lines, zero client IP addresses, and zero user/order PII leave the host, matching `PrivacyPolicyPage.tsx`. Nginx access logs are parsed locally in Alloy into bounded counters/histograms (`method`, `route_group`, `status_class`) and dropped (`forward_to = []`).
 - **Least-privilege Postgres role & credential scoping**: `festival_monitor` holds `pg_monitor` plus `EXECUTE` on two `SECURITY DEFINER` functions in a dedicated `monitoring` schema: `monitoring.operational_counts()` and `monitoring.security_counts()` (added in PR `#521`). It has zero direct access to `orgs.*` tables and does not affect `--schema=orgs` parity checks. `FESTIVAL_MONITOR_PASSWORD` is passed only to `postgres-exporter` (never to `alloy` or `docker-socket-proxy`), and `01-postgres-monitor-role.sql` never echoes the password during provisioning or rotation.
 - **Zero impact on `/opt/Festival`**: Installing or running `/opt/monitoring` never modifies `/opt/Festival` (`git diff --quiet` stays clean) and never alters `cloud-setup/.env` or `cloud-setup/02-validate-env.sh`.
@@ -23,10 +23,10 @@ Representative CI baseline measured end-to-end via `.github/workflows/monitoring
 
 | Container | Steady Memory | 45s HTTP 503 Outage | Memory Cap | CPU | Notes |
 | --- | --- | --- | --- | --- | --- |
-| `alloy` | `57.73 MiB` | `59.35 MiB` | `<= 96 MiB` | `0.24%-0.44%` | ~36.6 MiB headroom, `188.0 KiB` WAL disk, `RestartCount=0`, `OOMKilled=false` |
+| `alloy` | `57.73 MiB` | `59.35 MiB` | `<= 192 MiB` | `0.24%-0.44%` | ~132.6 MiB headroom, `188.0 KiB` WAL disk, `RestartCount=0`, `OOMKilled=false` |
 | `postgres-exporter` | `7.77 MiB` | `8.14 MiB` | `<= 24 MiB` | `0.00%` | - |
 | `docker-socket-proxy` | `3.35 MiB` | `3.60 MiB` | `<= 16 MiB` | `0.01%-0.02%` | - |
-| **Combined stack** | **`~68.9 MiB`** | **`~71.1 MiB`** | **`<= 136 MiB`** | - | All containers healthy, `0` host ports |
+| **Combined stack** | **`~68.9 MiB`** | **`~71.1 MiB`** | **`<= 232 MiB`** | - | All containers healthy, `0` host ports |
 
 - **60-second PostgreSQL query overhead**: `SELECT * FROM monitoring.operational_counts();` under representative seeded load (2,000 `orgs.shopify_webhook_deliveries` rows + 10 `orgs.schema_migrations` rows) measured `0.041 ms` planning time and `4.050 ms` execution time (`shared hit=584`).
 - **Remote-write queue headroom**: Bounded `wal` (`30m` truncate/max keepalive) and `queue_config` (`capacity=2500`, `max_shards=2`, `max_samples_per_send=500`, `max_backoff=30s`, `retry_on_http_429=true`) survived a 45s HTTP 503 `remote_write` interruption (`rejected=6`) and drained buffered samples cleanly on recovery (`forwarded=12 -> 19`).

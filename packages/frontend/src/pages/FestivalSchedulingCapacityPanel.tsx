@@ -224,7 +224,10 @@ export function FestivalSchedulingCapacityPanel(props: {
 	async function refreshCapacity() {
 		try {
 			const latest = await refetch();
-			if (latest) props.onRefresh?.(latest);
+			// A newer load can supersede this one while it is pending. refetch()
+			// still returns the superseded response, so only publish the panel's
+			// current capacity.
+			if (latest && latest === data()) props.onRefresh?.(latest);
 		} catch {
 			// The panel already shows its own load error with a Retry button.
 		}

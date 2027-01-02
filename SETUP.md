@@ -81,39 +81,32 @@ The checked-in script currently creates:
 - role `festivaladmin`
 - database `festival_sepv2_db`
 
-### 3.2 Create the application schema
+### 3.2 Initialize and migrate the database
 
-The backend creates tables inside `${DB_SCHEMA}`, but it does not create the schema itself. Create the schema before starting the backend.
+After creating the role and database, set the local connection values in
+`.env` as described in section 4. Use the default schema for automatic
+initialization:
 
-Example using the default local values in the env files:
-
-```bash
-psql -U festivaladmin -d festival_sepv2_db -c 'CREATE SCHEMA IF NOT EXISTS orgs AUTHORIZATION festivaladmin;'
+```dotenv
+DB_SCHEMA=orgs
 ```
 
-If you change `DB_SCHEMA`, change the SQL command to use the same schema name.
-
-This alignment is mandatory:
-- `DB_SCHEMA=orgs` means you must create schema `orgs`.
-- `DB_SCHEMA=festival_local` means you must create schema `festival_local`.
-
-Do not rely on `public`. The repository explicitly treats the schema as operator-managed.
-
-### 3.3 Apply table setup and updates
-
-Fresh Docker Compose databases bootstrap from the generated PostgreSQL 17 schema snapshot in [`database/postgres17-schema.sql`](database/postgres17-schema.sql). For existing or retained databases—and after bootstrapping a new database—apply pending versioned SQL migrations in [`database/migrations/`](database/migrations/) using [`scripts/migrate.ts`](scripts/migrate.ts):
+From the repository root, run the migrations before starting the backend:
 
 ```bash
 bun run migrate
 ```
 
-`bun run migrate` acquires a PostgreSQL advisory lock, verifies checksums for previously applied migrations recorded in `orgs.schema_migrations`, and applies each pending `.sql` file in its own transaction. See [`database/migrations/README.md`](database/migrations/README.md) for the full migration protocol.
+On a fresh database, the migration runner loads the [PostgreSQL 17 schema
+snapshot](database/postgres17-schema.sql) and applies the versioned migrations.
+Docker Compose loads the same snapshot when it initializes a new database
+volume. Run `bun run migrate` to apply pending migrations to a Docker Compose
+database, including one on a retained volume. If you use a custom `DB_SCHEMA`,
+provision its schema and base tables before running migrations.
 
-Backend startup (`bun run dev:backend`) also calls `repository.ensureReady()` via `createApp()` to ensure the canonical tables exist inside `DB_SCHEMA`. The schema name must match your `.env` exactly:
-
-```dotenv
-DB_SCHEMA=orgs
-```
+The runner verifies checksums for previously applied migrations and applies
+each pending migration in its own transaction under a PostgreSQL advisory
+lock. See the [migration protocol](database/migrations/README.md) for details.
 
 ## 4. Align the env files
 

@@ -1,0 +1,10 @@
+[Unit]
+Description=Back up the Festival production PostgreSQL database
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/usr/local/bin/festival-db-backup.sh
+TimeoutStartSec=infinity

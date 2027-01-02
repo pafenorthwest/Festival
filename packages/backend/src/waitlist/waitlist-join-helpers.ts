@@ -47,6 +47,7 @@ async function childHasActiveEntitlement(
 				organizationId,
 				festivalClassId,
 				childId,
+				status: "confirmed",
 			},
 		);
 		return entitlements.some((e) => isPlacedEntitlement(e.status));
@@ -299,6 +300,29 @@ async function persistCanonicalWaitlistRegistration(
 	}
 }
 
+function projectCanonicalWaitlistEntry(
+	registration: ClassRegistrationRecord,
+): FestivalClassWaitlistEntry {
+	const status =
+		registration.state === "waitlist" ||
+		registration.state === "available_for_registration"
+			? "active"
+			: "withdrawn";
+	return {
+		id: registration.id,
+		organizationId: registration.organizationId,
+		festivalId: registration.festivalId,
+		festivalClassId: registration.festivalClassId,
+		parentCustomerId: registration.parentCustomerId,
+		childId: registration.childId,
+		status,
+		joinedAt: registration.queuedAt ?? registration.createdAt,
+		withdrawnAt: registration.withdrawnAt,
+		createdAt: registration.createdAt,
+		updatedAt: registration.updatedAt,
+	};
+}
+
 export async function executeJoinWaitlist(
 	deps: WaitlistServiceDependencies,
 	input: JoinWaitlistInputParams,
@@ -366,23 +390,25 @@ export async function executeJoinWaitlist(
 		validatedTeacher,
 		nowIso,
 	);
-	await deps.customerRepo.applyCustomerProfile({
-		organizationId: input.organizationId,
-		customerId: input.parentCustomerId,
-		source: "festival",
-		updatedAtIso: nowIso,
-		profile: {
-			name: validated.parentName,
-			email: validated.parentEmail,
-			phone: validated.parentPhone,
-		},
-	});
-	await deps.customerRepo.recordStaffAccessConsent({
-		organizationId: input.organizationId,
-		customerId: input.parentCustomerId,
-		privacyNoticeVersion: CUSTOMER_STAFF_ACCESS_PRIVACY_NOTICE_VERSION,
-		consentedAtIso: nowIso,
-	});
+	await Promise.all([
+		deps.customerRepo.applyCustomerProfile({
+			organizationId: input.organizationId,
+			customerId: input.parentCustomerId,
+			source: "festival",
+			updatedAtIso: nowIso,
+			profile: {
+				name: validated.parentName,
+				email: validated.parentEmail,
+				phone: validated.parentPhone,
+			},
+		}),
+		deps.customerRepo.recordStaffAccessConsent({
+			organizationId: input.organizationId,
+			customerId: input.parentCustomerId,
+			privacyNoticeVersion: CUSTOMER_STAFF_ACCESS_PRIVACY_NOTICE_VERSION,
+			consentedAtIso: nowIso,
+		}),
+	]);
 	const canonicalRegistration = await persistCanonicalWaitlistRegistration(
 		deps,
 		input,
@@ -390,12 +416,14 @@ export async function executeJoinWaitlist(
 		validated.childId,
 		details,
 	);
-	const canonicalEntry =
-		canonicalRegistration &&
-		(await deps.waitlistRepo.findEntryById?.(
-			input.organizationId,
-			canonicalRegistration.registration.id,
-		));
+	const canonicalEntry = canonicalRegistration
+		? deps.waitlistRepo.sharesCanonicalRegistrationStore
+			? projectCanonicalWaitlistEntry(canonicalRegistration.registration)
+			: await deps.waitlistRepo.findEntryById?.(
+					input.organizationId,
+					canonicalRegistration.registration.id,
+				)
+		: undefined;
 	if (canonicalEntry?.status === "withdrawn") {
 		throw new AppError(
 			"Waitlist entry was withdrawn before joining completed.",
@@ -403,18 +431,19 @@ export async function executeJoinWaitlist(
 		);
 	}
 	// PostgreSQL projects the same row. Only a separate waitlist store needs a write.
-	const result = canonicalEntry
-		? {
-				entry: canonicalEntry,
-				alreadyJoined: canonicalRegistration.alreadyJoined,
-			}
-		: await deps.waitlistRepo.createOrReactivateEntry({
-				organizationId: input.organizationId,
-				festivalId: classConfig.festivalId,
-				festivalClassId: classConfig.id,
-				parentCustomerId: input.parentCustomerId,
-				childId: validated.childId,
-			});
+	const result =
+		canonicalEntry && canonicalRegistration
+			? {
+					entry: canonicalEntry,
+					alreadyJoined: canonicalRegistration.alreadyJoined,
+				}
+			: await deps.waitlistRepo.createOrReactivateEntry({
+					organizationId: input.organizationId,
+					festivalId: classConfig.festivalId,
+					festivalClassId: classConfig.id,
+					parentCustomerId: input.parentCustomerId,
+					childId: validated.childId,
+				});
 	return {
 		entry: {
 			...result.entry,

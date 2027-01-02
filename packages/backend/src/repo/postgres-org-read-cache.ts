@@ -42,6 +42,7 @@ export class PostgresOrgReadCache {
 	private readonly shopifyIntegration =
 		makeCache<ShopifyIntegrationRecord | null>();
 	private readonly festivalByShortName = makeCache<FestivalRecord | null>();
+	private readonly festivalsByOrg = makeCache<FestivalRecord[]>();
 	private readonly divisions = makeCache<OrgDivision[]>();
 	private readonly catalogValues = makeCache<RegistrationCatalogValue[]>();
 	private readonly teacherGrant = makeCache<OrgTeacherGrant>();
@@ -110,6 +111,17 @@ export class PostgresOrgReadCache {
 		if (!this.active) return loader();
 		const key = `${orgId}\0${shortName.trim().toLowerCase()}`;
 		return this.festivalByShortName.getOrLoad(key, async () => {
+			const value = await loader();
+			return { value, ttlMs: ORG_CACHE_TTL_MS, bytes: byteSize(value) };
+		});
+	}
+
+	getOrLoadFestivals(
+		orgId: string,
+		loader: () => Promise<FestivalRecord[]>,
+	): Promise<FestivalRecord[]> {
+		if (!this.active) return loader();
+		return this.festivalsByOrg.getOrLoad(orgId, async () => {
 			const value = await loader();
 			return { value, ttlMs: ORG_CACHE_TTL_MS, bytes: byteSize(value) };
 		});
@@ -189,6 +201,7 @@ export class PostgresOrgReadCache {
 	invalidateCatalog(orgId: string): void {
 		const prefix = `${orgId}\0`;
 		this.festivalByShortName.deleteWhere((k) => k.startsWith(prefix));
+		this.festivalsByOrg.deleteWhere((k) => k === orgId);
 		this.divisions.deleteWhere((k) => k.startsWith(prefix));
 		this.catalogValues.deleteWhere((k) => k.startsWith(prefix));
 	}
@@ -206,6 +219,7 @@ export class PostgresOrgReadCache {
 		this.orgTimezone.deleteWhere(() => true);
 		this.shopifyIntegration.deleteWhere(() => true);
 		this.festivalByShortName.deleteWhere(() => true);
+		this.festivalsByOrg.deleteWhere(() => true);
 		this.divisions.deleteWhere(() => true);
 		this.catalogValues.deleteWhere(() => true);
 		this.teacherGrant.deleteWhere(() => true);

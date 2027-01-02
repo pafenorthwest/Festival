@@ -1,6 +1,6 @@
 # Phase 5 Performance and defense in depth
 
-> **Status:** Pre-launch concurrency and 500-user burst gate completed (`#496` closed via PR `#569`: Burst 1 `busiest-open` 500 concurrent P95 `1635.6ms`, Burst 2 `contended-last-seat` P95 `784.1ms`, Burst 3 `ensemble-cap-6` P95 `196.6ms`, 0 unexpected failures, 0 stranded/duplicate checkouts); `#247` remains deferred and post-launch sustained measurements remain documented in this spec. Prerequisite Phases 1–3 and Phase 4a are merged on `main` (PRs `#514`, `#517`, `#525`, `#528`).
+> **Status:** Pre-launch concurrency and 500-user burst gate completed (`#496` closed via PR `#569`: Burst 1 `busiest-open` 500 concurrent P95 `1635.6ms`, Burst 2 `contended-last-seat` P95 `784.1ms`, Burst 3 `ensemble-cap-6` P95 `196.6ms`, 0 unexpected failures, 0 stranded/duplicate checkouts), and `v1.1.0` live Integration rebaseline completed with **0 errors** across all 500-user and 1,000-request mixed suites (`48726452089` initial `v1.1.0`, `48822915897` warm PR `#576`; post-`v1.1.0` waitlist lock scoping tracked in `#575`). `#247` remains deferred and post-launch sustained measurements remain documented in this spec. Prerequisite Phases 1–3 and Phase 4a are merged on `main` (PRs `#514`, `#517`, `#525`, `#528`).
 
 Before registration opens on January 12, run small concurrency tests for lifecycle correctness and one 500-user burst on the busiest class path. After launch, run the complete registration journey at 500 concurrent users and a separate 1,000-request mixed burst.
 
@@ -9,6 +9,8 @@ Before registration opens on January 12, run small concurrency tests for lifecyc
 Baseline reviewed at main commit eb64003. The integration workflow already runs waitlist contention, queue churn, mixed traffic, and the registration journey. It reports latency and fails on scenario errors. Configurable P95 checks remain open.
 
 The historical v0.4.2 run recorded zero errors at the 500-user baseline and in the 1,000-request mixed burst. The mixed burst reached 1.62 seconds at P95. Single-class waitlist tests reached roughly 3.0–3.1 seconds at P95. These results establish the baseline before the new registration lifecycle is introduced.
+
+The `v1.1.0` live Integration rebaseline on `https://int.artsfestival.online` recorded **0 errors** across all 500-user and 1,000-request mixed suites in both the initial `v1.1.0` run (`48726452089`) and the warm optimized PR `#576` run (`48822915897`). In the warm PR `#576` run (`48822915897`), S2 (4-step funnel) recorded P95 `3.34s` (`-16.0%` vs initial `v1.1.0`, per-step P95 `0.65s–1.18s`); S3 (1,000-request mixed burst) reached `655.9 req/s` with overall P95 `1.24s` and waitlist P95 `1.52s`; S4 (Phase 2 churn) recorded P95 `3.01s`; S5 (15-step Venue E2E) completed in `14.89s` cumulative (`-8.4%`, per-step P95 `0.45s–1.73s`); and `perf:children` recorded P95 `1.63s`. The single-class 500-way waitlist race (`3.95s` P95 in S1 Step 2) remains serialized by the schema-global `class-capacity-cutoff` lock and is tracked for post-`v1.1.0` scoping in `#575`.
 
 Festival already validates eligibility and prerequisites on the server, verifies Shopify payment and order evidence, and prevents duplicate confirmation. The repository contains no independent Shopify checkout rules layer for Festival registration policies.
 
@@ -40,3 +42,6 @@ Record the tested build, integration environment, scenario and fixture, concurre
 
 - [#496 Performance and defense in depth](https://github.com/pafenorthwest/Festival/issues/496)
 - [#247 Deferred Shopify validation](https://github.com/pafenorthwest/Festival/issues/247)
+- [#575 Deferred waitlist class-capacity-cutoff lock scoping](https://github.com/pafenorthwest/Festival/issues/575)
+- [PR #576 Low-risk waitlist & festival read-cache optimizations](https://github.com/pafenorthwest/Festival/pull/576)
+- [Release Benchmarks Report](../../docs/performance/release-benchmarks.md)
