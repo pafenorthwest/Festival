@@ -43,7 +43,7 @@ interface TestAppOptions {
 
 async function createTestApp(options: TestAppOptions = {}) {
 	const repository = new InMemoryOrganizationRepository(
-		() => new Date("2026-02-01T00:00:00.000Z"),
+		() => new Date("2026-06-01T00:00:00.000Z"),
 	);
 	const organization = await repository.createOrganization({
 		name: "Pacific Festival",
