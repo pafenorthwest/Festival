@@ -558,6 +558,12 @@ it("validates scheduling date scope, Wednesday and section limits for previews a
 		},
 		{ ...config, wednesdayDeadline: "2027-04-01" },
 		{ ...config, wednesdayDeadline: "2027-03-24" },
+		{ ...config, accompanistGapMinutes: 0 },
+		{ ...config, transitionFormGapMinutes: 2.5 },
+		{
+			...config,
+			classRules: [{ ...rule, maxSectionsPerPlacementGroup: -1 }],
+		},
 		{
 			...config,
 			festivalDates: { startDate: "2027-04-01", endDate: "2027-04-02" },
@@ -590,6 +596,458 @@ it("validates scheduling date scope, Wednesday and section limits for previews a
 	).json();
 	expect(unchanged.revision).toBe(0);
 	expect(unchanged.config).toEqual(config);
+});
+
+it("previews and revisions generation settings without rewriting historical room hours", async () => {
+	const { requests, firstRoom, secondRoom, classes } = await setup(
+		new InMemoryOrganizationRepository(),
+		new InMemoryRoomRepository(),
+	);
+	const request = requests(undefined, {
+		registrations: { countRegisteredByClass: async () => ({}) },
+	});
+	const judge = (await (
+		await request("/adjudicators", "POST", {
+			name: "Judge",
+			qualifiedClassIds: [classes[0].id],
+		})
+	).json()) as SchedulingAdjudicatorDto;
+	const date = "2027-03-31";
+	const legacy: SchedulingCapacityConfig["roomDays"][number] = {
+		date,
+		roomId: firstRoom.id,
+		startTime: "09:00",
+		endTime: "13:00",
+		dayType: "half",
+		lunch: null,
+		breaks: [{ startTime: "10:00", endTime: "10:10" }],
+		blockedIntervals: [],
+		verifications: [],
+	};
+	const config: SchedulingCapacityConfig = {
+		classRules: [],
+		roomDays: [legacy],
+	};
+	expect(
+		(await request("/capacity", "PUT", { expectedRevision: 0, config })).status,
+	).toBe(200);
+	const old = (await (
+		await request("/capacity")
+	).json()) as SchedulingCapacityResponse;
+	const window = {
+		adjudicatorId: judge.id,
+		startTime: "09:00",
+		endTime: "11:00",
+		classIds: [classes[0].id],
+	};
+	const roomDay = {
+		...legacy,
+		reservationWindows: {
+			lunch: null,
+			breaks: [{ startTime: "10:00", endTime: "10:20" }],
+		},
+		adjudicatorWindows: [
+			window,
+			{ ...window, startTime: "11:30", endTime: "13:00" },
+		],
+	};
+	const proposed = {
+		...config,
+		accompanistGapMinutes: 9,
+		transitionFormGapMinutes: 5,
+		roomDays: [roomDay],
+	};
+	const body = { expectedRevision: 1, config: proposed };
+	const previewResponse = await request("/capacity/preview", "POST", body);
+	expect(previewResponse.status).toBe(200);
+	const preview = (await previewResponse.json()) as SchedulingCapacityResponse;
+	expect(preview.config).toEqual(proposed);
+	expect(preview.revision).toBe(1);
+	expect(await (await request("/capacity")).json()).toEqual(old);
+
+	const invalidRoomDays = [
+		[
+			{
+				...roomDay,
+				adjudicatorWindows: [{ ...window, adjudicatorId: "unknown" }],
+			},
+		],
+		[
+			{
+				...roomDay,
+				adjudicatorWindows: [{ ...window, classIds: [classes[1].id] }],
+			},
+		],
+		[
+			{
+				...roomDay,
+				adjudicatorWindows: [window, { ...window, startTime: "10:00" }],
+			},
+		],
+		[roomDay, { ...roomDay, roomId: secondRoom.id }],
+		[{ ...roomDay, adjudicatorWindows: [{ ...window, startTime: "08:00" }] }],
+		[
+			{
+				...roomDay,
+				reservationWindows: {
+					lunch: null,
+					breaks: [{ startTime: "12:59", endTime: "12:59" }],
+				},
+			},
+		],
+	];
+	for (const roomDays of invalidRoomDays) {
+		const invalid = { ...body, config: { ...proposed, roomDays } };
+		expect((await request("/capacity/preview", "POST", invalid)).status).toBe(
+			400,
+		);
+		expect((await request("/capacity", "PUT", invalid)).status).toBe(400);
+	}
+	const savedResponse = await request("/capacity", "PUT", body);
+	expect(savedResponse.status).toBe(200);
+	const saved = (await savedResponse.json()) as SchedulingCapacityResponse;
+	expect(saved).toEqual({ ...preview, revision: 2 });
+	expect(await (await request("/capacity")).json()).toEqual(saved);
+	expect((await request("/capacity/preview", "POST", body)).status).toBe(409);
+	expect((await request("/capacity", "PUT", body)).status).toBe(409);
+});
+
+it("rejects direct room-day edits that make flexible reservations impossible", async () => {
+	const { requests, firstRoom, secondRoom } = await setup(
+		new InMemoryOrganizationRepository(),
+		new InMemoryRoomRepository(),
+	);
+	const request = requests(undefined, {
+		registrations: { countRegisteredByClass: async () => ({}) },
+	});
+	const hours = {
+		startTime: "09:00",
+		endTime: "13:00",
+		dayType: "half" as const,
+		lunch: null,
+		breaks: [],
+		reservationWindows: {
+			lunch: null,
+			breaks: [{ startTime: "10:00", endTime: "10:20" }],
+		},
+	};
+	const date = "2027-03-31";
+	const override = {
+		...hours,
+		date,
+		roomId: firstRoom.id,
+		blockedIntervals: [{ startTime: "11:00", endTime: "11:30" }],
+		verifications: [],
+	};
+	const inherited = {
+		...override,
+		roomId: secondRoom.id,
+		useDefaultHours: true,
+	};
+	const config: SchedulingCapacityConfig = {
+		defaultHours: hours,
+		classRules: [],
+		roomDays: [override, inherited],
+	};
+	expect(
+		(await request("/capacity", "PUT", { expectedRevision: 0, config })).status,
+	).toBe(200);
+	for (const editedRoomId of [firstRoom.id, secondRoom.id]) {
+		const proposed = {
+			...config,
+			roomDays: config.roomDays.map((row) =>
+				row.roomId === editedRoomId
+					? {
+							...row,
+							blockedIntervals: [{ startTime: "10:00", endTime: "10:30" }],
+						}
+					: row,
+			),
+		};
+		const body = { expectedRevision: 1, config: proposed };
+		expect((await request("/capacity/preview", "POST", body)).status).toBe(400);
+		expect((await request("/capacity", "PUT", body)).status).toBe(400);
+	}
+
+	// Default-only changes historically surface conflicts in inheriting rooms
+	// so staff can preview and repair them. The explicit room remains unchanged.
+	const changedDefault = {
+		...config,
+		defaultHours: {
+			...hours,
+			reservationWindows: {
+				lunch: null,
+				breaks: [{ startTime: "11:00", endTime: "11:10" }],
+			},
+		},
+	};
+	const defaultBody = { expectedRevision: 1, config: changedDefault };
+	const response = await request("/capacity/preview", "POST", defaultBody);
+	expect(response.status).toBe(200);
+	const preview: SchedulingCapacityResponse = await response.json();
+	const inheritedReview = preview.review.roomDays.find(
+		(row) => row.date === date && row.roomId === secondRoom.id,
+	);
+	expect(inheritedReview?.issues.map(({ code }) => code)).toContain(
+		"invalid-room-intervals",
+	);
+	expect((await request("/capacity", "PUT", defaultBody)).status).toBe(200);
+
+	const switchToDefault = {
+		expectedRevision: 2,
+		config: {
+			...changedDefault,
+			roomDays: [{ ...override, useDefaultHours: true }, inherited],
+		},
+	};
+	expect(
+		(await request("/capacity/preview", "POST", switchToDefault)).status,
+	).toBe(400);
+	expect((await request("/capacity", "PUT", switchToDefault)).status).toBe(400);
+	const current: SchedulingCapacityResponse = await (
+		await request("/capacity")
+	).json();
+	expect(current.revision).toBe(2);
+	expect(current.config).toEqual(changedDefault);
+});
+
+it("allows unrelated revisions with stale eligible classes but rejects newly invalid window references", async () => {
+	const repository = new InMemoryOrganizationRepository();
+	const { requests, firstRoom, classes, scope } = await setup(
+		repository,
+		new InMemoryRoomRepository(),
+	);
+	const request = requests(undefined, {
+		registrations: { countRegisteredByClass: async () => ({}) },
+	});
+	const judge = (await (
+		await request("/adjudicators", "POST", {
+			name: "Judge",
+			qualifiedClassIds: [classes[0].id],
+		})
+	).json()) as SchedulingAdjudicatorDto;
+	const window = {
+		adjudicatorId: judge.id,
+		startTime: "09:00",
+		endTime: "12:00",
+		classIds: [classes[0].id],
+	};
+	const roomDay = {
+		date: "2027-03-31",
+		roomId: firstRoom.id,
+		startTime: "09:00",
+		endTime: "12:00",
+		dayType: "half" as const,
+		lunch: null,
+		breaks: [{ startTime: "10:00", endTime: "10:10" }],
+		blockedIntervals: [],
+		verifications: [],
+		adjudicatorWindows: [window],
+	};
+	const config: SchedulingCapacityConfig = {
+		classRules: [],
+		roomDays: [roomDay],
+	};
+	expect(
+		(await request("/capacity", "PUT", { expectedRevision: 0, config })).status,
+	).toBe(200);
+	await repository.updateFestivalClassConfiguration({
+		...scope,
+		id: classes[0].id,
+		isActive: false,
+	});
+	const unrelated = { ...config, accompanistGapMinutes: 8 };
+	const unrelatedBody = { expectedRevision: 1, config: unrelated };
+	expect(
+		(await request("/capacity/preview", "POST", unrelatedBody)).status,
+	).toBe(200);
+	expect((await request("/capacity", "PUT", unrelatedBody)).status).toBe(200);
+	for (const classIds of [["unknown-class"], [classes[0].id, classes[1].id]]) {
+		const proposed = {
+			...unrelated,
+			roomDays: [{ ...roomDay, adjudicatorWindows: [{ ...window, classIds }] }],
+		};
+		const body = { expectedRevision: 2, config: proposed };
+		expect((await request("/capacity/preview", "POST", body)).status).toBe(400);
+		expect((await request("/capacity", "PUT", body)).status).toBe(400);
+	}
+	const current: SchedulingCapacityResponse = await (
+		await request("/capacity")
+	).json();
+	expect(current.revision).toBe(2);
+	expect(current.config).toEqual(unrelated);
+});
+
+it("allows unrelated edits when stored interval keys differ from request order", async () => {
+	const { requests, firstRoom, secondRoom, scope } = await setup(
+		new InMemoryOrganizationRepository(),
+		new InMemoryRoomRepository(),
+	);
+	const configRepository = new InMemorySchedulingCapacityConfigRepository();
+	const request = requests(undefined, {
+		configRepository,
+		registrations: { countRegisteredByClass: async () => ({}) },
+	});
+	// PostgreSQL JSONB may return interval keys in a different order than the
+	// request schema. The inherited break conflicts with a blocked interval
+	// after a default-hours change. The old override also needs a repair.
+	const hours = {
+		startTime: "09:00",
+		endTime: "13:00",
+		dayType: "half" as const,
+		lunch: null,
+		breaks: [],
+		reservationWindows: {
+			lunch: null,
+			breaks: [{ endTime: "11:10", startTime: "11:00" }],
+		},
+	};
+	const config: SchedulingCapacityConfig = {
+		defaultHours: hours,
+		classRules: [],
+		roomDays: [
+			{
+				...hours,
+				date: "2027-03-31",
+				roomId: firstRoom.id,
+				useDefaultHours: true,
+				blockedIntervals: [{ endTime: "11:30", startTime: "11:00" }],
+				verifications: [],
+			},
+			{
+				...hours,
+				date: "2027-03-31",
+				roomId: secondRoom.id,
+				endTime: "10:30",
+				blockedIntervals: [],
+				verifications: [],
+			},
+		],
+	};
+	await configRepository.saveConfig(scope, {
+		expectedRevision: 0,
+		config,
+		actorUid: "admin",
+	});
+	const proposed = { ...config, accompanistGapMinutes: 8 };
+	const body = { expectedRevision: 1, config: proposed };
+	const previewResponse = await request("/capacity/preview", "POST", body);
+	expect(previewResponse.status).toBe(200);
+	const preview: SchedulingCapacityResponse = await previewResponse.json();
+	for (const { roomId } of config.roomDays) {
+		const row = preview.review.roomDays.find(
+			(item) => item.roomId === roomId && item.date === "2027-03-31",
+		);
+		expect(row?.issues.map(({ code }) => code)).toContain(
+			"invalid-room-intervals",
+		);
+	}
+	const saved = await request("/capacity", "PUT", body);
+	expect(saved.status).toBe(200);
+	expect(await saved.json()).toEqual({ ...preview, revision: 2 });
+});
+
+it("accepts default-only changes that leave unchanged windows conflicting and still rejects room-day edits", async () => {
+	const { requests, firstRoom, secondRoom, classes } = await setup(
+		new InMemoryOrganizationRepository(),
+		new InMemoryRoomRepository(),
+	);
+	const request = requests(undefined, {
+		registrations: { countRegisteredByClass: async () => ({}) },
+	});
+	const judge = (await (
+		await request("/adjudicators", "POST", {
+			name: "Judge",
+			qualifiedClassIds: [classes[0].id],
+		})
+	).json()) as SchedulingAdjudicatorDto;
+	const date = "2027-03-31";
+	const hours = {
+		startTime: "08:00",
+		endTime: "17:00",
+		dayType: "half" as const,
+		lunch: null,
+		breaks: [{ startTime: "10:00", endTime: "10:10" }],
+	};
+	const window = {
+		adjudicatorId: judge.id,
+		startTime: "08:00",
+		endTime: "17:00",
+		classIds: [classes[0].id],
+	};
+	const inherited = {
+		...hours,
+		date,
+		roomId: firstRoom.id,
+		useDefaultHours: true,
+		blockedIntervals: [],
+		verifications: [],
+		adjudicatorWindows: [window],
+	};
+	const config: SchedulingCapacityConfig = {
+		defaultHours: hours,
+		classRules: [],
+		roomDays: [inherited],
+	};
+	let revision = 0;
+	async function accept(proposed: SchedulingCapacityConfig, code?: string) {
+		const body = { expectedRevision: revision, config: proposed };
+		const preview = await request("/capacity/preview", "POST", body);
+		expect(preview.status).toBe(200);
+		const saved = await request("/capacity", "PUT", body);
+		expect(saved.status).toBe(200);
+		revision += 1;
+		const { review }: SchedulingCapacityResponse = await saved.json();
+		if (code) expect(review.issues.map((issue) => issue.code)).toContain(code);
+	}
+	async function reject(proposed: SchedulingCapacityConfig) {
+		const body = { expectedRevision: revision, config: proposed };
+		expect((await request("/capacity/preview", "POST", body)).status).toBe(400);
+		expect((await request("/capacity", "PUT", body)).status).toBe(400);
+	}
+
+	await accept(config);
+	const shorter = { ...config, defaultHours: { ...hours, endTime: "16:00" } };
+	await accept(shorter, "invalid-adjudicator-window");
+	await reject({
+		...shorter,
+		roomDays: [
+			{ ...inherited, adjudicatorWindows: [{ ...window, endTime: "16:30" }] },
+		],
+	});
+
+	await accept(config);
+	expect(
+		(
+			await request(`/${date}/${secondRoom.id}`, "PUT", {
+				adjudicatorId: judge.id,
+				classIds: [classes[0].id],
+			})
+		).status,
+	).toBe(200);
+	await accept(config, "overlapping-adjudicator-windows");
+	const longer = { ...config, defaultHours: { ...hours, endTime: "18:00" } };
+	await accept(longer, "overlapping-adjudicator-windows");
+	await reject({
+		...longer,
+		roomDays: [
+			{ ...inherited, adjudicatorWindows: [{ ...window, endTime: "16:30" }] },
+		],
+	});
+	// Giving the assigned room its own hours is an edit of the other room-day.
+	await reject({
+		...longer,
+		roomDays: [
+			inherited,
+			{
+				...hours,
+				date,
+				roomId: secondRoom.id,
+				blockedIntervals: [],
+				verifications: [],
+			},
+		],
+	});
 });
 
 it("reviews confirmed demand and saved resources through the admin capacity API", async () => {
@@ -796,11 +1254,11 @@ it("reviews confirmed demand and saved resources through the admin capacity API"
 });
 
 integrationIt(
-	"reviews confirmed demand with missing timestamps and rejects concurrent stale saves in PostgreSQL",
+	"persists generation configuration, counts confirmed demand with missing timestamps, and rejects concurrent stale saves in PostgreSQL",
 	async () => {
 		const schema = await capacityPostgresSchema();
 		const repository = new PostgresOrganizationRepository(schema);
-		const { requests, classes, scope } = await setup(
+		const { requests, firstRoom, classes, scope } = await setup(
 			repository,
 			new PostgresRoomRepository(schema),
 		);
@@ -881,20 +1339,55 @@ integrationIt(
 		expect(initial.review.classes).toContainEqual(
 			expect.objectContaining({ classId: firstClass.id, confirmedCount: 2 }),
 		);
+		const judgeResponse = await request("/adjudicators", "POST", {
+			name: "Generation Adjudicator",
+			qualifiedClassIds: [classes[0].id],
+		});
+		expect(judgeResponse.status).toBe(201);
+		const judge: SchedulingAdjudicatorDto = await judgeResponse.json();
 		const config: SchedulingCapacityConfig = {
+			accompanistGapMinutes: 5,
+			transitionFormGapMinutes: 9,
+			festivalDates: { startDate: "2027-03-31", endDate: "2027-04-01" },
+			wednesdayDeadline: "2027-03-31",
 			classRules: [
 				{
-					classId: firstClass.id,
+					classId: classes[0].id,
 					code: "PS.8-9",
 					playingMinutes: 6,
 					oralMinutes: 6,
-					requiredPianoType: "grand",
-					minimumPianoCount: 1,
+					maxSectionsPerPlacementGroup: 3,
+					requiredPianoType: null,
+					minimumPianoCount: 0,
 					otherEquipment: "",
 					allowTueWedSplit: false,
 				},
 			],
-			roomDays: [],
+			roomDays: [
+				{
+					roomId: firstRoom.id,
+					date: "2027-03-31",
+					startTime: "09:00",
+					endTime: "12:00",
+					dayType: "half",
+					lunch: null,
+					breaks: [],
+					reservationWindows: {
+						lunch: null,
+						breaks: [{ startTime: "10:00", endTime: "10:15" }],
+					},
+					adjudicatorWindows: [
+						{
+							adjudicatorId: judge.id,
+							startTime: "09:00",
+							endTime: "12:00",
+							classIds: [classes[0].id],
+						},
+					],
+					blockedIntervals: [],
+					verifications: [],
+				},
+			],
 		};
 		const requestBody = { expectedRevision: 0, config };
 		expect(
@@ -903,20 +1396,15 @@ integrationIt(
 		expect(
 			(await request("/capacity", "PUT", requestBody, "outsider")).status,
 		).toBe(403);
-		const previewConfig: SchedulingCapacityConfig = {
-			festivalDates: { startDate: "2027-03-31", endDate: "2027-04-01" },
-			wednesdayDeadline: "2027-03-31",
-			classRules: [],
-			roomDays: [],
-		};
-		const previewResponse = await request("/capacity/preview", "POST", {
-			expectedRevision: 0,
-			config: previewConfig,
-		});
+		const previewResponse = await request(
+			"/capacity/preview",
+			"POST",
+			requestBody,
+		);
 		expect(previewResponse.status).toBe(200);
 		const preview: SchedulingCapacityResponse = await previewResponse.json();
 		expect(preview.revision).toBe(0);
-		expect(preview.config).toEqual(previewConfig);
+		expect(preview.config).toEqual(config);
 		const before: SchedulingCapacityResponse = await (
 			await createRequests()("/capacity")
 		).json();

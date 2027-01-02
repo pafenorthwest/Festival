@@ -1,14 +1,21 @@
 import {
+	ADJUDICATOR_DAY_BUDGET_MINUTES,
 	effectiveSchedulingDates,
+	effectiveSchedulingGaps,
 	isWednesdayDate,
+	PERFORMER_TRANSITION_SECONDS,
 	type SchedulingCapacityConfig,
 } from "@festival/common";
 import { For, Show } from "solid-js";
 import { Button } from "../components/Button.js";
+import { SchedulingCapacityNumberField } from "./SchedulingCapacityNumberField.js";
 
 type DateSettings = Pick<
 	SchedulingCapacityConfig,
-	"festivalDates" | "wednesdayDeadline"
+	| "festivalDates"
+	| "wednesdayDeadline"
+	| "accompanistGapMinutes"
+	| "transitionFormGapMinutes"
 >;
 
 export function SchedulingCapacityDatesEditor(props: {
@@ -29,6 +36,7 @@ export function SchedulingCapacityDatesEditor(props: {
 			roomDays: [],
 			...props.settings,
 		}).filter(isWednesdayDate);
+	const gaps = () => effectiveSchedulingGaps(props.settings);
 	const staleDeadline = () => {
 		const deadline = props.settings.wednesdayDeadline;
 		return deadline && !wednesdays().includes(deadline) ? deadline : undefined;
@@ -118,6 +126,30 @@ export function SchedulingCapacityDatesEditor(props: {
 					Wednesday default.
 				</p>
 			</Show>
+			<h4>Generation gaps</h4>
+			<div class="scheduling-capacity-fields">
+				<SchedulingCapacityNumberField
+					label="Accompanist gap (minutes)"
+					min={1}
+					value={gaps().accompanistGapMinutes}
+					onChange={(accompanistGapMinutes) =>
+						props.onChange({ ...props.settings, accompanistGapMinutes })
+					}
+				/>
+				<SchedulingCapacityNumberField
+					label="Transition and staff form gap (minutes)"
+					min={1}
+					value={gaps().transitionFormGapMinutes}
+					onChange={(transitionFormGapMinutes) =>
+						props.onChange({ ...props.settings, transitionFormGapMinutes })
+					}
+				/>
+			</div>
+			<p>
+				Fixed scheduling policies: {PERFORMER_TRANSITION_SECONDS} seconds per
+				performer transition and a maximum {ADJUDICATOR_DAY_BUDGET_MINUTES}{" "}
+				minutes per adjudicator per day.
+			</p>
 		</>
 	);
 }

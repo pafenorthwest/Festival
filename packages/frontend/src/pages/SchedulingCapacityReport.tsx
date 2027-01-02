@@ -1,6 +1,12 @@
 import {
+	ADJUDICATOR_DAY_BUDGET_MINUTES,
 	effectiveSchedulingDates,
+	effectiveSchedulingGaps,
+	effectiveSchedulingPlacementGroup,
 	effectiveSchedulingSectionLimits,
+	isWednesdayDeadlineCode,
+	PERFORMER_TRANSITION_SECONDS,
+	resolveGenerationClassDateWindow,
 	resolveSchedulingClassDateWindow,
 	type SchedulingCapacityCatalogClass,
 	type SchedulingCapacityClassRule,
@@ -10,6 +16,10 @@ import {
 import { createMemo, For, Index, Show } from "solid-js";
 import { Button } from "../components/Button.js";
 import { describeAssignmentHours } from "./room-assignment-summary.js";
+import {
+	ReservationWindowsReport,
+	SchedulingAdjudicatorWindowsReport,
+} from "./SchedulingCapacityWindowsReport.js";
 
 export function SchedulingCapacityReport(props: {
 	data: SchedulingCapacityResponse;
@@ -55,6 +65,7 @@ export function SchedulingCapacityReport(props: {
 		describeAssignmentHours(props.data.config, date, roomId);
 	const effectiveDates = () =>
 		effectiveSchedulingDates(props.data.schedule.dates, props.data.config);
+	const gaps = () => effectiveSchedulingGaps(props.data.config);
 
 	return (
 		<>
@@ -70,11 +81,17 @@ export function SchedulingCapacityReport(props: {
 					: "None configured"}
 				.
 			</p>
+			<p>
+				Accompanist gap {gaps().accompanistGapMinutes} min · Transition/form gap{" "}
+				{gaps().transitionFormGapMinutes} min · Performer transition{" "}
+				{PERFORMER_TRANSITION_SECONDS} sec · Adjudicator-day budget{" "}
+				{ADJUDICATOR_DAY_BUDGET_MINUTES} min.
+			</p>
 			<Show when={review().wednesdayDeadlineDate}>
 				{(date) => (
 					<p>
-						Applicable Concerto classes default to a latest finish date of{" "}
-						{date()}.
+						Generation requires the named Concerto classes to finish by {date()}
+						.
 					</p>
 				)}
 			</Show>
@@ -109,7 +126,14 @@ export function SchedulingCapacityReport(props: {
 									<tr>
 										<td>{item().date}</td>
 										<th scope="row">{item().roomName}</th>
-										<td>{item().adjudicatorName ?? "Unassigned"}</td>
+										<td>
+											<SchedulingAdjudicatorWindowsReport
+												data={props.data}
+												date={item().date}
+												roomId={item().roomId}
+												fallbackName={item().adjudicatorName}
+											/>
+										</td>
 										<td>
 											<Show
 												when={roomHours(item().date, item().roomId)}
@@ -126,7 +150,14 @@ export function SchedulingCapacityReport(props: {
 											</Show>
 										</td>
 										<td>{item().blockedMinutes}</td>
-										<td>{item().breakAndLunchMinutes}</td>
+										<td>
+											{item().breakAndLunchMinutes}
+											<ReservationWindowsReport
+												data={props.data}
+												date={item().date}
+												roomId={item().roomId}
+											/>
+										</td>
 										<td>{item().usableMinutes}</td>
 										<td>
 											<CapacityIssues issues={item().issues} />
@@ -311,11 +342,20 @@ function EffectiveClassRules(props: { data: SchedulingCapacityResponse }) {
 								<th scope="col">Scheduling Oral minutes</th>
 								<th scope="col">Entries per section</th>
 								<th scope="col">Limits source</th>
+								<th scope="col">Placement group</th>
+								<th scope="col">Generation finish dates</th>
 							</tr>
 						</thead>
 						<tbody>
 							<For each={rows()}>
-								{(row) => <EffectiveClassRuleRow {...row} />}
+								{(row) => (
+									<EffectiveClassRuleRow
+										{...row}
+										wednesdayDeadlineDate={
+											props.data.review.wednesdayDeadlineDate
+										}
+									/>
+								)}
 							</For>
 						</tbody>
 					</table>
@@ -328,6 +368,7 @@ function EffectiveClassRules(props: { data: SchedulingCapacityResponse }) {
 function EffectiveClassRuleRow(props: {
 	catalogClass: SchedulingCapacityCatalogClass;
 	rule?: SchedulingCapacityClassRule;
+	wednesdayDeadlineDate: string | null;
 }) {
 	const limits = createMemo(() =>
 		props.rule ? effectiveSchedulingSectionLimits(props.rule) : undefined,
@@ -364,7 +405,66 @@ function EffectiveClassRuleRow(props: {
 					}
 				</Show>
 			</td>
+			<td>
+				<Show
+					when={props.rule && effectiveSchedulingPlacementGroup(props.rule)}
+					fallback="—"
+				>
+					{(group) => (
+						<>
+							{group().maxSectionsPerPlacementGroup === null
+								? "All sections"
+								: `Up to ${group().maxSectionsPerPlacementGroup} sections`}
+							<Show when={group().allowTueWedSplit}>
+								<small>Tuesday/Wednesday split allowed</small>
+							</Show>
+						</>
+					)}
+				</Show>
+			</td>
+			<td>
+				<Show when={props.rule} fallback="—">
+					{(rule) => (
+						<GenerationClassFinishDates
+							rule={rule()}
+							wednesdayDeadlineDate={props.wednesdayDeadlineDate}
+						/>
+					)}
+				</Show>
+			</td>
 		</tr>
+	);
+}
+
+function GenerationClassFinishDates(props: {
+	rule: SchedulingCapacityClassRule;
+	wednesdayDeadlineDate: string | null;
+}) {
+	const generation = () =>
+		resolveGenerationClassDateWindow(props.rule, props.wednesdayDeadlineDate);
+	const capacity = () =>
+		resolveSchedulingClassDateWindow(props.rule, props.wednesdayDeadlineDate);
+	return (
+		<>
+			{describeFinishDates(
+				generation().earliestFinishDate,
+				generation().latestFinishDate,
+			) || "Unrestricted"}
+			<Show when={generation().missingWednesday}>
+				<small>Wednesday deadline required</small>
+			</Show>
+			<Show when={generation().inverted}>
+				<small>Empty generation date range</small>
+			</Show>
+			<Show
+				when={
+					isWednesdayDeadlineCode(props.rule.code) &&
+					generation().latestFinishDate !== capacity().latestFinishDate
+				}
+			>
+				<small>Generation applies Wednesday limit</small>
+			</Show>
+		</>
 	);
 }
 

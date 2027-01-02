@@ -1,13 +1,19 @@
 import {
+	ADJUDICATOR_DAY_BUDGET_MINUTES,
+	effectiveSchedulingPlacementGroup,
 	effectiveSchedulingSectionLimits,
+	formatDurationSeconds,
 	inferClassTypeFromCode,
 	isWednesdayDeadlineCode,
+	resolveGenerationClassDateWindow,
 	resolveSchedulingClassDateWindow,
 	SCHEDULING_CLASS_DEFAULTS,
 	type SchedulingCapacityConfig,
+	schedulingSectionSeconds,
 } from "@festival/common";
-import { createMemo, For, Show } from "solid-js";
+import { For, Show } from "solid-js";
 import { Button } from "../components/Button.js";
+import { SchedulingCapacityNumberField } from "./SchedulingCapacityNumberField.js";
 
 type ClassRule = SchedulingCapacityConfig["classRules"][number];
 
@@ -15,47 +21,10 @@ function normalizeCode(code: string): string {
 	return code.trim().toUpperCase();
 }
 
-function ClassNumberField(props: {
-	label: string;
-	value: number;
-	min: number;
-	max?: number;
-	step?: "any";
-	readOnly?: boolean;
-	onChange: (value: number) => void;
-}) {
-	const value = createMemo(() => props.value);
-	const readOnly = createMemo(() => props.readOnly ?? false);
-	const displayValue = () => {
-		// Restore the stored value when changing between editable and default fields.
-		readOnly();
-		return value();
-	};
-	return (
-		<label class="field">
-			<span>{props.label}</span>
-			<input
-				type="number"
-				required
-				min={props.min}
-				max={props.max}
-				step={props.step}
-				readOnly={readOnly()}
-				value={displayValue()}
-				onInput={(event) => {
-					const next = event.currentTarget.valueAsNumber;
-					// Keep an empty or incomplete draft editable. Native required
-					// validation blocks submission until it contains a number.
-					if (Number.isFinite(next)) props.onChange(next);
-				}}
-			/>
-		</label>
-	);
-}
-
 export function SchedulingCapacityClassEditor(props: {
 	rule: ClassRule;
 	performanceMinutes?: number;
+	confirmedCount: number;
 	wednesdayDeadlineDate: string | null;
 	onChange: (rule: ClassRule) => void;
 }) {
@@ -66,7 +35,10 @@ export function SchedulingCapacityClassEditor(props: {
 		);
 	const dateWindow = () =>
 		resolveSchedulingClassDateWindow(props.rule, props.wednesdayDeadlineDate);
+	const generationDateWindow = () =>
+		resolveGenerationClassDateWindow(props.rule, props.wednesdayDeadlineDate);
 	const sectionLimits = () => effectiveSchedulingSectionLimits(props.rule);
+	const placementGroup = () => effectiveSchedulingPlacementGroup(props.rule);
 
 	function changeCode(code: string) {
 		// Compare with the rule before typing so intermediate text cannot erase overrides.
@@ -111,7 +83,7 @@ export function SchedulingCapacityClassEditor(props: {
 				</For>
 			</datalist>
 			<div class="scheduling-capacity-fields">
-				<ClassNumberField
+				<SchedulingCapacityNumberField
 					label="Playing minutes per entry"
 					step="any"
 					min={preset()?.additionalParticipant ? 0 : 1 / 60}
@@ -125,7 +97,7 @@ export function SchedulingCapacityClassEditor(props: {
 						})
 					}
 				/>
-				<ClassNumberField
+				<SchedulingCapacityNumberField
 					label="Oral adjudication minutes per entry"
 					step="any"
 					min={0}
@@ -166,7 +138,7 @@ export function SchedulingCapacityClassEditor(props: {
 				<span>Override default section limits</span>
 			</label>
 			<div class="scheduling-capacity-fields">
-				<ClassNumberField
+				<SchedulingCapacityNumberField
 					label="Minimum entries per section"
 					min={1}
 					max={sectionLimits().max}
@@ -182,7 +154,7 @@ export function SchedulingCapacityClassEditor(props: {
 						})
 					}
 				/>
-				<ClassNumberField
+				<SchedulingCapacityNumberField
 					label="Maximum entries per section"
 					min={sectionLimits().min}
 					readOnly={sectionLimits().source === "default"}
@@ -202,6 +174,51 @@ export function SchedulingCapacityClassEditor(props: {
 				{sectionLimits().source === "default"
 					? "Default limits follow Scheduling Playing minutes."
 					: "Section limits use a staff override."}
+			</p>
+			<label class="field">
+				<span>Placement group size</span>
+				<select
+					value={
+						props.rule.maxSectionsPerPlacementGroup === undefined
+							? "default"
+							: props.rule.maxSectionsPerPlacementGroup === null
+								? "all"
+								: "limit"
+					}
+					onChange={(event) => {
+						const mode = event.currentTarget.value;
+						props.onChange({
+							...props.rule,
+							maxSectionsPerPlacementGroup:
+								mode === "default"
+									? undefined
+									: mode === "all"
+										? null
+										: (placementGroup().maxSectionsPerPlacementGroup ?? 2),
+						});
+					}}
+				>
+					<option value="default">Use class-type default</option>
+					<option value="all">All sections together</option>
+					<option value="limit">Limit sections per placement group</option>
+				</select>
+			</label>
+			<Show when={typeof props.rule.maxSectionsPerPlacementGroup === "number"}>
+				<SchedulingCapacityNumberField
+					label="Maximum sections per placement group"
+					min={1}
+					value={props.rule.maxSectionsPerPlacementGroup ?? 2}
+					onChange={(maxSectionsPerPlacementGroup) =>
+						props.onChange({ ...props.rule, maxSectionsPerPlacementGroup })
+					}
+				/>
+			</Show>
+			<p>
+				Effective placement group:{" "}
+				{placementGroup().maxSectionsPerPlacementGroup === null
+					? "all sections together"
+					: `up to ${placementGroup().maxSectionsPerPlacementGroup} sections`}
+				.
 			</p>
 			<div class="scheduling-capacity-fields">
 				<label class="field">
@@ -234,6 +251,36 @@ export function SchedulingCapacityClassEditor(props: {
 				</label>
 			</div>
 			<p>Both dates are inclusive. Clear a date to remove that limit.</p>
+			<Show when={isWednesdayDeadlineCode(props.rule.code)}>
+				<p>
+					Generation requires this class to finish by{" "}
+					{generationDateWindow().latestFinishDate ??
+						"the configured Wednesday deadline"}
+					.
+				</p>
+				<Show
+					when={
+						generationDateWindow().missingWednesday ||
+						generationDateWindow().inverted
+					}
+				>
+					<p role="alert">
+						The generation finish dates require a valid Wednesday deadline and a
+						nonempty date range.
+					</p>
+				</Show>
+				<Show
+					when={
+						dateWindow().latestFinishDate !==
+						generationDateWindow().latestFinishDate
+					}
+				>
+					<p>
+						The saved capacity date override is later or unrestricted.
+						Generation applies the Wednesday limit.
+					</p>
+				</Show>
+			</Show>
 			<Show
 				when={
 					props.wednesdayDeadlineDate &&
@@ -275,7 +322,7 @@ export function SchedulingCapacityClassEditor(props: {
 						<option value="upright">Upright</option>
 					</select>
 				</label>
-				<ClassNumberField
+				<SchedulingCapacityNumberField
 					label="Minimum number of pianos"
 					min={props.rule.requiredPianoType ? 1 : 0}
 					max={3}
@@ -302,6 +349,18 @@ export function SchedulingCapacityClassEditor(props: {
 				/>
 			</label>
 			<Show when={inferClassTypeFromCode(props.rule.code) === "concerto"}>
+				<p>
+					{props.confirmedCount} confirmed entries require at least{" "}
+					{formatDurationSeconds(
+						schedulingSectionSeconds(
+							props.rule.playingMinutes,
+							props.rule.oralMinutes,
+							props.confirmedCount,
+						),
+					)}{" "}
+					before section gaps and placement-form time. The adjudicator-day
+					budget is {ADJUDICATOR_DAY_BUDGET_MINUTES} minutes.
+				</p>
 				<label class="class-checkbox-field">
 					<input
 						type="checkbox"

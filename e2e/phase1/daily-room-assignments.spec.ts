@@ -97,6 +97,7 @@ test("staff preview and save class section limits without changing published per
 	const previewSoloRow = classEditor.getByRole("table", { name: "Effective class rules" }).getByRole("row").filter({ hasText: solo });
 	await expect(previewSoloRow).toContainText("2–4");
 	await expect(previewSoloRow).toContainText("Default");
+	await expect(previewSoloRow).toContainText("Up to 2 sections");
 	await classEditor.getByRole("button", { name: "Back to edit" }).click();
 	await playingMinutes.fill("11");
 	const minSectionSize = classEditor.getByLabel("Minimum entries per section");
@@ -125,12 +126,15 @@ test("staff preview and save class section limits without changing published per
 	await expect(previewHeading).toHaveCount(0);
 	await maxSectionSize.fill("5");
 	await playingMinutes.fill("9");
+	await classEditor.getByLabel("Placement group size").selectOption("limit");
+	await classEditor.getByLabel("Maximum sections per placement group").fill("3");
 	await expect(minSectionSize).toHaveValue("3");
 	await expect(maxSectionSize).toHaveValue("5");
 	await expect(saveClass).toHaveCount(0);
 	await preview.click();
 	await expect(previewSoloRow).toContainText("3–5");
 	await expect(previewSoloRow).toContainText("Override");
+	await expect(previewSoloRow).toContainText("Up to 3 sections");
 	await expect(previewSoloRow.getByRole("cell").first()).toHaveText(publishedMinutes);
 	await saveClass.click();
 	await expect(classEditor).toBeHidden();
@@ -155,15 +159,16 @@ test("staff preview and save class section limits without changing published per
 	await expect(oralMinutes).toHaveValue("7");
 	await expect(minSectionSize).toHaveValue("3");
 	await expect(maxSectionSize).toHaveValue("5");
+	await expect(classEditor.getByLabel("Maximum sections per placement group")).toHaveValue("3");
 	await classCode.fill("PS.10-11");
 	await expect(playingMinutes).toHaveValue("8");
 	await expect(oralMinutes).toHaveValue("6");
 	await classEditor.getByRole("button", { name: "Cancel" }).click();
 });
 
-test("staff preview room hours and save equipment verification", async ({ page, request, capacity }) => {
+test("staff preview room hours and timed adjudicator windows and save equipment verification", async ({ page, request, capacity }) => {
 	const soloId = capacity.classId(solo);
-	const { main } = await seedAssignedRooms(request, soloId);
+	const { main, adjudicator } = await seedAssignedRooms(request, soloId);
 	await capacity.save({ classRules: [soloRule(soloId)], roomDays: [] });
 	await openRoomAssignments(page);
 	const row = roomCapacityRow(page, main.name, firstDay);
@@ -177,7 +182,22 @@ test("staff preview room hours and save equipment verification", async ({ page, 
 		await group.getByLabel("End time").fill(end);
 	};
 	await fillInterval("Open hours", "09:00", "13:00");
-	await fillInterval("Break (10 minutes)", "10:00", "10:10");
+	const reservation = editor.getByRole("group", { name: "Break (10 minutes)" });
+	await reservation.getByLabel("Earliest start").fill("10:00");
+	await reservation.getByLabel("Latest start").fill("10:10");
+	const overrideWindows = editor.getByRole("checkbox", { name: "Override daily assignment with timed adjudicator windows" });
+	await overrideWindows.check();
+	const window = editor.getByRole("group", { name: "Adjudicator window 1" });
+	await expect(window.getByRole("combobox", { name: "Adjudicator" })).toHaveValue(await window.getByRole("combobox", { name: "Adjudicator" }).getByRole("option", { name: adjudicator }).getAttribute("value") ?? "");
+	await expect(window.getByRole("checkbox", { name: solo })).toBeChecked();
+	await expect(window.getByRole("checkbox", { name: concerto })).toHaveCount(0);
+	await editor.getByRole("button", { name: "Add adjudicator window" }).click();
+	await window.getByRole("group", { name: "Availability" }).getByLabel("End time").fill("12:00");
+	const secondWindow = editor.getByRole("group", { name: "Adjudicator window 2" });
+	await secondWindow.getByRole("combobox", { name: "Adjudicator" }).selectOption({ label: adjudicator });
+	await secondWindow.getByRole("group", { name: "Availability" }).getByLabel("Start time").fill("12:00");
+	await secondWindow.getByRole("group", { name: "Availability" }).getByLabel("End time").fill("13:00");
+	await secondWindow.getByRole("checkbox", { name: solo }).check();
 	await editor.getByRole("button", { name: "Add unavailable interval" }).click();
 	await fillInterval("Unavailable interval 1", "11:00", "11:15");
 	const verification = editor.getByRole("checkbox", { name: `Verify equipment for ${solo}` });
@@ -187,6 +207,8 @@ test("staff preview room hours and save equipment verification", async ({ page, 
 	await editor.getByRole("button", { name: "Preview capacity" }).click();
 	const previewRow = editor.getByRole("table", { name: "Daily room capacity" }).getByRole("row").filter({ hasText: main.name }).filter({ hasText: firstDay });
 	await expect(previewRow.getByRole("cell", { name: "215", exact: true })).toBeVisible();
+	await expect(previewRow).toContainText("12:00–13:00");
+	await expect(previewRow).toContainText(solo);
 	await editor.getByRole("button", { name: "Save hours and equipment" }).click();
 	await expect(editor).toBeHidden();
 	await expect(editCapacity).toBeFocused();
@@ -200,7 +222,9 @@ test("staff preview room hours and save equipment verification", async ({ page, 
 	await expect(row.getByRole("cell", { name: "215", exact: true })).toBeVisible();
 	await editCapacity.click();
 	await expect(verification).toBeChecked();
-	await editor.getByRole("button", { name: "Cancel" }).click();
+	await expect(secondWindow).toBeVisible();
+	await overrideWindows.uncheck();
+	await previewAndSave(editor, "Save hours and equipment");
 	await expect(editCapacity).toBeFocused();
 });
 
@@ -220,8 +244,8 @@ test("staff edit festival default hours and switch individual room-days to and f
 	await defaultHours.getByLabel("Start time").fill("08:00");
 	await defaultHours.getByLabel("End time").fill("12:00");
 	const defaultBreak = defaultEditor.getByRole("group", { name: "Break (10 minutes)" });
-	await defaultBreak.getByLabel("Start time").fill("10:00");
-	await defaultBreak.getByLabel("End time").fill("10:10");
+	await defaultBreak.getByLabel("Earliest start").fill("10:00");
+	await defaultBreak.getByLabel("Latest start").fill("10:10");
 	await previewAndSave(defaultEditor, "Save default hours");
 	await expect(inheritedRow.getByText("Festival default", { exact: false })).toBeVisible();
 	await expect(inheritedRow.getByText("08:00–12:00", { exact: false })).toBeVisible();
@@ -263,7 +287,7 @@ test("staff preview, cancel and save scheduling date ranges while preserving roo
 	const revision = page.getByText(/^Configuration revision \d+$/);
 	const previousRevision = await revision.innerText();
 	expect(previousRevision).toMatch(/^Configuration revision \d+$/);
-	const editDates = page.getByRole("button", { name: "Edit scheduling dates" });
+	const editDates = page.getByRole("button", { name: "Edit scheduling dates and gaps" });
 	const datesEditor = page.getByRole("dialog", { name: "Festival scheduling dates" });
 	await editDates.click();
 	const start = datesEditor.getByLabel("Scheduling start date");
@@ -310,10 +334,14 @@ test("staff preview, cancel and save scheduling date ranges while preserving roo
 	await expect(end).toHaveValue(savedEnd);
 	await expect(deadline).toHaveValue(nextDay);
 	await narrowDates();
+	await datesEditor.getByLabel("Accompanist gap (minutes)").fill("8");
+	await datesEditor.getByLabel("Transition and staff form gap (minutes)").fill("9");
 	await previewAndSave(datesEditor, "Save scheduling dates");
 	await expect(row).toHaveCount(0);
 	await expect(mainAssignment).toHaveCount(0);
 	await editDates.click();
+	await expect(datesEditor.getByLabel("Accompanist gap (minutes)")).toHaveValue("8");
+	await expect(datesEditor.getByLabel("Transition and staff form gap (minutes)")).toHaveValue("9");
 	await datesEditor.getByRole("button", { name: "Use all festival dates" }).click();
 	await expect(deadline).toHaveValue(nextDay);
 	await previewAndSave(datesEditor, "Save scheduling dates");
@@ -347,7 +375,7 @@ test("staff keep scheduling dates scoped when capacity loading fails", async ({ 
 	const grid = page.getByRole("table", { name: "Daily room assignments" });
 	const summary = page.getByRole("region", { name: "Scheduling summary" });
 	const coverage = summary.locator(".room-assignment-summary-card")
-		.filter({ has: page.getByText("Assignment coverage", { exact: true }) })
+		.filter({ has: page.getByText("Daily assignment coverage", { exact: true }) })
 		.locator(".room-assignment-summary-value");
 	const roomDays = summary.locator(".room-assignment-summary-card")
 		.filter({ has: page.getByText("Room-days", { exact: true }) })
@@ -412,12 +440,16 @@ test("staff save and clear independent class finish date limits", async ({ page,
 	await earliestFinish.fill(nextDay);
 	const thursday = "2026-11-12";
 	await latestFinish.fill(thursday);
+	await expect(editor.getByText(/confirmed entries require at least/)).toBeVisible();
+	const split = editor.getByRole("checkbox", { name: "Allow this Concerto class to span Tuesday and Wednesday" });
+	await split.check();
 	await previewAndSave(editor, "Save class requirements");
 	await expect(page.getByRole("table", { name: "Effective class rules" }).getByRole("row").filter({ hasText: concerto })).toContainText("PC.16-17");
 	await page.reload();
 	await openClass(page, concertoId);
 	await expect(earliestFinish).toHaveValue(nextDay);
 	await expect(latestFinish).toHaveValue(thursday);
+	await expect(split).toBeChecked();
 	await latestFinish.fill("");
 	await previewAndSave(editor, "Save class requirements");
 	await page.reload();

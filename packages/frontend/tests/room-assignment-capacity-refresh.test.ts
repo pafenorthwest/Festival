@@ -263,7 +263,7 @@ describe("room assignment capacity date scope", () => {
 			async (call) => (call === 0 ? undefined : capacityAt(1)),
 		);
 		try {
-			click(root, "Edit scheduling dates");
+			click(root, "Edit scheduling dates and gaps");
 			const dialog = allEls(root).find(
 				(el) =>
 					el.props["aria-labelledby"] === "scheduling-capacity-editor-title",
@@ -288,7 +288,7 @@ describe("room assignment capacity date scope", () => {
 				call === 0 ? pending.promise : capacityAt(1, allDatesConfig),
 		);
 		try {
-			click(root, "Edit scheduling dates");
+			click(root, "Edit scheduling dates and gaps");
 			const dialog = allEls(root).find(
 				(el) =>
 					el.props["aria-labelledby"] === "scheduling-capacity-editor-title",

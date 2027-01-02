@@ -14,12 +14,9 @@ import { ApiError } from "../lib/api/client.js";
 import type { dailyRoomAssignmentsApi } from "../lib/api/daily-room-assignments.js";
 import { SchedulingCapacityClassEditor } from "./SchedulingCapacityClassEditor.js";
 import { SchedulingCapacityDatesEditor } from "./SchedulingCapacityDatesEditor.js";
+import { SchedulingCapacityHoursEditor } from "./SchedulingCapacityHoursEditor.js";
 import { SchedulingCapacityReport } from "./SchedulingCapacityReport.js";
-import {
-	SchedulingCapacityHoursEditor,
-	SchedulingCapacityRoomDayEditor,
-} from "./SchedulingCapacityRoomDayEditor.js";
-
+import { SchedulingCapacityRoomDayEditor } from "./SchedulingCapacityRoomDayEditor.js";
 import {
 	classDraft,
 	datesDraft,
@@ -105,6 +102,8 @@ export function FestivalSchedulingCapacityPanel(props: {
 				settings: {
 					festivalDates: snapshot.config.festivalDates,
 					wednesdayDeadline: snapshot.config.wednesdayDeadline,
+					accompanistGapMinutes: snapshot.config.accompanistGapMinutes,
+					transitionFormGapMinutes: snapshot.config.transitionFormGapMinutes,
 				},
 			},
 			button,
@@ -163,6 +162,7 @@ export function FestivalSchedulingCapacityPanel(props: {
 				mode: "room",
 				base: snapshot,
 				assignedClassIds: assignment?.classIds ?? [],
+				assignedAdjudicatorId: assignment?.adjudicatorId,
 				room,
 				roomDay: useEffectiveDefaultHours(
 					roomDay ?? {
@@ -320,7 +320,7 @@ export function FestivalSchedulingCapacityPanel(props: {
 							}
 							onClick={(event) => openDates(event.currentTarget)}
 						>
-							Edit scheduling dates
+							Edit scheduling dates and gaps
 						</Button>
 						<p>
 							Festival default daily hours:{" "}
@@ -425,6 +425,10 @@ export function FestivalSchedulingCapacityPanel(props: {
 												performanceMinutes={
 													draft().catalogClass.performanceMinutes
 												}
+												confirmedCount={
+													draft().base.confirmedCounts[draft().rule.classId] ??
+													0
+												}
 												wednesdayDeadlineDate={
 													draft().base.review.wednesdayDeadlineDate
 												}
@@ -441,6 +445,8 @@ export function FestivalSchedulingCapacityPanel(props: {
 												classRules={draft().base.config.classRules}
 												defaultHours={draft().base.config.defaultHours}
 												assignedClassIds={draft().assignedClassIds}
+												assignedAdjudicatorId={draft().assignedAdjudicatorId}
+												adjudicators={draft().base.schedule.adjudicators}
 												onChange={(roomDay) =>
 													setEditor({ ...draft(), roomDay })
 												}

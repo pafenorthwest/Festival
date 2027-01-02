@@ -1,5 +1,16 @@
 import type { DailyRoomAssignmentsResponse } from "./daily-room-assignments.js";
-import { effectiveSchedulingDates } from "./scheduling-capacity-settings.js";
+import {
+	type ClassTimeSegment,
+	classTimeSegments,
+	type MinuteInterval,
+	mergeIntervals,
+	openIntervals,
+} from "./scheduling-capacity-intervals.js";
+import {
+	effectiveSchedulingAdjudicatorWindows,
+	effectiveSchedulingDates,
+	resolveSchedulingReservations,
+} from "./scheduling-capacity-settings.js";
 import type {
 	SchedulingCapacityCatalogClass,
 	SchedulingCapacityClassRule,
@@ -8,6 +19,7 @@ import type {
 	SchedulingCapacityInput,
 	SchedulingCapacityInterval,
 	SchedulingCapacityIssue,
+	SchedulingCapacityReservationWindows,
 	SchedulingCapacityRoomDay,
 	SchedulingCapacityRoomReview,
 } from "./scheduling-capacity-types.js";
@@ -19,7 +31,6 @@ import {
 } from "./scheduling-defaults.js";
 
 type Room = DailyRoomAssignmentsResponse["rooms"][number];
-type MinuteInterval = [start: number, end: number];
 
 export interface CapacityResource {
 	key: string;
@@ -28,6 +39,9 @@ export interface CapacityResource {
 	qualifiedClassIds: Set<string>;
 	verificationByClassId: Map<string, string>;
 	availableIntervalMinutes: number[];
+	availableByClass: Map<string, number[]>;
+	classSegments: ClassTimeSegment[];
+	hasExplicitWindows: boolean;
 	review: SchedulingCapacityRoomReview;
 }
 
@@ -77,18 +91,6 @@ function toMinutes(interval: SchedulingCapacityInterval): MinuteInterval {
 	];
 }
 
-// The interval union from #469, preserving boundaries to check contiguous time.
-function mergeIntervals(intervals: MinuteInterval[]): MinuteInterval[] {
-	const merged: MinuteInterval[] = [];
-	for (const [start, end] of [...intervals].sort((a, b) => a[0] - b[0])) {
-		const previous = merged.at(-1);
-		if (previous && start <= previous[1])
-			previous[1] = Math.max(previous[1], end);
-		else merged.push([start, end]);
-	}
-	return merged;
-}
-
 function minutesIn(intervals: MinuteInterval[]): number {
 	return intervals.reduce((sum, [start, end]) => sum + end - start, 0);
 }
@@ -117,13 +119,22 @@ function validBreakPattern(
 	);
 }
 
-function roomHoursIntervals(settings: SchedulingCapacityHours) {
+function roomHoursIntervals(
+	settings: SchedulingCapacityHours,
+	blockedIntervals: SchedulingCapacityInterval[] = [],
+) {
 	const hours = toMinutes(settings);
-	const lunch = settings.lunch && toMinutes(settings.lunch);
-	const breaks = settings.breaks.map(toMinutes).sort((a, b) => a[0] - b[0]);
+	const reservations = resolveSchedulingReservations(
+		settings,
+		blockedIntervals,
+	);
+	const lunch = reservations?.lunch && toMinutes(reservations.lunch);
+	const breaks = (reservations?.breaks ?? [])
+		.map(toMinutes)
+		.sort((a, b) => a[0] - b[0]);
 	return {
 		hours,
-		lunch,
+		lunch: lunch ?? null,
 		breaks,
 		reserved: lunch ? [...breaks, lunch] : breaks,
 	};
@@ -166,8 +177,8 @@ export function schedulingCapacityHoursIssue(
 function evaluateRoomHours(
 	settings: SchedulingCapacityRoomDay,
 	review: SchedulingCapacityRoomReview,
-): number[] {
-	const hourIntervals = roomHoursIntervals(settings);
+): MinuteInterval[] {
+	const hourIntervals = roomHoursIntervals(settings, settings.blockedIntervals);
 	const { hours, reserved } = hourIntervals;
 	const [open, close] = hours;
 	const blocked = settings.blockedIntervals.map(toMinutes);
@@ -184,9 +195,7 @@ function evaluateRoomHours(
 		});
 		return [];
 	}
-	const mergedBlocked = mergeIntervals(blocked);
-	const allUnavailable = mergeIntervals(intervals);
-	review.blockedMinutes = minutesIn(mergedBlocked);
+	review.blockedMinutes = minutesIn(mergeIntervals(blocked));
 	review.breakAndLunchMinutes = minutesIn(reserved);
 	const hoursIssue = checkRoomHours(settings.dayType, hourIntervals);
 	if (hoursIssue) {
@@ -194,7 +203,7 @@ function evaluateRoomHours(
 		return [];
 	}
 	if (
-		minutesIn(allUnavailable) !==
+		minutesIn(mergeIntervals(intervals)) !==
 		review.blockedMinutes + review.breakAndLunchMinutes
 	) {
 		review.issues.push({
@@ -203,19 +212,19 @@ function evaluateRoomHours(
 		});
 		return [];
 	}
-	const available: number[] = [];
-	let start = open;
-	for (const [blockStart, blockEnd] of allUnavailable) {
-		if (blockStart > start) available.push(blockStart - start);
-		start = blockEnd;
-	}
-	if (close > start) available.push(close - start);
+	const available = openIntervals(hours, intervals);
 	if (available.length === 0) {
 		review.issues.push({
 			code: "zero-usable-room-minutes",
 			message: "All room hours are reserved or unavailable.",
 		});
 	}
+	if (settings.reservationWindows)
+		review.issues.push({
+			code: "flexible-reservation-estimate",
+			message:
+				"Capacity uses one feasible lunch and break placement. Generation will validate the final placement.",
+		});
 	return available;
 }
 
@@ -246,15 +255,133 @@ function resolveRoomDay(
 		date,
 		roomId,
 		...config.defaultHours,
+		...(roomDay?.adjudicatorWindows !== undefined
+			? { adjudicatorWindows: roomDay.adjudicatorWindows }
+			: {}),
 		blockedIntervals: roomDay?.blockedIntervals ?? [],
 		verifications: roomDay?.verifications ?? [],
 	};
 }
 
-export function buildCapacityResources({
-	schedule,
-	config,
-}: SchedulingCapacityInput): CapacityResource[] {
+function withinWindow(
+	intervals: MinuteInterval[],
+	[open, close]: MinuteInterval,
+): MinuteInterval[] {
+	return intervals
+		.map(
+			([start, end]): MinuteInterval => [
+				Math.max(open, start),
+				Math.min(close, end),
+			],
+		)
+		.filter(([start, end]) => start < end);
+}
+
+// Time a lunch or break occupies under every legal start; all of it when fixed.
+function unavoidableReservationTime({
+	lunch,
+	breaks,
+}: SchedulingCapacityReservationWindows): MinuteInterval[] {
+	const reservations: [SchedulingCapacityInterval, number][] = breaks.map(
+		(starts) => [starts, LONG_BREAK_MINUTES],
+	);
+	if (lunch) reservations.push([lunch, FULL_DAY_LUNCH_MINUTES]);
+	return reservations
+		.map(([starts, duration]): MinuteInterval => {
+			const [earliest, latest] = toMinutes(starts);
+			return [latest, earliest + duration];
+		})
+		.filter(([start, end]) => start < end);
+}
+
+type AdjudicatorWindow = ReturnType<
+	typeof effectiveSchedulingAdjudicatorWindows
+>[number];
+
+function windowResources(
+	windows: AdjudicatorWindow[],
+	room: Room,
+	review: SchedulingCapacityRoomReview,
+	available: MinuteInterval[],
+	settings: SchedulingCapacityRoomDay | undefined,
+	judges: Map<string, DailyRoomAssignmentsResponse["adjudicators"][number]>,
+	activeClasses: Set<string>,
+): CapacityResource[] {
+	const byJudge = new Map<string, AdjudicatorWindow[]>();
+	for (const window of windows) {
+		if (!judges.has(window.adjudicatorId)) continue;
+		const rows = byJudge.get(window.adjudicatorId) ?? [];
+		rows.push(window);
+		byJudge.set(window.adjudicatorId, rows);
+	}
+	const verificationByClassId = new Map(
+		settings?.verifications.map(({ classId, fingerprint }) => [
+			classId,
+			fingerprint,
+		]),
+	);
+	// A movable lunch or break may fall outside a class window, so the shared
+	// window bound removes only the time that no legal placement can free.
+	const segmentTime =
+		settings?.reservationWindows && available.length > 0
+			? openIntervals(toMinutes(settings), [
+					...settings.blockedIntervals.map(toMinutes),
+					...unavoidableReservationTime(settings.reservationWindows),
+				])
+			: available;
+	return [...byJudge].map(([adjudicatorId, rows]) => {
+		const qualified = judges.get(adjudicatorId)?.qualifiedClassIds ?? [];
+		const byClass = new Map<string, MinuteInterval[]>();
+		const segmentsByClass = new Map<string, MinuteInterval[]>();
+		const all: MinuteInterval[] = [];
+		for (const window of rows) {
+			const classIds = window.classIds.filter(
+				(id) => activeClasses.has(id) && qualified.includes(id),
+			);
+			if (classIds.length === 0) continue;
+			const intervals = withinWindow(available, toMinutes(window));
+			all.push(...intervals);
+			const shared = withinWindow(segmentTime, toMinutes(window));
+			for (const id of classIds) {
+				const prior = byClass.get(id) ?? [];
+				prior.push(...intervals);
+				byClass.set(id, prior);
+				segmentsByClass.set(id, [
+					...(segmentsByClass.get(id) ?? []),
+					...shared,
+				]);
+			}
+		}
+		const availableIntervalMinutes = mergeIntervals(all).map(
+			([start, end]) => end - start,
+		);
+		const availableByClass = new Map(
+			[...byClass].map(([id, intervals]) => [
+				id,
+				mergeIntervals(intervals, false).map(([start, end]) => end - start),
+			]),
+		);
+		const usableMinutes = Math.min(
+			ADJUDICATOR_DAY_BUDGET_MINUTES,
+			minutesIn(mergeIntervals(all)),
+		);
+		return {
+			key: JSON.stringify([review.date, room.id, adjudicatorId]),
+			room,
+			review: { ...review, usableMinutes },
+			adjudicatorId,
+			qualifiedClassIds: new Set(byClass.keys()),
+			availableByClass,
+			classSegments: classTimeSegments(segmentsByClass),
+			hasExplicitWindows: settings?.adjudicatorWindows !== undefined,
+			availableIntervalMinutes,
+			verificationByClassId,
+		};
+	});
+}
+
+export function buildCapacityResources(input: SchedulingCapacityInput) {
+	const { schedule, config } = input;
 	const getKey = ({ date, roomId }: { date: string; roomId: string }) =>
 		roomDayKey(date, roomId);
 	const assignments = new Map(
@@ -267,73 +394,103 @@ export function buildCapacityResources({
 		schedule.adjudicators.map((judge) => [judge.id, judge]),
 	);
 	const activeClassIds = new Set(schedule.classes.map(({ id }) => id));
-	return effectiveSchedulingDates(schedule.dates, config).flatMap((date) =>
-		schedule.rooms.map((room) => {
-			const key = roomDayKey(date, room.id);
-			const assignment = assignments.get(key);
-			const judge = assignment && judges.get(assignment.adjudicatorId);
-			const settings = resolveRoomDay(
-				config,
-				date,
-				room.id,
-				settingsByDay.get(key),
-			);
-			const review: SchedulingCapacityRoomReview = {
-				date,
-				roomId: room.id,
-				roomName: room.name,
-				adjudicatorName: judge?.name ?? null,
-				rawMinutes: 0,
-				blockedMinutes: 0,
-				breakAndLunchMinutes: 0,
-				usableMinutes: 0,
-				issues: [],
-			};
-			const availableIntervalMinutes = settings
-				? evaluateRoomHours(settings, review)
-				: [];
-			if (!judge)
-				review.issues.push({
-					code: "unassigned-room",
-					message: "No adjudicator is assigned.",
-				});
-			if (judge && !settings)
-				review.issues.push({
-					code: "missing-room-hours",
-					message: "Enter room hours, lunch, breaks, and any unavailable time.",
-				});
-			const qualifiedClassIds = new Set(
-				assignment?.classIds.filter(
-					(id) =>
-						activeClassIds.has(id) && judge?.qualifiedClassIds.includes(id),
-				),
-			);
-			if (judge && qualifiedClassIds.size === 0)
-				review.issues.push({
-					code: "no-qualified-room-classes",
-					message:
-						"No active assigned class matches the adjudicator’s qualifications.",
-				});
-			if (qualifiedClassIds.size > 0) {
-				review.usableMinutes = Math.min(
-					ADJUDICATOR_DAY_BUDGET_MINUTES,
-					availableIntervalMinutes.reduce((sum, length) => sum + length, 0),
+	const windowsByDay = new Map<string, AdjudicatorWindow[]>();
+	for (const window of effectiveSchedulingAdjudicatorWindows(input)) {
+		const key = getKey(window);
+		const windows = windowsByDay.get(key) ?? [];
+		windows.push(window);
+		windowsByDay.set(key, windows);
+	}
+	const roomDays: SchedulingCapacityRoomReview[] = [];
+	const resources = effectiveSchedulingDates(schedule.dates, config)
+		.flatMap((date) =>
+			schedule.rooms.map((room) => {
+				const key = roomDayKey(date, room.id);
+				const assignment = assignments.get(key);
+				const judge = assignment && judges.get(assignment.adjudicatorId);
+				const settings = resolveRoomDay(
+					config,
+					date,
+					room.id,
+					settingsByDay.get(key),
 				);
-			}
-			return {
-				key,
-				room,
-				review,
-				adjudicatorId: judge?.id ?? null,
-				qualifiedClassIds,
-				availableIntervalMinutes,
-				verificationByClassId: new Map(
-					settings?.verifications.map(({ classId, fingerprint }) => [
-						classId,
-						fingerprint,
-					]),
-				),
-			};
-		}),
-	);
+				const windows = windowsByDay.get(key) ?? [];
+				const judgeNames = [
+					...new Set(
+						windows
+							.map(({ adjudicatorId }) => judges.get(adjudicatorId)?.name)
+							.filter(Boolean),
+					),
+				];
+				const hasJudge =
+					judgeNames.length > 0 ||
+					(settings?.adjudicatorWindows === undefined && Boolean(judge));
+				const review: SchedulingCapacityRoomReview = {
+					date,
+					roomId: room.id,
+					roomName: room.name,
+					adjudicatorName:
+						judgeNames.join(", ") || (hasJudge ? (judge?.name ?? null) : null),
+					rawMinutes: 0,
+					blockedMinutes: 0,
+					breakAndLunchMinutes: 0,
+					usableMinutes: 0,
+					issues: [],
+				};
+				const available = settings ? evaluateRoomHours(settings, review) : [];
+				if (!hasJudge)
+					review.issues.push({
+						code: "unassigned-room",
+						message: "No adjudicator is assigned.",
+					});
+				if (hasJudge && !settings)
+					review.issues.push({
+						code: "missing-room-hours",
+						message:
+							"Enter room hours, lunch, breaks, and any unavailable time.",
+					});
+				const roomResources = windowResources(
+					windows,
+					room,
+					review,
+					available,
+					settings,
+					judges,
+					activeClassIds,
+				);
+				review.adjudicatorMinutes = roomResources.flatMap((resource) =>
+					resource.adjudicatorId === null
+						? []
+						: [
+								{
+									adjudicatorId: resource.adjudicatorId,
+									usableMinutes: resource.review.usableMinutes,
+								},
+							],
+				);
+				if (
+					hasJudge &&
+					settings &&
+					roomResources.every(
+						({ qualifiedClassIds }) => qualifiedClassIds.size === 0,
+					)
+				)
+					review.issues.push({
+						code: "no-qualified-room-classes",
+						message:
+							"No active assigned class matches the adjudicator’s qualifications.",
+					});
+				review.usableMinutes = Math.min(
+					minutesIn(available),
+					roomResources.reduce(
+						(sum, resource) => sum + resource.review.usableMinutes,
+						0,
+					),
+				);
+				roomDays.push(review);
+				return roomResources;
+			}),
+		)
+		.flat();
+	return { resources, roomDays };
 }
