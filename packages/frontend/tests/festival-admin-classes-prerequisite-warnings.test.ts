@@ -373,6 +373,14 @@ describe("FestivalAdminClassesPage prerequisite warning lifecycle", () => {
 		try {
 			await flushMicrotasks();
 			expect(
+				allEls(mounted1.root).some(
+					(el) =>
+						el.tag === "button" &&
+						el.props["data-preload-path"] ===
+							"/org/cello/festival/spring/admin",
+				),
+			).toBe(false);
+			expect(
 				findWarningTriggers(
 					findRowByName(mounted1.root, "Cello: Concerto 8-9"),
 				),

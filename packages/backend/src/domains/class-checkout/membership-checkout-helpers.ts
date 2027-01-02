@@ -147,7 +147,7 @@ export async function createAndAttachMembershipCartOp(
 		input.organizationId,
 	);
 	if (!integration) {
-		await deps.checkout.markFailed(intent.id);
+		await deps.checkout.markFailed(intent.id, input.organizationId);
 		throw new AppError("Shopify storefront integration is missing.", 503);
 	}
 	try {
@@ -170,7 +170,7 @@ export async function createAndAttachMembershipCartOp(
 			).toISOString(),
 		});
 	} catch (error) {
-		await deps.checkout.markFailed(intent.id);
+		await deps.checkout.markFailed(intent.id, input.organizationId);
 		if (error instanceof AppError) throw error;
 		throw new AppError("Failed to create Shopify checkout cart.", 502);
 	}
@@ -214,7 +214,7 @@ export async function startMembershipStorefrontCheckoutOp(
 			correlationId: intent.correlationId,
 		};
 	} catch (error) {
-		await deps.checkout.markFailed(intent.id);
+		await deps.checkout.markFailed(intent.id, intent.organizationId);
 		if (error instanceof AppError) throw error;
 		throw new AppError("Failed to start Shopify checkout.", 502);
 	}

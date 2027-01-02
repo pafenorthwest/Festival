@@ -192,6 +192,14 @@ describe("FestivalAdminSchedulingPage", () => {
 		const { root, dispose } = setupAdminPage();
 		await flush();
 
+		expect(
+			allEls(root).some(
+				(el) =>
+					el.tag === "button" &&
+					el.props["data-preload-path"] ===
+						"/org/pafe/festival/spring-2026/admin",
+			),
+		).toBe(false);
 		const btn = mustByTestId(root, "download-eligible-roster-btn");
 		fireClick(btn);
 		await flush();

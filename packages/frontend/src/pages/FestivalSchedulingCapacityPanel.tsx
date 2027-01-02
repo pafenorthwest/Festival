@@ -218,7 +218,7 @@ export function FestivalSchedulingCapacityPanel(props: {
 		closeEditor();
 	}
 
-	async function refreshAfterConflict() {
+	async function refreshCapacity() {
 		try {
 			const latest = await refetch();
 			// A newer load can supersede this one while it is pending. refetch()
@@ -236,7 +236,7 @@ export function FestivalSchedulingCapacityPanel(props: {
 		setError(
 			"Capacity settings changed. Reopen this editor to use the latest settings and preview again.",
 		);
-		void refreshAfterConflict();
+		void refreshCapacity();
 	}
 
 	async function submitEditor() {
@@ -302,7 +302,7 @@ export function FestivalSchedulingCapacityPanel(props: {
 				<Button
 					type="button"
 					variant="secondary"
-					onClick={() => void refetch()}
+					onClick={() => void refreshCapacity()}
 				>
 					Retry
 				</Button>

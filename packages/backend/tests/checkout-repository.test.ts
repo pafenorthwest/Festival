@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { sql } from "bun";
+import { InMemoryCheckoutRepository } from "../src/checkout/checkout-repository.js";
 import { PostgresCheckoutRepository } from "../src/domains/class-checkout/checkout-intent-repository.js";
 import {
 	currentPostgresFixture,
@@ -416,4 +417,321 @@ describe("PostgresCheckoutRepository integration", () => {
 			);
 		},
 	);
+
+	postgresTest(
+		"guards markFailed, markIntentFailed, and resolveIntent with status and organization scoping",
+		async () => {
+			const schema = await setupFixture();
+			const repo = new PostgresCheckoutRepository(
+				schema,
+				() => new Date("2029-01-01T00:00:00.000Z"),
+			);
+
+			const created = await repo.createIntent(
+				makeMembershipInput({ idempotencyKey: "pg-guard-active" }),
+			);
+			if (created.kind !== "created")
+				throw new Error("Expected created intent.");
+			const cart = await repo.attachCart({
+				intentId: created.intent.id,
+				shopifyCartId: "gid://shopify/Cart/pg-guard-active",
+				organizationId: "org-a",
+				customerId: "customer-a",
+				sessionId: "session-a",
+				integrationVersion: 1,
+				expiresAtIso: "2030-01-01T00:00:00.000Z",
+			});
+			await repo.markCheckoutStarted(created.intent.id);
+
+			expect(await repo.markFailed(created.intent.id, "org-b")).toBe(false);
+			expect(await repo.markFailed(created.intent.id, "")).toBe(false);
+			await repo.markIntentFailed({
+				intentId: created.intent.id,
+				organizationId: "org-b",
+			});
+			expect(
+				(await repo.findIntentById("org-a", created.intent.id))?.status,
+			).toBe("checkout_started");
+
+			expect(await repo.markFailed(created.intent.id, "org-a")).toBe(true);
+			expect(
+				(await repo.findIntentById("org-a", created.intent.id))?.status,
+			).toBe("failed");
+			expect(
+				(
+					await repo.getCart(
+						cart.reference,
+						"org-a",
+						"customer-a",
+						"2029-01-01T00:00:00.000Z",
+					)
+				)?.status,
+			).toBe("superseded");
+
+			// Late-payment policy: failed -> rejected is blocked; failed -> approved is allowed
+			await repo.resolveIntent(created.intent.id, "rejected", "org-a");
+			expect(
+				(await repo.findIntentById("org-a", created.intent.id))?.status,
+			).toBe("failed");
+			await repo.resolveIntent(created.intent.id, "approved", "org-b");
+			expect(
+				(await repo.findIntentById("org-a", created.intent.id))?.status,
+			).toBe("failed");
+			await repo.resolveIntent(created.intent.id, "approved", "org-a");
+			expect(
+				(await repo.findIntentById("org-a", created.intent.id))?.status,
+			).toBe("approved");
+
+			// Terminal overwrite and late markFailed are blocked
+			await repo.resolveIntent(created.intent.id, "rejected", "org-a");
+			expect(await repo.markFailed(created.intent.id, "org-a")).toBe(false);
+			expect(
+				(await repo.findIntentById("org-a", created.intent.id))?.status,
+			).toBe("approved");
+		},
+	);
+});
+
+describe("InMemoryCheckoutRepository status guards", () => {
+	const baseIntent = {
+		organizationId: "org-a",
+		customerId: "customer-a",
+		sessionId: "session-a",
+		offeringId: "offering-a",
+		entitlementClass: "teacher_membership" as const,
+		durationDays: 365,
+		shopifyProductGid: "gid://shopify/Product/1",
+		shopifyVariantGid: "gid://shopify/ProductVariant/1",
+		policyVersion: "v1" as const,
+		amount: "75.00",
+		currencyCode: "USD",
+		expiresAtIso: "2030-01-01T00:00:00.000Z",
+	};
+
+	function setIntentStatus(
+		repository: InMemoryCheckoutRepository,
+		intentId: string,
+		status: string,
+	) {
+		const internal = (
+			repository as unknown as {
+				intents: Map<string, { status: string }>;
+			}
+		).intents.get(intentId);
+		if (internal) internal.status = status;
+	}
+
+	it("does not allow markFailed to overwrite terminal or review intents or supersede their carts", async () => {
+		for (const protectedStatus of [
+			"approved",
+			"rejected",
+			"needs_review",
+			"expired",
+			"superseded",
+		] as const) {
+			const repository = new InMemoryCheckoutRepository();
+			const created = await repository.createIntent({
+				...baseIntent,
+				idempotencyKey: `key-${protectedStatus}`,
+			});
+			if (created.kind !== "created")
+				throw new Error("Expected a created intent.");
+			const cart = await repository.attachCart({
+				intentId: created.intent.id,
+				shopifyCartId: `gid://shopify/Cart/${protectedStatus}`,
+				organizationId: "org-a",
+				customerId: "customer-a",
+				sessionId: "session-a",
+				integrationVersion: 1,
+				expiresAtIso: baseIntent.expiresAtIso,
+			});
+			if (
+				protectedStatus === "approved" ||
+				protectedStatus === "rejected" ||
+				protectedStatus === "needs_review"
+			) {
+				await repository.resolveIntent(created.intent.id, protectedStatus);
+			} else {
+				setIntentStatus(repository, created.intent.id, protectedStatus);
+			}
+			expect(await repository.markFailed(created.intent.id)).toBe(false);
+			const intent = await repository.findIntentById(
+				"org-a",
+				created.intent.id,
+			);
+			expect(intent?.status).toBe(protectedStatus);
+			const storedCart = await repository.getCart(
+				cart.reference,
+				"org-a",
+				"customer-a",
+				"2029-01-01T00:00:00.000Z",
+			);
+			expect(storedCart?.status).toBe("ready");
+		}
+	});
+
+	it("transitions creating, ready, and checkout_started intents to failed and supersedes active carts", async () => {
+		for (const activeStatus of [
+			"creating",
+			"ready",
+			"checkout_started",
+		] as const) {
+			const repository = new InMemoryCheckoutRepository();
+			const created = await repository.createIntent({
+				...baseIntent,
+				idempotencyKey: `key-${activeStatus}`,
+			});
+			if (created.kind !== "created")
+				throw new Error("Expected a created intent.");
+			let cartReference: string | undefined;
+			if (activeStatus !== "creating") {
+				const cart = await repository.attachCart({
+					intentId: created.intent.id,
+					shopifyCartId: `gid://shopify/Cart/${activeStatus}`,
+					organizationId: "org-a",
+					customerId: "customer-a",
+					sessionId: "session-a",
+					integrationVersion: 1,
+					expiresAtIso: baseIntent.expiresAtIso,
+				});
+				cartReference = cart.reference;
+			}
+			if (activeStatus === "checkout_started") {
+				await repository.markCheckoutStarted(created.intent.id);
+			}
+			expect(await repository.markFailed(created.intent.id, "org-a")).toBe(
+				true,
+			);
+			const intent = await repository.findIntentById(
+				"org-a",
+				created.intent.id,
+			);
+			expect(intent?.status).toBe("failed");
+			if (cartReference) {
+				expect(
+					await repository.getCart(
+						cartReference,
+						"org-a",
+						"customer-a",
+						"2029-01-01T00:00:00.000Z",
+					),
+				).toBeNull();
+			}
+		}
+	});
+
+	it("ignores markFailed, markIntentFailed, and resolveIntent when organizationId does not match or is empty", async () => {
+		const repository = new InMemoryCheckoutRepository();
+		const created = await repository.createIntent({
+			...baseIntent,
+			idempotencyKey: "key-org-mismatch",
+		});
+		if (created.kind !== "created")
+			throw new Error("Expected a created intent.");
+
+		expect(await repository.markFailed(created.intent.id, "org-b")).toBe(false);
+		expect(await repository.markFailed(created.intent.id, "")).toBe(false);
+		await repository.markIntentFailed({
+			intentId: created.intent.id,
+			organizationId: "org-b",
+		});
+		await repository.markIntentFailed({
+			intentId: created.intent.id,
+			organizationId: "",
+		});
+		await repository.resolveIntent(created.intent.id, "approved", "org-b");
+		await repository.resolveIntent(created.intent.id, "approved", "");
+		const intent = await repository.findIntentById("org-a", created.intent.id);
+		expect(intent?.status).toBe("creating");
+	});
+
+	it("transitions active and needs_review intents via resolveIntent", async () => {
+		for (const sourceStatus of [
+			"creating",
+			"ready",
+			"checkout_started",
+			"needs_review",
+		] as const) {
+			for (const resolution of [
+				"approved",
+				"rejected",
+				"needs_review",
+			] as const) {
+				const repository = new InMemoryCheckoutRepository();
+				const created = await repository.createIntent({
+					...baseIntent,
+					idempotencyKey: `key-${sourceStatus}-${resolution}`,
+				});
+				if (created.kind !== "created")
+					throw new Error("Expected a created intent.");
+				setIntentStatus(repository, created.intent.id, sourceStatus);
+				await repository.resolveIntent(created.intent.id, resolution, "org-a");
+				const intent = await repository.findIntentById(
+					"org-a",
+					created.intent.id,
+				);
+				expect(intent?.status).toBe(resolution);
+			}
+		}
+	});
+
+	it("allows late-payment resolution from failed, expired, and superseded to approved or needs_review only", async () => {
+		for (const sourceStatus of ["failed", "expired", "superseded"] as const) {
+			for (const allowed of ["approved", "needs_review"] as const) {
+				const repository = new InMemoryCheckoutRepository();
+				const created = await repository.createIntent({
+					...baseIntent,
+					idempotencyKey: `key-late-${sourceStatus}-${allowed}`,
+				});
+				if (created.kind !== "created")
+					throw new Error("Expected a created intent.");
+				setIntentStatus(repository, created.intent.id, sourceStatus);
+				await repository.resolveIntent(created.intent.id, allowed, "org-a");
+				expect(
+					(await repository.findIntentById("org-a", created.intent.id))?.status,
+				).toBe(allowed);
+			}
+
+			const repository = new InMemoryCheckoutRepository();
+			const created = await repository.createIntent({
+				...baseIntent,
+				idempotencyKey: `key-late-${sourceStatus}-rejected`,
+			});
+			if (created.kind !== "created")
+				throw new Error("Expected a created intent.");
+			setIntentStatus(repository, created.intent.id, sourceStatus);
+			await repository.resolveIntent(created.intent.id, "rejected", "org-a");
+			expect(
+				(await repository.findIntentById("org-a", created.intent.id))?.status,
+			).toBe(sourceStatus);
+		}
+	});
+
+	it("does not allow resolveIntent to overwrite already approved or rejected intents", async () => {
+		for (const terminal of ["approved", "rejected"] as const) {
+			const repository = new InMemoryCheckoutRepository();
+			const created = await repository.createIntent({
+				...baseIntent,
+				idempotencyKey: `key-resolve-${terminal}`,
+			});
+			if (created.kind !== "created")
+				throw new Error("Expected a created intent.");
+			await repository.resolveIntent(created.intent.id, terminal, "org-a");
+			await repository.resolveIntent(
+				created.intent.id,
+				terminal === "approved" ? "rejected" : "approved",
+				"org-a",
+			);
+			await repository.resolveIntent(
+				created.intent.id,
+				"needs_review",
+				"org-a",
+			);
+			const intent = await repository.findIntentById(
+				"org-a",
+				created.intent.id,
+			);
+			expect(intent?.status).toBe(terminal);
+		}
+	});
 });

@@ -33,6 +33,7 @@ The v1.1.0 release maintains a strict, bounded concurrency policy and empirical 
 - [Alerts and Synthetics (`cloud-setup/monitoring/alerts-and-synthetics.md`)](../../cloud-setup/monitoring/alerts-and-synthetics.md) — Alert thresholds, synthetic probes, and triage runbooks.
 - [Production Hardening (`cloud-setup/hardening/README.md`)](../../cloud-setup/hardening/README.md) — Edge, network, Nginx, and host hardening controls.
 - [Class Registration Phase 5: Performance (`specs/class-registration/phase-5-performance.md`)](../../specs/class-registration/phase-5-performance.md) — Phase 5 concurrency and defense-in-depth plan (`#496`).
+- [Int Burst & Realistic Launch Tests (`docs/performance/int-burst-and-realistic-tests.md`)](./int-burst-and-realistic-tests.md) — Architecture of `perf-prelaunch-burst.yml`, `perf-prelaunch-burst.ts`, `perf-jan12-realistic.ts`, comparison with `perf-test.yml`, and full `2026-12-22` run log.
 
 ---
 
@@ -353,6 +354,103 @@ docker compose --env-file cloud-setup/.env -f cloud-setup/compose.yml exec -T po
 - **Primary Contention Bottleneck**: Under 500-way single-class waitlist saturation, S1 Step 2 and S4 Phase 1 remained lock-bound at ~3.8–4.2s P95 (`3953.0ms` warm / `4177.8ms` cold in S1 Step 2; `3820.8ms` warm / `3672.2ms` cold in S4 Phase 1). This confirms single-class 500-way saturation is still dominated by the schema-global `pg_advisory_xact_lock` (`class-capacity-cutoff` trigger `FOR EACH STATEMENT` + `acquireClassCapacityLockTx`), which serializes non-capacity `waitlist`/`withdrawn` transitions one at a time.
 - **Deferred Lock Optimization**: Scoping `lock_class_capacity_cutoff` to `state = 'registered'` transitions and using `FOR SHARE` on `festival_class_configurations` is tracked in **Issue #575** (`https://github.com/pafenorthwest/Festival/issues/575`), deferred post-`v1.1.0` to avoid DB migration and lock-ordering risk.
 
+### Launch-Surge Hardening Live Verification (2026-12-22)
+
+- **Integration Deployment Run**: `51143135539` (`main` SHA `e02e8c9e`) — **PASS** (`verify`, `deploy-integration`, `smoke-test`)
+- **Performance Benchmark Run**: `51146508561` (`main` SHA `e02e8c9e`, `concurrency=500`, `suite=all`, `apply_seed=true`) — **PASS** (**0 errors** across all suites)
+
+| Suite / Scenario | Scale & Status | Throughput | P50 | P95 | P99 / Notes |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **`perf:children`** | 500 req, 500x201 (0 errors) | 241.65 req/s | 1682.9ms | 2028.2ms | P99 2056.4ms; total 2069.1ms (Min 311.2ms, Mean 1620.2ms, Max 2069.1ms) |
+| **S1 Waitlist Join Race** | Step 1: 500x201; Step 2: 500x200 (0 errors) | Step 1: 406.2 req/s<br>Step 2: 122.1 req/s | Step 1: 828.2ms<br>Step 2: 2693.3ms | Step 1: 1202.7ms<br>Step 2: 3973.9ms | Step 1 P99 1225.2ms; Step 2 P99 4066.5ms (Max 4092.2ms) |
+| **S2 Multi-Step Funnel** | 500 users / 2000 req, 1500x200 / 500x201 (0 errors) | 130.5 req/s | 3563.5ms | 3801.0ms | P99 3820.1ms; per-step P95 `447.6–1329.7ms` |
+| **S3 Flash-Mob 1,000 Peak** | 1000 req: 800 reads / 150 child writes / 50 waitlist writes, 850x200 / 150x201 (0 errors) | 562.7 req/s | 802.3ms | 1438.3ms | P99 1722.7ms; Read P95 `974.6ms`, Write P95 `1392.5ms`, Waitlist P95 `1756.5ms` |
+| **S4 Waitlist Queue Churn** | Phase 1: 500x200; Phase 2a: 250 withdraw; Phase 2b: 250 join, 1000x200 (0 errors) | Phase 1: 140.8 req/s<br>Phase 2a: 74.4 req/s<br>Phase 2b: 74.4 req/s<br>Phase 2 combined: 148.9 req/s | Phase 1: 2204.0ms<br>Phase 2a: 1059.8ms<br>Phase 2b: 2536.7ms<br>Phase 2 combined: 1733.6ms | Phase 1: 3437.6ms<br>Phase 2a: 1610.2ms<br>Phase 2b: 3299.7ms<br>Phase 2 combined: 3225.1ms | Phase 1 P99 3522.5ms; Phase 2 combined P99 3333.6ms |
+| **S5 Venue & Registration E2E Journey** | 500 users / 7500 req, 7000x200 / 500x201 (0 errors) | 29.6 req/s | 16591.9ms | 16851.2ms | P99 16884.8ms; per-step P50 `201.9–1656.0ms`, P95 `400.3–2287.7ms` |
+
+### Post-#575 Scoped Capacity Lock & Jan 12 Dress Rehearsal (2026-12-22)
+
+- **Integration Deployment Run**: `51150775436` (`main` SHA `877bbccc`) — **PASS** (`verify`, `deploy-integration`, `smoke-test`)
+- **Hardening & Monitoring CI**: `hardening-verify.yml` (`51147810453`) — **PASS**; `monitoring-verify.yml` (`51147816337`) — **PASS**
+- **500 Baseline Run**: `51152089681` (`main` SHA `877bbccc`, `concurrency=500`, `suite=all`, `apply_seed=true`, 83s) — **PASS** (**0 errors** across all suites)
+- **1,000 Peak Run**: `51152733280` (`main` SHA `877bbccc`, `concurrency=1000`, `suite=all`, `apply_seed=true`, 113s) — **PASS** (**0 errors**, 25,000 / 25,000 HTTP 200/201)
+  - Preceded by `51152429909` (`concurrency=1000`, `apply_seed=false`): failed with expected seed collision because prior state was not reset; superseded by `51152733280`.
+
+#### 500 Baseline (`51152089681` — post-#575)
+
+| Suite / Scenario | Scale & Status | Throughput | P50 | P95 | P99 / Notes |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **`perf:children`** | 500 req, 500x201 (0 errors) | 261.80 req/s | 1566.2ms | 1880.3ms | P99 1897.6ms; total 1909.9ms (+8.3% RPS, -7.3% P95 vs `51146508561`) |
+| **S1 Waitlist Join Race** | Step 1: 500x201; Step 2: 500x200 (0 errors) | Step 1: 385.6 req/s<br>Step 2: 110.2 req/s | Step 1: 921.5ms<br>Step 2: 3052.3ms | Step 1: 1269.5ms<br>Step 2: 4411.6ms | Step 1 P99 1288.8ms; Step 2 P99 4514.2ms (Max 4532.4ms) |
+| **S2 Multi-Step Funnel** | 500 users / 2000 req, 1500x200 / 500x201 (0 errors) | 153.4 req/s | 3071.9ms | 3239.9ms | P99 3252.3ms; per-step P95 `730.7–1215.9ms` (+17.5% RPS, -14.8% P95 vs `51146508561`) |
+| **S3 Flash-Mob 1,000 Peak** | 1000 req: 800 reads / 150 child writes / 50 waitlist writes, 850x200 / 150x201 (0 errors) | 656.2 req/s | 608.9ms | 1290.8ms | P99 1479.7ms; Read P95 `943.5ms`, Write P95 `1246.0ms`, Waitlist P95 `1516.5ms` (-13.7% WL P95) |
+| **S4 Waitlist Queue Churn** | Phase 1: 500x200; Phase 2a: 250 withdraw; Phase 2b: 250 join, 1000x200 (0 errors) | Phase 1: 127.1 req/s<br>Phase 2a: 87.0 req/s<br>Phase 2b: 87.0 req/s<br>Phase 2 combined: 174.0 req/s | Phase 1: 2349.1ms<br>Phase 2a: 1045.2ms<br>Phase 2b: 2280.9ms<br>Phase 2 combined: 1492.1ms | Phase 1: 3816.5ms<br>Phase 2a: 1490.8ms<br>Phase 2b: 2809.6ms<br>Phase 2 combined: 2749.0ms | Phase 1 P99 3907.4ms; Phase 2 combined P99 2843.1ms (+16.9% RPS, -14.8% P95 vs `51146508561`) |
+| **S5 Venue & Registration E2E Journey** | 500 users / 7500 req, 7000x200 / 500x201 (0 errors) | 32.1 req/s | 15313.9ms | 15508.4ms | P99 15529.1ms; per-step P50 `327.9–1476.8ms`, P95 `534.4–2060.8ms` (+8.4% RPS, -8.0% P95) |
+
+#### 1,000 Peak Dress Rehearsal (`51152733280` — post-#575)
+
+| Suite / Scenario | Scale & Status | Throughput | P50 | P95 | P99 / Notes |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **`perf:children`** | 1000 req, 1000x201 (0 errors) | 323.64 req/s | 2057.3ms | 3028.6ms | P99 3077.2ms; total 3089.8ms (Min 241.1ms, Max 3090.3ms) |
+| **S1 Waitlist Join Race** | Step 1: 1000x201; Step 2: 1000x200 (0 errors) | Step 1: 371.1 req/s<br>Step 2: 123.9 req/s | Step 1: 1707.5ms<br>Step 2: 4670.4ms | Step 1: 2630.0ms<br>Step 2: 7821.9ms | Step 1 P99 2673.0ms; Step 2 P99 8012.0ms (Max 8054.0ms) |
+| **S2 Multi-Step Funnel** | 1000 users / 4000 req, 3000x200 / 1000x201 (0 errors) | 135.9 req/s | 6767.4ms | 7235.4ms | P99 7262.1ms; per-step P95 `989.0–2801.5ms` |
+| **S3 Flash-Mob 1,000 Peak** | 1000 req: 800 reads / 150 child writes / 50 waitlist writes, 850x200 / 150x201 (0 errors) | 626.2 req/s | 632.4ms | 1306.4ms | P99 1544.7ms; Read P95 `881.8ms`, Write P95 `1284.6ms`, Waitlist P95 `1580.0ms` |
+| **S4 Waitlist Queue Churn** | Phase 1: 1000x200; Phase 2a: 500 withdraw; Phase 2b: 500 join, 2000x200 (0 errors) | Phase 1: 141.7 req/s<br>Phase 2a: 87.5 req/s<br>Phase 2b: 87.5 req/s<br>Phase 2 combined: 174.9 req/s | Phase 1: 3800.3ms<br>Phase 2a: 1331.9ms<br>Phase 2b: 4270.5ms<br>Phase 2 combined: 2442.5ms | Phase 1: 6801.4ms<br>Phase 2a: 2262.2ms<br>Phase 2b: 5551.6ms<br>Phase 2 combined: 5430.8ms | Phase 1 P99 7002.0ms; Phase 2 combined P99 5629.8ms |
+| **S5 Venue & Registration E2E Journey** | 1000 users / 15000 req, 14000x200 / 1000x201 (0 errors) | 34.8 req/s | 28130.7ms | 28700.2ms | P99 28719.5ms; per-step P50 `467.5–2640.5ms`, P95 `731.8–3495.9ms` |
+
+### `main` @ `8c4829ad` Verification Snapshot (2026-12-22)
+
+- **1,000 Peak Performance Run (`perf-test.yml`)**: `51163559209` (`main` SHA `8c4829ad`, `concurrency=1000`, `suite=all`, `apply_seed=true`) — **PASS** (**0 errors**, `25,000 / 25,000` HTTP 200/201)
+- **External Phase 1 E2E Smoke (`e2e-phase1.yml`)**: `51188929781` (`main` SHA `8c4829ad`) — **PASS** (`4` pass, `12` skip, `0` fail)
+- **External HTTP / Edge Negative Smoke**: **10/10 PASS** (note: `Strict-Transport-Security` (HSTS) and `Content-Security-Policy` (CSP) headers were absent, and `Cache-Control: no-store` was absent on unauthenticated `401` responses)
+- **Pre-Launch Burst Test (Int Host)**: Synthetic paid webhooks are **not** sent from local machines to `int` (production/integration webhook secrets stay scoped to the host and Shopify integration boundary). Instead, run `.github/workflows/perf-prelaunch-burst.yml` (`Pre-Launch Burst Test (Int Host)`), which executes `packages/backend/scripts/perf-prelaunch-burst.ts` inside a transient `--rm` `oven/bun:1.4.2-alpine` container on the `Int` compose network against real PostgreSQL 17 in an ephemeral `it_perf_burst_*` schema dropped on exit.
+
+#### 1,000 Peak Run (`51163559209` — `main` @ `8c4829ad`)
+
+| Suite / Scenario | Scale & Status | Throughput | P50 | P95 | P99 / Notes |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **`perf:children`** | 1000 req (0 errors) | 331.46 req/s | 2233.6ms | 2967.4ms | P99 3007.0ms (Min 229.9ms, Max 3017.4ms) |
+| **S1 Waitlist Join Race** | Step 1: 1000 child creates; Step 2: 1000 waitlist joins (0 errors) | Step 1: 412.5 req/s<br>Step 2: 115.2 req/s | Step 1: 1466.8ms<br>Step 2: 5343.0ms | Step 1: 2349.6ms<br>Step 2: 8419.1ms | Step 1 P99 2400.8ms; Step 2 P99 8633.1ms (Max 8673.4ms) |
+| **S2 Multi-Step Funnel** | 1000 users / 4000 req (0 errors) | 169.9 req/s | 5436.9ms | 5849.2ms | P99 5872.5ms; per-step P95 `818.8–2198.6ms` |
+| **S3 Flash-Mob 1,000 Peak** | 1000 req: 800 reads / 150 child writes / 50 waitlist writes (0 errors) | 693.3 req/s | 576.8ms | 1164.9ms | P99 1384.9ms; Read P95 `879.5ms`, Write P95 `1127.5ms`, Waitlist P95 `1434.7ms` |
+| **S4 Waitlist Queue Churn** | Phase 1: 1000 joins; Phase 2a: 500 withdraw; Phase 2b: 500 join (0 errors) | Phase 1: 127.3 req/s<br>Phase 2a: 65.1 req/s<br>Phase 2b: 65.1 req/s<br>Phase 2 combined: 130.2 req/s | Phase 1: 4425.7ms<br>Phase 2a: 1940.0ms<br>Phase 2b: 5934.8ms<br>Phase 2 combined: 3623.4ms | Phase 1: 7537.8ms<br>Phase 2a: 3346.6ms<br>Phase 2b: 7510.4ms<br>Phase 2 combined: 7336.5ms | Phase 1 P99 7778.9ms; Phase 2 combined P99 7627.2ms |
+| **S5 Venue & Registration E2E Journey** | 1000 users / 15000 req (0 errors) | 33.7 req/s | 29014.9ms | 29650.0ms | P99 29675.6ms; per-step P50 `425.3–2834.6ms`, P95 `649.2–3552.8ms` |
+
+#### `Int` Host Pre-Launch Burst Test (`perf-prelaunch-burst.yml`, 2026-12-22)
+
+- **Dry Run**: `51196937428` — **success** (`available=1243 MB` / `total=1967 MB`, `DB_NAME=festival_octv3_db`, `COMPOSE_NET=festival-cloud_default`, `0` orphaned schemas)
+- **Live Burst Run**: `51197145221` — **0 unexpected failures**, **0 duplicates**, **0 stranded intents**, exact caps `contendedRegisteredCount: 5` and `ensembleActiveMembers: 6`, `0` orphaned schemas after exit. Process exited with code `1` strictly from `[BURST GATE WARNING] unexpected=0, maxP95Ms=8269.5` latency gate on Burst 1 `busiest-open` (500x simultaneous checkouts on `2vcpu-2gb`).
+
+| Burst Scenario | Scale & Status | Throughput | P50 | P95 | P99 / Notes |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **Burst 1 `busiest-open`** | 500 concurrent: `500x 200` (`0` errors) | 59.2 req/s | 6880.4ms | 8269.5ms | P99 8397.5ms; triggered latency gate warning |
+| **Burst 2 `contended-last-seat` (cap=5)** | 500 concurrent: `37x 200`, `250x 400`, `213x 409` (`0` unexpected) | 113.0 req/s | 3480.0ms | 4317.5ms | P99 4403.7ms |
+| **Burst 3 `ensemble-cap-6` (max=6)** | 200 concurrent: `5x 200`, `195x 409` (`0` unexpected) | 265.0 req/s | 647.7ms | 741.7ms | P99 747.8ms |
+
+**Post-Burst DB Integrity Checks** (`51197145221`):
+
+| Metric | Value |
+| :--- | :--- |
+| `checkoutCartsTotal` | `537` |
+| `busiestOpenIntentLines` | `500` |
+| `contendedRegisteredCount` | `5` |
+| `ensembleActiveMembers` | `6` |
+| `duplicateActiveRegistrations` | `0` |
+| `recoveryRequiredAttachmentConflicts` | `213` |
+| `strandedCreatingIntents` | `0` |
+
+#### `Int` Host Realistic Scenario Runs (`perf-prelaunch-burst.yml`, `scenario=realistic`)
+
+For full architecture notes and per-cohort tables, see [int-burst-and-realistic-tests.md](./int-burst-and-realistic-tests.md).
+
+| Run ID | Commit | Config | Outcome & Key Metrics |
+| :--- | :--- | :--- | :--- |
+| `51201058449` | `aa885b73` | `poolMax=80`, no ramp, `available=1231 MB` / `Swap: 0` | **Cancelled / hung in `finally`**: all 7 cohorts failed (`ECONNRESET` / `TimeoutError`); leaked `it_perf_burst_109c281fcaee` (later dropped by `cleanup_orphans=true` in `51208325738`). |
+| `51205286344` | `de883427` | `COHORT_RAMP_MS=3000`, `poolMax=40` | **Timeout (`600s` SIGTERM, exit `143`)**: 6 cohorts completed (`32.9s`–`108.1s`, Cohort 6 rejected on `TimeoutError`); Cohort 3 (`3_abandon_resume_restart`) hung until SIGTERM; leaked `it_perf_burst_3028f6824032`. |
+| `51208325738` | `256c2013` | `cleanup_orphans=true`, `COHORT_RAMP_MS=15000`, `poolMax=40`, `available=1139 MB` / `Swap: 0` | **All 7 cohorts finished (`44.7s`–`113.9s`), then hung `~8m02s` post-aggregate until `timeout 600` (exit `143`)**: saturated `2vcpu-2gb` / `poolMax=40` alongside live backend (`1,740` req, `15.3 req/s`, P50 `16014.1ms`, P95 `30004.2ms`, P99 `30008.8ms`; `200: 433`, `400: 19`, `409: 77`, `500: 15` all in `2_double_click`, `NetErr/30s timeout: 1196`). Leaked `it_perf_burst_714ce4155e06`. |
+| `51212105453` | `94b86db3` | single backend (live `backend` stopped + `trap` restart), `cleanup_orphans=true`, `COHORT_RAMP_MS=15000`, `poolMax=80`, `available=1139 MB` → `1253 MB` / `Swap: 0` | **All 7 cohorts finished (`44.2s`–`113.5s`), then all 7 invariant queries started at `00:52:33.610Z` and hung `~8m03s` until `timeout -k 15 600` exit `143`**: orphan cleanup dropped `it_perf_burst_3028f6824032`. Global (`1,731` req, `113.5s`, `15.3 req/s`, P50 `21545ms`, P95 `30005.1ms`, P99 `30008.1ms`; `200: 333 (19.2%)`, `400: 10 (0.6%)`, `409: 58 (3.4%)`, `500: 13 (0.8%, all in 2_double_click, body: {"error":"Internal server error."})`, `Network Error: 1317 (76.1%)`). Leaked `it_perf_burst_dce859ed792f`. Live `backend` restarted and `/healthz` passed on attempt 1; confirms even single-backend `2vcpu-2gb` (`Swap: 0`) + in-process `oven/bun` loadgen/server saturates under 600 mixed families. |
+| `51232437871` | `dd1c2554` | PR `#617`, single backend (live `backend` stopped + `trap` restart), `wave_size=100` (6×100), `pool_max=20`, `COHORT_RAMP_MS=3000`, `cleanup_orphans=true`, `available=1207 MB` → `1249 MB` / `Swap: 0` | **Completed in `39.97s`; all 7 DB invariants PASSED (`7–15ms` each); run schema `it_perf_burst_b012a2ecad43` dropped cleanly**: orphan cleanup dropped `it_perf_burst_714ce4155e06` (`2 -> 1`). Waves: `1: 6866ms`, `2: 4020ms`, `3: 4274ms`, `4: 3572ms`, `5: 4262ms`, `6: 16977ms`. Global (`1,798` req, `45.0 req/s`, `p50=206.9ms`, `p90=2086.6ms`, `p95=3307.2ms`, `p99=13239.3ms`, `max=14325.9ms`; `200: 1426 (79.3%)`, `400: 54 (3.0%)`, `409: 311 (17.3%)`, `500: 6 (0.3%)`, `Network Error: 1 (0.1%)`). Exact invariants: `duplicateActiveRegistrations: 0`, `strandedCreatingIntents: 0`, `contendedRegisteredCount: 5`, `waitlistFullRegisteredCount: 1`, `ensembleActiveMembers: 6`, `duplicateDoubleClickIntents: 0`, `withdrawnRegistrations: 56`. Exit `1` solely from `unexpectedErrors=27` (`20x 409 checkout_previous_operation_pending` in `2_double_click`, `6x HTTP 500 {"error":"Internal server error."}` in Wave 6 of `2_double_click` coinciding with `16.9s` spike + Bun 10s `idleTimeout`, `1x ECONNRESET` in `3_abandon_resume_restart`). Live `backend` restarted and `/healthz` passed on attempt 1. |
+
 ---
 
 ## 5. Historical Baseline Benchmark Results (v0.3.0 / v0.4.0 Reference)
@@ -564,3 +662,35 @@ For production deployments anticipating large registration spikes, verify the fo
    - Ensure `BoundedAsyncCache` single-flight caches for organization metadata and registration age configurations remain enabled with TTL $\ge 5$ minutes to prevent thundering-herd database queries during traffic bursts.
 4. **Reverse Proxy Configuration**:
    - Maintain Nginx `keepalive_requests 10000;` and `keepalive_timeout 65s;` to permit connection reuse during high-concurrency client bursts.
+
+---
+
+## 7. Known Coverage Gaps & Launch-Surge Hardening (Jan 12 Readiness)
+
+### 7.1 Scenarios 0–4 Coverage Gaps
+The HTTP benchmarks in Scenarios 0–4 validate registration throughput, waitlist join contention, and gateway stability, but they do **not** exercise:
+- Concurrent class checkout and paid enrollment allocation (`class_entitlements`).
+- Duplicate `(child, class)` double-submit races across concurrent checkout or waitlist requests.
+- `DropTransferService` concurrent drop, transfer, and waitlist promote interleavings.
+- Terminal checkout intent state clobbering under out-of-order webhook/reaper updates.
+- Multi-class lock contention on the global `class-capacity-cutoff` advisory lock.
+
+### 7.2 Soft-Capacity Contract
+Per `goals/capacity-allocation-policy/goals.v0.md` (which frames evaluating soft capacity and non-displacement), capacity changes affect future allocation only and never displace a confirmed placement. For cart grandfathering semantics under soft capacity, see `goals/fix-soft-capacity-cutoff-race/goals.v1.md` and `postgres-class-capacity-cutoff.integration.test.ts`:
+- Durably attached carts are grandfathered.
+- Unpaid carts do not reserve seats.
+- Consequently, `confirmed` entitlement counts exceeding `festival_class_configurations.capacity` are emitted as informational warnings rather than hard failures.
+
+### 7.3 Post-Run DB Integrity Verification
+`packages/backend/scripts/perf-db-invariants.ts` is an exported library helper (with no CLI runner yet) exposing `INVARIANT_SQL_QUERIES` (parameterized by `$1` `organization_id` against the `orgs` schema) and the pure evaluator `evaluateDbInvariants(snapshot)` to verify post-run database integrity:
+- **Hard failures (`ok: false`)**: duplicate active `class_entitlements` (`status IN ('confirmed', 'waitlisted')`), duplicate active `festival_class_waitlist_entries` (`status = 'active'`), and orphan `festival_class_waitlist_events` (checked across all composite FK columns: `waitlist_entry_id`, `organization_id`, `festival_class_id`, `parent_customer_id`, `child_id`).
+- **Informational warnings (`ok: true`)**: classes where `confirmed` entitlement count exceeds `festival_class_configurations.capacity`.
+- **Waitlist ordering**: `orgs.festival_class_waitlist_entries` has no persisted `position` column; ordering is derived from `joined_at` (indexed by `idx_waitlist_entries_admin_roster`).
+
+### 7.4 Launch-Surge Hardening Series
+- #584 (PR #589)
+- #585 (PR #590)
+- #586 (PR #591)
+- #587 (PR #592)
+- #588 (this PR)
+- Related open issues: #575, #578

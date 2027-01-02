@@ -39,6 +39,11 @@ import {
 import type { SqlRunner } from "./registration-metadata-queries.js";
 
 export { attachCartTx } from "./checkout-cart-attach-queries.js";
+export {
+	markCheckoutStartedTx,
+	markIntentFailedQuery,
+	resolveIntentQuery,
+} from "./checkout-intent-status-queries.js";
 
 const INTENT_COLUMNS = `id, correlation_id, organization_id, customer_id, session_id,
 	idempotency_key, intent_type, offering_id, entitlement_class, duration_days,
@@ -322,46 +327,6 @@ async function insertIntentAndExecutionTx(
 	return { kind: "created", intent: { ...intent, lines } };
 }
 
-export async function markCheckoutStartedTx(
-	tx: SqlRunner,
-	schema: string,
-	intentId: string,
-): Promise<void> {
-	const updated = (await tx.unsafe(
-		`WITH updated AS (
-			UPDATE ${schema}.checkout_intents
-			SET status = 'checkout_started'
-			WHERE id = $1 AND status = 'ready'
-			RETURNING cart_reference
-		),
-		cart_updated AS (
-			UPDATE ${schema}.checkout_carts
-			SET status = 'checkout_started'
-			WHERE reference IN (
-				SELECT cart_reference FROM updated WHERE cart_reference IS NOT NULL
-			)
-		)
-		SELECT cart_reference FROM updated`,
-		[intentId],
-	)) as Array<{ cart_reference: string | null }>;
-	if (updated.length === 0) {
-		throw new Error("Checkout intent is not ready.");
-	}
-}
-
-export async function markIntentFailedQuery(
-	runner: SqlRunner,
-	schema: string,
-	intentId: string,
-): Promise<void> {
-	await runner.unsafe(
-		`UPDATE ${schema}.checkout_intents
-		SET status = 'failed'
-		WHERE id = $1 AND status IN ('creating', 'ready')`,
-		[intentId],
-	);
-}
-
 export async function getCartQuery(
 	runner: SqlRunner,
 	schema: string,
@@ -434,20 +399,6 @@ export async function hasActiveProcessingIntentQuery(
 		[organizationId, customerId, nowIso],
 	)) as Record<string, unknown>[];
 	return rows.length > 0;
-}
-
-export async function resolveIntentQuery(
-	runner: SqlRunner,
-	schema: string,
-	intentId: string,
-	resolution: "approved" | "rejected" | "needs_review",
-): Promise<void> {
-	await runner.unsafe(
-		`UPDATE ${schema}.checkout_intents
-		SET status = $2
-		WHERE id = $1`,
-		[intentId, resolution],
-	);
 }
 
 export async function queryReplayState(

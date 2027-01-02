@@ -16,7 +16,6 @@ import {
 } from "solid-js";
 import type { FestivalAppController } from "../app/useFestivalAppController.js";
 import { AccessDeniedPanel } from "../components/AccessDeniedPanel.js";
-import { Button } from "../components/Button.js";
 import {
 	downloadEligibleRosterCsv,
 	getAdminFestival,
@@ -26,7 +25,6 @@ import {
 	stageAndValidateScheduleCsv,
 } from "../lib/api.js";
 import { readSafeResource } from "../lib/readSafeResource.js";
-import { buildFestivalAdminPath } from "../lib/routes.js";
 import {
 	AssignmentCsvImportPanel,
 	EligibleRosterExportPanel,
@@ -330,8 +328,6 @@ export function FestivalAdminSchedulingPage(props: {
 		}
 	}
 
-	const dashboardPath = () =>
-		buildFestivalAdminPath(props.slug, props.festivalSlug);
 	const timezoneLabel = () => versionsData()?.timezone ?? "festival timezone";
 
 	return (
@@ -361,14 +357,6 @@ export function FestivalAdminSchedulingPage(props: {
 								CSVs, and publish schedule versions.
 							</p>
 						</div>
-						<Button
-							type="button"
-							variant="secondary"
-							data-preload-path={dashboardPath()}
-							onClick={() => props.app.navigate(dashboardPath())}
-						>
-							Back to Festival dashboard
-						</Button>
 					</header>
 
 					<EligibleRosterExportPanel

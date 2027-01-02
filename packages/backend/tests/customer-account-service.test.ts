@@ -110,7 +110,8 @@ async function fixture(
 	commerce?: InMemoryMembershipCommerceRepository,
 	checkout?: InMemoryCheckoutRepository,
 ) {
-	const organizations = new InMemoryOrganizationRepository();
+	let now = new Date();
+	const organizations = new InMemoryOrganizationRepository(() => now);
 	const commerceRepo =
 		commerce ?? new InMemoryMembershipCommerceRepository(organizations);
 	const checkoutRepo = checkout ?? new InMemoryCheckoutRepository();
@@ -138,7 +139,6 @@ async function fixture(
 	let authorizationEndpoint = "https://accounts.shopify.com/auth";
 	let graphqlApi = "https://accounts.shopify.com/customer/api/2026-07/graphql";
 	const graphqlRequests: { method: string | undefined; url: string }[] = [];
-	let now = new Date();
 	const fetcher: MockFetcher = async (input, init) => {
 		const url = new URL(input.toString());
 		if (url.pathname === "/.well-known/openid-configuration") {

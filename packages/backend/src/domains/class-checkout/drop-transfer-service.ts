@@ -9,10 +9,11 @@ import type {
 } from "@festival/common";
 import type { ShopifyRefundProvider } from "./drop-transfer-fees.js";
 import {
+	commitDropOp,
 	type DropTransferOpsContext,
-	executeDropOp,
 	executePromotionOp,
 	executeTransferOp,
+	finalizeCommittedDropRefundOp,
 	getEntitlementOp,
 	type PromoteTopWaitlistedParams,
 	promoteTopWaitlistedUnlockedOp,
@@ -101,10 +102,17 @@ export class DropTransferService {
 						lockedClassId = current.festivalClassId;
 						return RETRY_CLASS_LOCK;
 					}
-					return executeDropOp(this.ops, current, input);
+					return commitDropOp(this.ops, current, input);
 				},
 			);
-			if (outcome !== RETRY_CLASS_LOCK) return outcome;
+			if (outcome !== RETRY_CLASS_LOCK) {
+				// Release class capacity lock before external refund HTTP call.
+				if (!outcome.pendingDispatch) return outcome.result;
+				return this.lock.acquire(
+					`entitlement:${resolvedOrgId}:${initial.id}`,
+					() => finalizeCommittedDropRefundOp(this.ops, outcome),
+				);
+			}
 		}
 	}
 

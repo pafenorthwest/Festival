@@ -1104,12 +1104,16 @@ CREATE INDEX IF NOT EXISTS class_checkout_execution_events_intent_idx ON ${safeS
 
         -- Admission is a soft cutoff, not a reservation. Serialize only the
         -- final count/read and attachment with count/capacity mutations.
-        -- BEFORE STATEMENT takes the lock before row locks, including direct SQL
-        -- and multi-line fulfillment, avoiding inconsistent lock ordering.
+        -- festival_class_configurations and class_entitlements use BEFORE
+        -- STATEMENT so the advisory lock precedes row locks.
+        -- class_registrations uses AFTER ... FOR EACH ROW WHEN (...) so
+        -- non-capacity waitlist transitions stay lock-free; all app paths
+        -- transitioning 'registered' rows MUST acquire class-capacity-cutoff
+        -- (acquireClassCapacityLockTx) before locking class_registrations rows.
         CREATE OR REPLACE FUNCTION ${safeSchema}.lock_class_capacity_cutoff()
         RETURNS TRIGGER AS $$
         BEGIN
-            PERFORM pg_advisory_xact_lock(hashtextextended('${safeSchema}:class-capacity-cutoff', 0));
+            PERFORM pg_advisory_xact_lock(hashtextextended(TG_TABLE_SCHEMA || ':class-capacity-cutoff', 0));
             RETURN NULL;
         END;
         $$ LANGUAGE plpgsql;
@@ -1121,8 +1125,15 @@ CREATE INDEX IF NOT EXISTS class_checkout_execution_events_intent_idx ON ${safeS
             IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'lock_class_capacity_cutoff' AND tgrelid = '${safeSchema}.class_entitlements'::regclass) THEN
                 CREATE TRIGGER lock_class_capacity_cutoff BEFORE INSERT OR UPDATE OR DELETE ON ${safeSchema}.class_entitlements FOR EACH STATEMENT EXECUTE FUNCTION ${safeSchema}.lock_class_capacity_cutoff();
             END IF;
-            IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'lock_class_capacity_cutoff' AND tgrelid = '${safeSchema}.class_registrations'::regclass) THEN
-                CREATE TRIGGER lock_class_capacity_cutoff BEFORE INSERT OR UPDATE OR DELETE ON ${safeSchema}.class_registrations FOR EACH STATEMENT EXECUTE FUNCTION ${safeSchema}.lock_class_capacity_cutoff();
+            DROP TRIGGER IF EXISTS lock_class_capacity_cutoff ON ${safeSchema}.class_registrations;
+            IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'lock_class_capacity_cutoff_delete' AND tgrelid = '${safeSchema}.class_registrations'::regclass) THEN
+                CREATE TRIGGER lock_class_capacity_cutoff_delete AFTER DELETE ON ${safeSchema}.class_registrations FOR EACH ROW WHEN ((old.state = 'registered'::text)) EXECUTE FUNCTION ${safeSchema}.lock_class_capacity_cutoff();
+            END IF;
+            IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'lock_class_capacity_cutoff_insert' AND tgrelid = '${safeSchema}.class_registrations'::regclass) THEN
+                CREATE TRIGGER lock_class_capacity_cutoff_insert AFTER INSERT ON ${safeSchema}.class_registrations FOR EACH ROW WHEN ((new.state = 'registered'::text)) EXECUTE FUNCTION ${safeSchema}.lock_class_capacity_cutoff();
+            END IF;
+            IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'lock_class_capacity_cutoff_update' AND tgrelid = '${safeSchema}.class_registrations'::regclass) THEN
+                CREATE TRIGGER lock_class_capacity_cutoff_update AFTER UPDATE ON ${safeSchema}.class_registrations FOR EACH ROW WHEN (((old.state = 'registered'::text) OR (new.state = 'registered'::text))) EXECUTE FUNCTION ${safeSchema}.lock_class_capacity_cutoff();
             END IF;
         END $capacity_triggers$;
 
@@ -1197,6 +1208,9 @@ CREATE INDEX IF NOT EXISTS class_checkout_execution_events_intent_idx ON ${safeS
 		CREATE UNIQUE INDEX IF NOT EXISTS class_entitlements_checkout_intent_line_id_key
 			ON ${safeSchema}.class_entitlements (checkout_intent_line_id)
 			WHERE checkout_intent_line_id IS NOT NULL;
+		CREATE UNIQUE INDEX IF NOT EXISTS idx_class_entitlements_active_child_class
+			ON ${safeSchema}.class_entitlements (organization_id, festival_class_id, child_id)
+			WHERE status IN ('confirmed', 'waitlisted');
 		CREATE INDEX IF NOT EXISTS idx_registration_change_logs_org_class_entitlement
 			ON ${safeSchema}.registration_change_logs (organization_id, class_entitlement_id);
 		CREATE INDEX IF NOT EXISTS idx_registration_change_logs_org_festival

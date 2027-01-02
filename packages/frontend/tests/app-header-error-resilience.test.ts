@@ -497,3 +497,73 @@ describe("AppHeader and App shell error resilience", () => {
 		}
 	});
 });
+
+describe("AppHeader festival dashboard navigation", () => {
+	it("places the current festival dashboard button after Back to Admin on festival admin subpages", () => {
+		const slug = "pafe";
+		const festivalSlug = "fall-2026";
+		installWindowStub(`/org/${slug}/festival/${festivalSlug}/admin/classes`);
+		const { controller, setRoute } = createTestController({
+			kind: "festival-admin-classes",
+			slug,
+			festivalSlug,
+		});
+		const navigate = mock((_path: string) => undefined);
+		Object.assign(controller, {
+			sessionMembership: () => ({ organizationSlug: slug }),
+			isAdminRoute: () => controller.route().kind !== "festival-public",
+			isAdminSubRoute: () => true,
+			navigate,
+		});
+		controller.parentRegistration.setActiveFestival(slug, "spring-2026");
+		const { root, dispose } = mountHeaderWithoutBoundary(controller);
+
+		try {
+			const subpages = [
+				"festival-admin-classes",
+				"festival-admin-room-assignments",
+				"festival-admin-scheduling",
+			] as const;
+			for (const kind of subpages) {
+				setRoute({ kind, slug, festivalSlug });
+				const actions = findByClass(root, "masthead-actions");
+				const buttons = elKids(actions ?? mkNode("div"));
+				expect(buttons[0]?.props["aria-label"]).toBe("High contrast");
+				const [, backToAdmin, dashboardButton, logout] = buttons;
+				expect(textOf(backToAdmin)).toBe("Back to Admin");
+				expect(textOf(logout)).toBe("Log out Admin");
+				expect(dashboardButton?.tag).toBe("button");
+				expect(dashboardButton?.props["aria-label"]).toBe(
+					"Open dashboard for fall-2026",
+				);
+				expect(
+					classText(dashboardButton, "festival-dashboard-button-name"),
+				).toBe(festivalSlug);
+				const icon = findByClass(dashboardButton, "material-symbols-outlined");
+				expect(icon?.props["aria-hidden"]).toBe("true");
+				expect(icon && textOf(icon)).toBe("open_in_new");
+				expect(dashboardButton?.props["data-preload-path"]).toBe(
+					"/org/pafe/festival/fall-2026/admin",
+				);
+				(dashboardButton?.props.onClick as () => void)();
+			}
+			expect(navigate.mock.calls).toEqual(
+				subpages.map(() => ["/org/pafe/festival/fall-2026/admin"]),
+			);
+
+			const otherRoutes: AppRoute[] = [
+				{ kind: "festival-admin", slug, festivalSlug },
+				{ kind: "org-admin-festivals", slug },
+				{ kind: "festival-public", slug, festivalSlug },
+			];
+			for (const route of otherRoutes) {
+				setRoute(route);
+				expect(
+					findByClass(root, "festival-dashboard-button-name"),
+				).toBeUndefined();
+			}
+		} finally {
+			dispose();
+		}
+	});
+});

@@ -173,8 +173,25 @@ async function fixture() {
 		return { finalize, recorded, deliveryInput };
 	}
 
-	async function assertHistoryPreserved() {
-		expect(await timestamps()).toEqual(timestampsBefore);
+	async function assertHistoryPreserved(options?: {
+		expectRecoveryRecorded?: boolean;
+	}) {
+		const timestampsAfter = await timestamps();
+		if (options?.expectRecoveryRecorded) {
+			expect(timestampsAfter.intent_created_at).toBe(
+				timestampsBefore.intent_created_at,
+			);
+			expect(timestampsAfter.intent_expires_at).toBe(
+				timestampsBefore.intent_expires_at,
+			);
+			expect(timestampsAfter.execution_created_at).toBe(
+				timestampsBefore.execution_created_at,
+			);
+			expect(typeof timestampsAfter.recovery_recorded_at).toBe("string");
+		} else {
+			expect(timestampsAfter).toEqual(timestampsBefore);
+			expect(timestampsAfter.recovery_recorded_at).toBeNull();
+		}
 		const after = await checkout.classExecutions.events("org", "source");
 		for (const original of historyBefore)
 			expect(after.find((event) => event.id === original.id)).toEqual(original);
@@ -313,7 +330,9 @@ postgresTest(
 				).toBe(0);
 			}
 			expect(await f.restart()).toBeNull();
-			await f.assertHistoryPreserved();
+			await f.assertHistoryPreserved({
+				expectRecoveryRecorded: replacement === null,
+			});
 		} finally {
 			release?.();
 			await transaction;

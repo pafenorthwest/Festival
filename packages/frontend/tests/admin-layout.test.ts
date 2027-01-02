@@ -76,15 +76,17 @@ describe("Admin page layout contract", () => {
 		const festivalsPage = await Bun.file(
 			"src/pages/AdminFestivalsPage.tsx",
 		).text();
+		const festivalRow = await Bun.file("src/components/FestivalRow.tsx").text();
 		const windowEditor = await Bun.file(
 			"src/components/FestivalRegistrationWindowEditor.tsx",
 		).text();
 		const styles = await Bun.file("src/styles.css").text();
 		const highContrast = await Bun.file("src/high-contrast.css").text();
 
-		expect(festivalsPage).toContain('<article class="festival-row">');
-		expect(festivalsPage).toContain("<FestivalDetailsSection");
-		expect(festivalsPage).toContain('<div class="festival-row-actions">');
+		expect(festivalsPage).toContain("<FestivalRow");
+		expect(festivalRow).toContain('<article class="festival-row">');
+		expect(festivalRow).toContain("<FestivalDetailsSection");
+		expect(festivalRow).toContain('<div class="festival-row-actions">');
 		expect(windowEditor).toContain('<div class="festival-row-details">');
 		expect(windowEditor).toContain('<div class="festival-window-editor">');
 		expect(windowEditor).toContain(
@@ -94,11 +96,9 @@ describe("Admin page layout contract", () => {
 			'<div class="festival-window-editor-actions">',
 		);
 
-		const detailsIdx = festivalsPage.indexOf("<FestivalDetailsSection");
-		const actionsIdx = festivalsPage.indexOf("festival-row-actions");
-		const editorIdx = festivalsPage.indexOf(
-			"<FestivalRegistrationWindowEditor",
-		);
+		const detailsIdx = festivalRow.indexOf("<FestivalDetailsSection");
+		const actionsIdx = festivalRow.indexOf("festival-row-actions");
+		const editorIdx = festivalRow.indexOf("<FestivalRegistrationWindowEditor");
 		expect(detailsIdx).toBeGreaterThan(-1);
 		expect(actionsIdx).toBeGreaterThan(detailsIdx);
 		expect(editorIdx).toBeGreaterThan(actionsIdx);

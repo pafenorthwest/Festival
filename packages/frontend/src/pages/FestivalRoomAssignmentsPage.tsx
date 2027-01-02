@@ -10,7 +10,6 @@ import { AccessDeniedPanel } from "../components/AccessDeniedPanel.js";
 import { Button } from "../components/Button.js";
 import { ApiError } from "../lib/api/client.js";
 import { dailyRoomAssignmentsApi } from "../lib/api/daily-room-assignments.js";
-import { buildFestivalAdminPath } from "../lib/routes.js";
 import { FestivalSchedulingCapacityPanel } from "./FestivalSchedulingCapacityPanel.js";
 import { RoomAssignmentHoursFieldset } from "./RoomAssignmentHoursFieldset.js";
 import { RoomAssignmentOverview } from "./RoomAssignmentOverview.js";
@@ -68,8 +67,6 @@ export function FestivalRoomAssignmentsPage(props: {
 	const classes = createMemo(
 		() => new Map(setup()?.classes.map((item) => [item.id, item.displayName])),
 	);
-	const dashboardPath = () =>
-		buildFestivalAdminPath(props.slug, props.festivalSlug);
 
 	const [editor, setEditor] = createSignal<Editor>();
 	const [roomDayRequest, setRoomDayRequest] = createSignal<{
@@ -308,14 +305,6 @@ export function FestivalRoomAssignmentsPage(props: {
 						</>
 					)}
 				</Show>
-				<Button
-					type="button"
-					variant="secondary"
-					data-preload-path={dashboardPath()}
-					onClick={() => props.app.navigate(dashboardPath())}
-				>
-					Back to Festival dashboard
-				</Button>
 			</section>
 			<Show when={user()}>
 				{(admin) => (

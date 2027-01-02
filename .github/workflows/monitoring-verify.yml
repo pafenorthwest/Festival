@@ -168,6 +168,16 @@ jobs:
             prom/prometheus:v3.1.0 \
             test rules /monitoring/upstream-dns-alert-rules.test.yml
 
+          docker run --rm --entrypoint promtool \
+            -v "$PWD/cloud-setup/monitoring:/monitoring:ro" \
+            prom/prometheus:v3.1.0 \
+            check rules /monitoring/surge-alert-rules.yml
+
+          docker run --rm --entrypoint promtool \
+            -v "$PWD/cloud-setup/monitoring:/monitoring:ro" \
+            prom/prometheus:v3.1.0 \
+            test rules /monitoring/surge-alert-rules.test.yml
+
       - name: Full container stack smoke, integration, and resource budget verification
         run: |
           set -euo pipefail
@@ -428,6 +438,8 @@ jobs:
               "festival_operational_pending_shopify_webhooks": 5.0,
               "festival_operational_running_class_checkouts": 0.0,
               "festival_operational_recovery_required_class_checkouts": 0.0,
+              "festival_operational_blocked_lock_queries": 0.0,
+              "festival_operational_idle_in_transaction_sessions": 0.0,
           }
           for metric, expected in expected_exact.items():
               m = re.search(rf'^{re.escape(metric)}(?:\{{[^}}]*\}})?\s+([0-9.eE+-]+)$', text, re.MULTILINE)

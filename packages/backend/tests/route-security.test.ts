@@ -68,7 +68,7 @@ describe("co-located route security inventory", () => {
 		expect(CUSTOMER_GROUP_ROUTE_SECURITY).toHaveLength(13);
 		expect(DIRECTORY_GROUP_ROUTE_SECURITY).toHaveLength(10);
 		expect(REGISTRATION_GROUP_ROUTE_SECURITY).toHaveLength(43);
-		expect(COMMERCE_GROUP_ROUTE_SECURITY).toHaveLength(41);
+		expect(COMMERCE_GROUP_ROUTE_SECURITY).toHaveLength(42);
 		expect(VOLUNTEERS_GROUP_ROUTE_SECURITY).toHaveLength(20);
 		expect(API_ROUTE_SECURITY).toHaveLength(206);
 		expect(AUTH_ROUTE_SECURITY).toHaveLength(3);

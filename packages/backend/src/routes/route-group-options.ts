@@ -6,6 +6,7 @@ import type { CheckoutRecoveryService } from "../checkout/checkout-recovery-serv
 import type { CheckoutRepository } from "../checkout/checkout-repository.js";
 import type { ClassCheckoutService } from "../checkout/class-checkout-service.js";
 import type { MembershipCheckoutService } from "../checkout/membership-checkout-service.js";
+import type { AdminRegistrationMetricsReader } from "../checkout/postgres-registration-metrics-reader.js";
 import type { MembershipCommerceRepository } from "../commerce/membership-commerce-repository.js";
 import type { MembershipStatusService } from "../commerce/membership-status-service.js";
 import type { ShopifyOrderProjectionService } from "../commerce/shopify-order-projection-service.js";
@@ -49,6 +50,7 @@ export interface ApiRouterOptions {
 	volunteerRepository?: VolunteerRepository;
 	classCheckoutService?: ClassCheckoutService;
 	pendingClassCheckoutService?: PendingClassCheckoutService;
+	registrationMetricsReader?: AdminRegistrationMetricsReader;
 	customClaimsWriter?: CustomClaimsWriter;
 	repertoireRepository?: RepertoireRepository;
 	repertoireService?: RepertoireService;
