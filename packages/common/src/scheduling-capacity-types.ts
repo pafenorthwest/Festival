@@ -3,6 +3,7 @@ import type { DailyRoomAssignmentsResponse } from "./daily-room-assignments.js";
 import {
 	ADJUDICATOR_DAY_BUDGET_MINUTES,
 	isConcertoClassCode,
+	isWednesdayDate,
 	SCHEDULING_CLASS_DEFAULTS,
 	SCHEDULING_DAY_TYPES,
 } from "./scheduling-defaults.js";
@@ -29,12 +30,22 @@ const additionalCodes = new Set(
 	),
 );
 
+const sectionSize = v.pipe(v.number(), v.safeInteger(), v.minValue(1));
+const sectionLimits = v.pipe(
+	v.strictObject({ min: sectionSize, max: sectionSize }),
+	v.check(
+		({ min, max }) => min <= max,
+		"The minimum section size must not exceed the maximum.",
+	),
+);
+
 const classRule = v.pipe(
 	v.strictObject({
 		classId: nonEmptyText("Catalog class ID", 200),
 		code: v.pipe(nonEmptyText("Scheduling class code", 100), v.toUpperCase()),
 		playingMinutes: minutes,
 		oralMinutes: minutes,
+		sectionLimits: v.optional(sectionLimits),
 		requiredPianoType: v.nullable(v.picklist(PIANO_TYPES)),
 		minimumPianoCount: v.pipe(
 			v.number(),
@@ -76,6 +87,16 @@ const hoursFields = {
 	breaks: v.pipe(v.array(interval), v.maxLength(2)),
 };
 const defaultHours = v.strictObject(hoursFields);
+const festivalDates = v.pipe(
+	v.strictObject({
+		startDate: calendarDateSchema,
+		endDate: calendarDateSchema,
+	}),
+	v.check(
+		({ startDate, endDate }) => startDate <= endDate,
+		"The festival start date must be on or before the end date.",
+	),
+);
 const roomDay = v.strictObject({
 	date: calendarDateSchema,
 	roomId: nonEmptyText("Room ID", 200),
@@ -100,6 +121,13 @@ const roomDay = v.strictObject({
 export const SchedulingCapacityConfigSchema = v.pipe(
 	v.strictObject({
 		defaultHours: v.optional(defaultHours),
+		festivalDates: v.optional(festivalDates),
+		wednesdayDeadline: v.optional(
+			v.pipe(
+				calendarDateSchema,
+				v.check(isWednesdayDate, "Select a Wednesday."),
+			),
+		),
 		classRules: v.pipe(
 			v.array(classRule),
 			v.check(
@@ -130,6 +158,14 @@ export const SchedulingCapacityConfigSchema = v.pipe(
 			config.roomDays.every((row) => !row.useDefaultHours),
 		"Configure festival default hours before using them for a room-day.",
 	),
+	v.check(
+		({ festivalDates, wednesdayDeadline }) =>
+			!festivalDates ||
+			!wednesdayDeadline ||
+			(festivalDates.startDate <= wednesdayDeadline &&
+				wednesdayDeadline <= festivalDates.endDate),
+		"The Wednesday deadline must be within the scheduling dates.",
+	),
 );
 
 export const UpdateSchedulingCapacityConfigSchema = v.strictObject({
@@ -151,6 +187,7 @@ export interface SchedulingCapacityCatalogClass {
 	divisionId: string;
 	divisionName?: string;
 	classSubtypeName?: string;
+	performanceMinutes?: number;
 	isActive: boolean;
 }
 

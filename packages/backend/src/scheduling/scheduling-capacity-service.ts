@@ -5,6 +5,7 @@ import {
 	type SchedulingCapacityHours,
 	type SchedulingCapacityInput,
 	type SchedulingCapacityResponse,
+	schedulingCapacityDateIssues,
 	schedulingCapacityHoursIssue,
 } from "@festival/common";
 import type { ClassRegistrationService } from "../domains/class-registration/index.js";
@@ -17,6 +18,7 @@ import {
 } from "./scheduling-capacity-config-repository.js";
 
 type CapacityResources = Omit<SchedulingCapacityInput, "config">;
+type CapacityProposal = Omit<SaveSchedulingCapacityConfig, "actorUid">;
 export type SchedulingCapacityRegistrationReader = Pick<
 	ClassRegistrationService,
 	"countRegisteredByClass"
@@ -36,7 +38,7 @@ function removeOutdatedConfig(
 ): SchedulingCapacityConfig {
 	const { classIds, dates, roomIds } = getConfigScope(resources);
 	return {
-		...(config.defaultHours ? { defaultHours: config.defaultHours } : {}),
+		...config,
 		classRules: config.classRules.filter(({ classId }) =>
 			classIds.has(classId),
 		),
@@ -56,6 +58,11 @@ function validateConfig(
 	resources: CapacityResources,
 ) {
 	const { classIds, dates, roomIds } = getConfigScope(resources);
+	const [dateIssue] = schedulingCapacityDateIssues(
+		resources.schedule.dates,
+		config,
+	);
+	if (dateIssue) throw new AppError(dateIssue.message, 400);
 	if (config.classRules.some(({ classId }) => !classIds.has(classId))) {
 		throw new AppError("Select classes from this festival.", 400);
 	}
@@ -154,6 +161,33 @@ export class SchedulingCapacityService {
 		shortName: string,
 		input: SaveSchedulingCapacityConfig,
 	): Promise<SchedulingCapacityResponse> {
+		const { scope, response } = await this.prepareCapacity(
+			organizationId,
+			shortName,
+			input,
+		);
+		const saved = await this.configRepository.saveConfig(scope, input);
+		return { ...response, ...saved };
+	}
+
+	async previewCapacity(
+		organizationId: string,
+		shortName: string,
+		input: CapacityProposal,
+	): Promise<SchedulingCapacityResponse> {
+		const { response } = await this.prepareCapacity(
+			organizationId,
+			shortName,
+			input,
+		);
+		return response;
+	}
+
+	private async prepareCapacity(
+		organizationId: string,
+		shortName: string,
+		input: CapacityProposal,
+	) {
 		const festival = await this.dailyRooms.requireFestival(
 			organizationId,
 			shortName,
@@ -167,12 +201,18 @@ export class SchedulingCapacityService {
 			throw staleSchedulingCapacityRevision();
 		validateConfig(input.config, resources);
 		validateChangedHours(input.config, current.config, resources);
-		const review = evaluateSchedulingCapacity({
+		const proposed = {
 			...resources,
 			config: input.config,
-		});
-		const saved = await this.configRepository.saveConfig(scope, input);
-		return { ...resources, ...saved, review };
+		};
+		return {
+			scope,
+			response: {
+				...proposed,
+				revision: current.revision,
+				review: evaluateSchedulingCapacity(proposed),
+			},
+		};
 	}
 
 	private async loadResources(

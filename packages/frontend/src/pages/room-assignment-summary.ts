@@ -1,11 +1,24 @@
 import {
 	type DailyRoomAssignmentsResponse,
 	effectiveRoomDay,
+	effectiveSchedulingDates,
 	roomSatisfiesPianoRequirement,
 	type SchedulingCapacityConfig,
 	type SchedulingCapacityResponse,
 	schedulingEquipmentFingerprint,
 } from "@festival/common";
+
+export function withEffectiveSchedulingDates(
+	schedule: DailyRoomAssignmentsResponse,
+	config: SchedulingCapacityConfig | undefined,
+): DailyRoomAssignmentsResponse {
+	return config
+		? {
+				...schedule,
+				dates: effectiveSchedulingDates(schedule.dates, config),
+			}
+		: schedule;
+}
 
 const HOURS_ISSUE_CODES = new Set([
 	"missing-room-hours",

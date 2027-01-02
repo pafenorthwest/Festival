@@ -424,6 +424,174 @@ it("keeps historical invalid hours editable without blocking other room-days", a
 	expect(response.config.roomDays[0]).toEqual(oldRoomDay);
 });
 
+it("previews proposed scheduling dates and section limits without changing the saved revision", async () => {
+	const { requests, firstRoom, classes } = await setup(
+		new InMemoryOrganizationRepository(),
+		new InMemoryRoomRepository(),
+	);
+	const request = requests(undefined, {
+		registrations: { countRegisteredByClass: async () => ({}) },
+	});
+	const dates = ["2027-03-31", "2027-04-01", "2027-04-02"];
+	const judge = (await (
+		await request("/adjudicators", "POST", {
+			name: "Judge",
+			qualifiedClassIds: [classes[0].id],
+		})
+	).json()) as SchedulingAdjudicatorDto;
+	for (const date of dates) {
+		expect(
+			(
+				await request(`/${date}/${firstRoom.id}`, "PUT", {
+					adjudicatorId: judge.id,
+					classIds: [classes[0].id],
+				})
+			).status,
+		).toBe(200);
+	}
+	const config: SchedulingCapacityConfig = {
+		classRules: [
+			{
+				classId: classes[0].id,
+				code: "PS.8-9",
+				playingMinutes: 6,
+				oralMinutes: 6,
+				requiredPianoType: null,
+				minimumPianoCount: 0,
+				otherEquipment: "",
+				allowTueWedSplit: false,
+			},
+		],
+		roomDays: dates.map((date) => ({
+			date,
+			roomId: firstRoom.id,
+			startTime: "09:00",
+			endTime: "12:00",
+			dayType: "half",
+			lunch: null,
+			breaks: [{ startTime: "10:00", endTime: "10:10" }],
+			blockedIntervals: [],
+			verifications: [],
+		})),
+	};
+	const originalResponse = await request("/capacity", "PUT", {
+		expectedRevision: 0,
+		config,
+	});
+	expect(originalResponse.status).toBe(200);
+	const original: SchedulingCapacityResponse = await originalResponse.json();
+	expect(
+		original.review.roomDays
+			.filter(({ roomId }) => roomId === firstRoom.id)
+			.map(({ date }) => date),
+	).toEqual(dates);
+	expect(original.classes).toContainEqual(
+		expect.objectContaining({ id: classes[0].id, performanceMinutes: 10 }),
+	);
+	const proposed: SchedulingCapacityConfig = {
+		...config,
+		festivalDates: { startDate: dates[0], endDate: dates[1] },
+		wednesdayDeadline: dates[0],
+		classRules: [
+			{ ...config.classRules[0], sectionLimits: { min: 1, max: 2 } },
+		],
+	};
+	const update = { expectedRevision: 1, config: proposed };
+	const previewResponse = await request("/capacity/preview", "POST", update);
+	expect(previewResponse.status).toBe(200);
+	const preview: SchedulingCapacityResponse = await previewResponse.json();
+	expect(preview.revision).toBe(1);
+	expect(preview.config).toEqual(proposed);
+	expect(preview.schedule.dates).toEqual(dates);
+	expect(
+		preview.review.roomDays
+			.filter(({ roomId }) => roomId === firstRoom.id)
+			.map(({ date }) => date),
+	).toEqual(dates.slice(0, 2));
+	expect(preview.review.wednesdayDeadlineDate).toBe(dates[0]);
+	expect(await (await request("/capacity")).json()).toEqual(original);
+	const saveResponse = await request("/capacity", "PUT", update);
+	expect(saveResponse.status).toBe(200);
+	const saved: SchedulingCapacityResponse = await saveResponse.json();
+	expect(saved).toEqual({ ...preview, revision: 2 });
+	expect(await (await request("/capacity")).json()).toEqual(saved);
+	expect(saved.config.roomDays).toHaveLength(3);
+	expect((await request("/capacity/preview", "POST", update)).status).toBe(409);
+	expect((await request("/capacity", "PUT", update)).status).toBe(409);
+});
+
+it("validates scheduling date scope, Wednesday and section limits for previews and saves", async () => {
+	const { requests, classes } = await setup(
+		new InMemoryOrganizationRepository(),
+		new InMemoryRoomRepository(),
+	);
+	const request = requests(undefined, {
+		registrations: { countRegisteredByClass: async () => ({}) },
+	});
+	const config: SchedulingCapacityConfig = { classRules: [], roomDays: [] };
+	const rule = {
+		classId: classes[0].id,
+		code: "PS.8-9",
+		playingMinutes: 6,
+		oralMinutes: 6,
+		requiredPianoType: null,
+		minimumPianoCount: 0,
+		otherEquipment: "",
+		allowTueWedSplit: false,
+	};
+	const invalidConfigs = [
+		{
+			...config,
+			festivalDates: { startDate: "2027-03-30", endDate: "2027-04-01" },
+		},
+		{
+			...config,
+			festivalDates: { startDate: "2027-03-31", endDate: "2027-04-03" },
+		},
+		{
+			...config,
+			festivalDates: { startDate: "2027-04-02", endDate: "2027-04-01" },
+		},
+		{
+			...config,
+			festivalDates: { startDate: "2027-02-30", endDate: "2027-04-01" },
+		},
+		{ ...config, wednesdayDeadline: "2027-04-01" },
+		{ ...config, wednesdayDeadline: "2027-03-24" },
+		{
+			...config,
+			festivalDates: { startDate: "2027-04-01", endDate: "2027-04-02" },
+			wednesdayDeadline: "2027-03-31",
+		},
+		...[
+			{ min: 0, max: 2 },
+			{ min: -1, max: 2 },
+			{ min: 1, max: -1 },
+			{ min: 3, max: 2 },
+			{ min: 1.5, max: 2 },
+			{ min: 1, max: 2.5 },
+			{ min: null, max: 2 },
+			{ min: 1, max: null },
+			null,
+		].map((sectionLimits) => ({
+			...config,
+			classRules: [{ ...rule, sectionLimits }],
+		})),
+	];
+	for (const invalid of invalidConfigs) {
+		const update = { expectedRevision: 0, config: invalid };
+		expect((await request("/capacity/preview", "POST", update)).status).toBe(
+			400,
+		);
+		expect((await request("/capacity", "PUT", update)).status).toBe(400);
+	}
+	const unchanged: SchedulingCapacityResponse = await (
+		await request("/capacity")
+	).json();
+	expect(unchanged.revision).toBe(0);
+	expect(unchanged.config).toEqual(config);
+});
+
 it("reviews confirmed demand and saved resources through the admin capacity API", async () => {
 	const repository = new InMemoryOrganizationRepository();
 	const roomRepository = new InMemoryRoomRepository();
@@ -561,14 +729,42 @@ it("reviews confirmed demand and saved resources through the admin capacity API"
 	};
 	expect(
 		(
-			await request("/capacity", "PUT", {
-				expectedRevision: 0,
-				config: {
-					...config,
-					roomDays: [{ ...config.roomDays[0], date: "2027-03-29" }],
-				},
+			await app.request(`/api${base}/capacity/preview`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ expectedRevision: 0, config }),
 			})
 		).status,
+	).toBe(401);
+	expect(
+		(
+			await request(
+				"/capacity/preview",
+				"POST",
+				{ expectedRevision: 0, config },
+				"outsider",
+			)
+		).status,
+	).toBe(403);
+	const previewResponse = await request("/capacity/preview", "POST", {
+		expectedRevision: 0,
+		config,
+	});
+	expect(previewResponse.status).toBe(200);
+	const preview: SchedulingCapacityResponse = await previewResponse.json();
+	expect(preview.revision).toBe(0);
+	expect(preview.config).toEqual(config);
+	expect(await (await request("/capacity")).json()).toEqual(initial);
+	const invalidRoomDate = {
+		expectedRevision: 0,
+		config: {
+			...config,
+			roomDays: [{ ...config.roomDays[0], date: "2027-03-29" }],
+		},
+	};
+	expect((await request("/capacity", "PUT", invalidRoomDate)).status).toBe(400);
+	expect(
+		(await request("/capacity/preview", "POST", invalidRoomDate)).status,
 	).toBe(400);
 	const save = await request("/capacity", "PUT", {
 		expectedRevision: 0,
@@ -577,6 +773,7 @@ it("reviews confirmed demand and saved resources through the admin capacity API"
 	expect(save.status).toBe(200);
 	const saved: SchedulingCapacityResponse = await save.json();
 	expect(saved.revision).toBe(1);
+	expect(saved.review).toEqual(preview.review);
 	expect(saved.config).toEqual(config);
 	expect(saved.review.roomDays).toContainEqual(
 		expect.objectContaining({ date, roomId: room.id, usableMinutes: 170 }),
@@ -706,6 +903,25 @@ integrationIt(
 		expect(
 			(await request("/capacity", "PUT", requestBody, "outsider")).status,
 		).toBe(403);
+		const previewConfig: SchedulingCapacityConfig = {
+			festivalDates: { startDate: "2027-03-31", endDate: "2027-04-01" },
+			wednesdayDeadline: "2027-03-31",
+			classRules: [],
+			roomDays: [],
+		};
+		const previewResponse = await request("/capacity/preview", "POST", {
+			expectedRevision: 0,
+			config: previewConfig,
+		});
+		expect(previewResponse.status).toBe(200);
+		const preview: SchedulingCapacityResponse = await previewResponse.json();
+		expect(preview.revision).toBe(0);
+		expect(preview.config).toEqual(previewConfig);
+		const before: SchedulingCapacityResponse = await (
+			await createRequests()("/capacity")
+		).json();
+		expect(before.revision).toBe(0);
+		expect(before.config).toEqual({ classRules: [], roomDays: [] });
 		const saves = await Promise.all([
 			request("/capacity", "PUT", requestBody),
 			request("/capacity", "PUT", requestBody),

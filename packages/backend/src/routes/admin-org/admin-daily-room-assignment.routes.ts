@@ -28,6 +28,7 @@ const ADJUDICATORS = `${BASE}/adjudicators` as const;
 const ADJUDICATOR = `${ADJUDICATORS}/:adjudicatorId` as const;
 const ROOM_DAY = `${BASE}/:date/:roomId` as const;
 const CAPACITY = `${BASE}/capacity` as const;
+const CAPACITY_PREVIEW = `${CAPACITY}/preview` as const;
 
 function adminRoute(method: CoLocatedRouteSecurity["method"], path: string) {
 	return defineRouteSecurity({
@@ -43,6 +44,7 @@ export const ADMIN_DAILY_ROOM_ASSIGNMENT_ROUTE_SECURITY = [
 	adminRoute("GET", BASE),
 	adminRoute("GET", CAPACITY),
 	adminRoute("PUT", CAPACITY),
+	adminRoute("POST", CAPACITY_PREVIEW),
 	adminRoute("POST", ADJUDICATORS),
 	adminRoute("PUT", ADJUDICATOR),
 	adminRoute("PUT", ROOM_DAY),
@@ -80,6 +82,21 @@ export function buildAdminDailyRoomAssignmentRoutes({
 					c.req.param("festivalShortName"),
 				),
 			),
+		)
+		.post(
+			CAPACITY_PREVIEW,
+			auth,
+			tenant,
+			admin,
+			jsonValidator(UpdateSchedulingCapacityConfigSchema),
+			(c) =>
+				withAdminOrgJson(c, () =>
+					requireCapacityService().previewCapacity(
+						getRequiredTenant(c).organization.id,
+						c.req.param("festivalShortName"),
+						c.req.valid("json"),
+					),
+				),
 		)
 		.put(
 			CAPACITY,

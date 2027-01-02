@@ -41,6 +41,17 @@ export function dailyRoomAssignmentsApi(
 				endpoint.capacity.$get({ param: scope }),
 				"scheduling capacity",
 			),
+		previewCapacity: (
+			config: SchedulingCapacityConfig,
+			expectedRevision: number,
+		) =>
+			rpcCall<SchedulingCapacityResponse>(
+				endpoint.capacity.preview.$post({
+					param: scope,
+					json: { config, expectedRevision },
+				}),
+				"preview scheduling capacity",
+			),
 		saveCapacity: (
 			config: SchedulingCapacityConfig,
 			expectedRevision: number,
