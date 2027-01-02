@@ -1022,7 +1022,7 @@ describe("Issue #333: Festival admin card layout and expanded window editor stru
 			const dashboardIcon = allEls(dashboardBtn as DNode).find(
 				(el) => el.props.class === "material-symbols-outlined",
 			);
-			expect(dashboardIcon && textOf(dashboardIcon)).toBe("meeting_room");
+			expect(dashboardIcon && textOf(dashboardIcon)).toBe("open_in_new");
 			expect(dashboardIcon?.props["aria-hidden"]).toBe("true");
 			expect(dashboardBtn?.props["data-preload-path"]).toBe(
 				"/org/pafe/festival/spring-27/admin",

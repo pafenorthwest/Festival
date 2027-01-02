@@ -541,7 +541,7 @@ describe("AppHeader festival dashboard navigation", () => {
 				).toBe(festivalSlug);
 				const icon = findByClass(dashboardButton, "material-symbols-outlined");
 				expect(icon?.props["aria-hidden"]).toBe("true");
-				expect(icon && textOf(icon)).toBe("meeting_room");
+				expect(icon && textOf(icon)).toBe("open_in_new");
 				expect(dashboardButton?.props["data-preload-path"]).toBe(
 					"/org/pafe/festival/fall-2026/admin",
 				);

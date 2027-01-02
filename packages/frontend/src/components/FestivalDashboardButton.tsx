@@ -18,7 +18,7 @@ export function FestivalDashboardButton(props: FestivalDashboardButtonProps) {
 			onClick={() => props.onNavigate(props.path)}
 		>
 			<span class="material-symbols-outlined" aria-hidden="true">
-				meeting_room
+				open_in_new
 			</span>
 			<span
 				class="festival-dashboard-button-name"
