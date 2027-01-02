@@ -529,13 +529,19 @@ describe("AppHeader festival dashboard navigation", () => {
 				const actions = findByClass(root, "masthead-actions");
 				const buttons = elKids(actions ?? mkNode("div"));
 				expect(buttons[0]?.props["aria-label"]).toBe("High contrast");
-				expect(buttons.slice(1).map((button) => textOf(button))).toEqual([
-					"Back to Admin",
-					"Back to dashboard (fall-2026)",
-					"Log out Admin",
-				]);
-				const dashboardButton = buttons[2];
+				const [, backToAdmin, dashboardButton, logout] = buttons;
+				expect(textOf(backToAdmin)).toBe("Back to Admin");
+				expect(textOf(logout)).toBe("Log out Admin");
 				expect(dashboardButton?.tag).toBe("button");
+				expect(dashboardButton?.props["aria-label"]).toBe(
+					"Open dashboard for fall-2026",
+				);
+				expect(
+					classText(dashboardButton, "festival-dashboard-button-name"),
+				).toBe(festivalSlug);
+				const icon = findByClass(dashboardButton, "material-symbols-outlined");
+				expect(icon?.props["aria-hidden"]).toBe("true");
+				expect(icon && textOf(icon)).toBe("meeting_room");
 				expect(dashboardButton?.props["data-preload-path"]).toBe(
 					"/org/pafe/festival/fall-2026/admin",
 				);
@@ -552,7 +558,9 @@ describe("AppHeader festival dashboard navigation", () => {
 			];
 			for (const route of otherRoutes) {
 				setRoute(route);
-				expect(textOf(root)).not.toContain("Back to dashboard");
+				expect(
+					findByClass(root, "festival-dashboard-button-name"),
+				).toBeUndefined();
 			}
 		} finally {
 			dispose();

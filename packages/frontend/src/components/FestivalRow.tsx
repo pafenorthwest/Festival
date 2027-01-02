@@ -5,6 +5,7 @@ import {
 	buildFestivalAdminPath,
 } from "../lib/routes.js";
 import { Button } from "./Button.js";
+import { FestivalDashboardButton } from "./FestivalDashboardButton.js";
 import {
 	FestivalDetailsSection,
 	FestivalRegistrationWindowEditor,
@@ -44,13 +45,11 @@ export function FestivalRow(props: FestivalRowProps) {
 				windowSummary={props.windowSummary}
 			/>
 			<div class="festival-row-actions">
-				<Button
-					type="button"
-					data-preload-path={dashboardPath()}
-					onClick={() => props.onNavigate(dashboardPath())}
-				>
-					Open dashboard ({props.festival.shortName})
-				</Button>
+				<FestivalDashboardButton
+					festivalShortName={props.festival.shortName}
+					path={dashboardPath()}
+					onNavigate={props.onNavigate}
+				/>
 				<Button
 					type="button"
 					variant="secondary"

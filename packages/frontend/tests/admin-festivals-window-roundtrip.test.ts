@@ -1001,11 +1001,13 @@ describe("Issue #333: Festival admin card layout and expanded window editor stru
 				(el) => el.tag === "button",
 			);
 			expect(
-				buttons.map((btn) =>
-					textOf(btn).replace(/🎓/g, "").replace(/\s+/g, " ").trim(),
+				buttons.map(
+					(btn) =>
+						btn.props["aria-label"] ??
+						textOf(btn).replace(/🎓/g, "").replace(/\s+/g, " ").trim(),
 				),
 			).toEqual([
-				"Open dashboard (spring-27)",
+				"Open dashboard for spring-27",
 				"Classes",
 				"Registration window",
 				"Make primary",
@@ -1013,6 +1015,15 @@ describe("Issue #333: Festival admin card layout and expanded window editor stru
 
 			const [dashboardBtn, classesBtn, windowBtn, primaryBtn] = buttons;
 			expect(dashboardBtn?.props.disabled).toBeFalsy();
+			const dashboardName = allEls(dashboardBtn as DNode).find(
+				(el) => el.props.class === "festival-dashboard-button-name",
+			);
+			expect(dashboardName && textOf(dashboardName)).toBe("spring-27");
+			const dashboardIcon = allEls(dashboardBtn as DNode).find(
+				(el) => el.props.class === "material-symbols-outlined",
+			);
+			expect(dashboardIcon && textOf(dashboardIcon)).toBe("meeting_room");
+			expect(dashboardIcon?.props["aria-hidden"]).toBe("true");
 			expect(dashboardBtn?.props["data-preload-path"]).toBe(
 				"/org/pafe/festival/spring-27/admin",
 			);

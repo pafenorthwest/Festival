@@ -201,7 +201,7 @@ describe("Festival Admin class subtype setup", () => {
 		expect(festivalRow).toContain("Create class subtypes first");
 		expect(festivalRow).toContain("disabled={!props.hasClassSubtypes}");
 		expect(festivalRow).toContain("buildFestivalAdminPath");
-		expect(festivalRow).toContain("Open dashboard");
+		expect(festivalRow).toContain("<FestivalDashboardButton");
 	});
 
 	it("uses the festival-scoped subtype API in the builder", () => {

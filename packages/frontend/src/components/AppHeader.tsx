@@ -17,6 +17,7 @@ import {
 	STAFF_ORGANIZATION_CHOOSER_PATH,
 } from "../lib/routes.js";
 import { Button } from "./Button.js";
+import { FestivalDashboardButton } from "./FestivalDashboardButton.js";
 import { ThemeToggle } from "./ThemeToggle.js";
 
 interface AppHeaderProps {
@@ -235,23 +236,17 @@ export function AppHeader(props: AppHeaderProps) {
 								</Button>
 							</Show>
 							<Show when={festivalAdminSubRoute()} keyed>
-								{(route) => {
-									const path = buildFestivalAdminPath(
-										route.slug,
-										route.festivalSlug,
-									);
-									return (
-										<Button
-											type="button"
-											variant="compact-header"
-											class="festival-dashboard-header-button"
-											data-preload-path={path}
-											onClick={() => props.app.navigate(path)}
-										>
-											Back to dashboard ({route.festivalSlug})
-										</Button>
-									);
-								}}
+								{(route) => (
+									<FestivalDashboardButton
+										variant="compact-header"
+										festivalShortName={route.festivalSlug}
+										path={buildFestivalAdminPath(
+											route.slug,
+											route.festivalSlug,
+										)}
+										onNavigate={(path) => props.app.navigate(path)}
+									/>
+								)}
 							</Show>
 							<Button
 								type="button"
