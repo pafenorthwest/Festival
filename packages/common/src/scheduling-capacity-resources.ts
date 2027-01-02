@@ -1,5 +1,12 @@
 import type { DailyRoomAssignmentsResponse } from "./daily-room-assignments.js";
 import {
+	type ClassTimeSegment,
+	classTimeSegments,
+	type MinuteInterval,
+	mergeIntervals,
+	openIntervals,
+} from "./scheduling-capacity-intervals.js";
+import {
 	effectiveSchedulingAdjudicatorWindows,
 	effectiveSchedulingDates,
 	resolveSchedulingReservations,
@@ -12,6 +19,7 @@ import type {
 	SchedulingCapacityInput,
 	SchedulingCapacityInterval,
 	SchedulingCapacityIssue,
+	SchedulingCapacityReservationWindows,
 	SchedulingCapacityRoomDay,
 	SchedulingCapacityRoomReview,
 } from "./scheduling-capacity-types.js";
@@ -23,7 +31,6 @@ import {
 } from "./scheduling-defaults.js";
 
 type Room = DailyRoomAssignmentsResponse["rooms"][number];
-type MinuteInterval = [start: number, end: number];
 
 export interface CapacityResource {
 	key: string;
@@ -33,6 +40,7 @@ export interface CapacityResource {
 	verificationByClassId: Map<string, string>;
 	availableIntervalMinutes: number[];
 	availableByClass: Map<string, number[]>;
+	classSegments: ClassTimeSegment[];
 	hasExplicitWindows: boolean;
 	review: SchedulingCapacityRoomReview;
 }
@@ -81,24 +89,6 @@ function toMinutes(interval: SchedulingCapacityInterval): MinuteInterval {
 		parseTimeOfDayMinutes(interval.startTime),
 		parseTimeOfDayMinutes(interval.endTime),
 	];
-}
-
-// The interval union from #469, preserving boundaries to check contiguous time.
-function mergeIntervals(
-	intervals: MinuteInterval[],
-	mergeAdjacent = true,
-): MinuteInterval[] {
-	const merged: MinuteInterval[] = [];
-	for (const [start, end] of [...intervals].sort((a, b) => a[0] - b[0])) {
-		const previous = merged.at(-1);
-		if (
-			previous &&
-			(mergeAdjacent ? start <= previous[1] : start < previous[1])
-		)
-			previous[1] = Math.max(previous[1], end);
-		else merged.push([start, end]);
-	}
-	return merged;
 }
 
 function minutesIn(intervals: MinuteInterval[]): number {
@@ -205,9 +195,7 @@ function evaluateRoomHours(
 		});
 		return [];
 	}
-	const mergedBlocked = mergeIntervals(blocked);
-	const allUnavailable = mergeIntervals(intervals);
-	review.blockedMinutes = minutesIn(mergedBlocked);
+	review.blockedMinutes = minutesIn(mergeIntervals(blocked));
 	review.breakAndLunchMinutes = minutesIn(reserved);
 	const hoursIssue = checkRoomHours(settings.dayType, hourIntervals);
 	if (hoursIssue) {
@@ -215,7 +203,7 @@ function evaluateRoomHours(
 		return [];
 	}
 	if (
-		minutesIn(allUnavailable) !==
+		minutesIn(mergeIntervals(intervals)) !==
 		review.blockedMinutes + review.breakAndLunchMinutes
 	) {
 		review.issues.push({
@@ -224,13 +212,7 @@ function evaluateRoomHours(
 		});
 		return [];
 	}
-	const available: MinuteInterval[] = [];
-	let start = open;
-	for (const [blockStart, blockEnd] of allUnavailable) {
-		if (blockStart > start) available.push([start, blockStart]);
-		start = blockEnd;
-	}
-	if (close > start) available.push([start, close]);
+	const available = openIntervals(hours, intervals);
 	if (available.length === 0) {
 		review.issues.push({
 			code: "zero-usable-room-minutes",
@@ -295,6 +277,23 @@ function withinWindow(
 		.filter(([start, end]) => start < end);
 }
 
+// Time a lunch or break occupies under every legal start; all of it when fixed.
+function unavoidableReservationTime({
+	lunch,
+	breaks,
+}: SchedulingCapacityReservationWindows): MinuteInterval[] {
+	const reservations: [SchedulingCapacityInterval, number][] = breaks.map(
+		(starts) => [starts, LONG_BREAK_MINUTES],
+	);
+	if (lunch) reservations.push([lunch, FULL_DAY_LUNCH_MINUTES]);
+	return reservations
+		.map(([starts, duration]): MinuteInterval => {
+			const [earliest, latest] = toMinutes(starts);
+			return [latest, earliest + duration];
+		})
+		.filter(([start, end]) => start < end);
+}
+
 type AdjudicatorWindow = ReturnType<
 	typeof effectiveSchedulingAdjudicatorWindows
 >[number];
@@ -321,9 +320,19 @@ function windowResources(
 			fingerprint,
 		]),
 	);
+	// A movable lunch or break may fall outside a class window, so the shared
+	// window bound removes only the time that no legal placement can free.
+	const segmentTime =
+		settings?.reservationWindows && available.length > 0
+			? openIntervals(toMinutes(settings), [
+					...settings.blockedIntervals.map(toMinutes),
+					...unavoidableReservationTime(settings.reservationWindows),
+				])
+			: available;
 	return [...byJudge].map(([adjudicatorId, rows]) => {
 		const qualified = judges.get(adjudicatorId)?.qualifiedClassIds ?? [];
 		const byClass = new Map<string, MinuteInterval[]>();
+		const segmentsByClass = new Map<string, MinuteInterval[]>();
 		const all: MinuteInterval[] = [];
 		for (const window of rows) {
 			const classIds = window.classIds.filter(
@@ -332,10 +341,15 @@ function windowResources(
 			if (classIds.length === 0) continue;
 			const intervals = withinWindow(available, toMinutes(window));
 			all.push(...intervals);
+			const shared = withinWindow(segmentTime, toMinutes(window));
 			for (const id of classIds) {
 				const prior = byClass.get(id) ?? [];
 				prior.push(...intervals);
 				byClass.set(id, prior);
+				segmentsByClass.set(id, [
+					...(segmentsByClass.get(id) ?? []),
+					...shared,
+				]);
 			}
 		}
 		const availableIntervalMinutes = mergeIntervals(all).map(
@@ -358,6 +372,7 @@ function windowResources(
 			adjudicatorId,
 			qualifiedClassIds: new Set(byClass.keys()),
 			availableByClass,
+			classSegments: classTimeSegments(segmentsByClass),
 			hasExplicitWindows: settings?.adjudicatorWindows !== undefined,
 			availableIntervalMinutes,
 			verificationByClassId,

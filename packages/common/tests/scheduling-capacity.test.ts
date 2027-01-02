@@ -458,6 +458,154 @@ describe("generation configuration capacity estimates", () => {
 	});
 });
 
+describe("class-restricted adjudicator windows", () => {
+	function restrictedInput() {
+		const input = inputFor();
+		const classes = ["a", "b", "c"].map((id) => ({
+			...solo,
+			id,
+			displayName: `Piano Solo ${id}`,
+		}));
+		const rules = classes.map(({ id }, index) => ({
+			...soloRule,
+			classId: id,
+			code: ["PS.8-9", "PS.10-11", "PS.12-13"][index],
+			playingMinutes: 5,
+			oralMinutes: 6,
+		}));
+		input.classes = classes;
+		input.schedule.classes = classes.map((row) => ({
+			...row,
+			classSubtypeId: "solo",
+		}));
+		input.schedule.adjudicators[0].qualifiedClassIds = ["a", "b", "c"];
+		input.config.classRules = rules;
+		input.confirmedCounts = { a: 6, b: 6, c: 3 };
+		let day = roomDay(wednesday);
+		for (const [index, catalogClass] of classes.entries())
+			day = withVerification(day, hall, catalogClass, rules[index]);
+		day.breaks = [
+			{ startTime: "10:30", endTime: "10:40" },
+			{ startTime: "15:10", endTime: "15:20" },
+		];
+		day.adjudicatorWindows = [
+			{
+				adjudicatorId: "judge",
+				startTime: "08:30",
+				endTime: "10:30",
+				classIds: ["a", "b"],
+			},
+			{
+				adjudicatorId: "judge",
+				startTime: "13:00",
+				endTime: "15:00",
+				classIds: ["c"],
+			},
+		];
+		input.config.roomDays = [day];
+		return input;
+	}
+	const shortages = (input: SchedulingCapacityInput) => {
+		const review = evaluateSchedulingCapacity(input);
+		expect(review.classes.flatMap(({ issues }) => issues)).toEqual([]);
+		return issueCodes([
+			...review.issues,
+			...review.divisions.flatMap(({ issues }) => issues),
+		]).filter((code) => code === "shared-capacity-exceeded");
+	};
+
+	it("reports classes that cannot share the windows they are limited to", () => {
+		expect(shortages(restrictedInput())).toHaveLength(2);
+	});
+
+	it("allows classes whose overlapping window subsets hold their demand", () => {
+		const input = restrictedInput();
+		const windows = input.config.roomDays[0].adjudicatorWindows ?? [];
+		windows[1].classIds = ["b", "c"];
+		expect(shortages(input)).toEqual([]);
+	});
+
+	it("does not fix movable breaks inside a class window", () => {
+		const input = restrictedInput();
+		input.confirmedCounts = { a: 5, b: 5, c: 3 };
+		const windows = input.config.roomDays[0].adjudicatorWindows ?? [];
+		// A and B need 139 minutes of the 145-minute window. The break fits
+		// after that window; the earliest start inside it would leave 135.
+		windows[0].endTime = "10:55";
+		input.config.roomDays[0].reservationWindows = {
+			lunch: { startTime: "12:00", endTime: "12:00" },
+			breaks: [
+				{ startTime: "10:30", endTime: "10:55" },
+				{ startTime: "15:10", endTime: "15:10" },
+			],
+		};
+		expect(shortages(input)).toEqual([]);
+	});
+
+	it("keeps fixed lunch and breaks out of the shared window time", () => {
+		const input = restrictedInput();
+		const day = input.config.roomDays[0];
+		day.reservationWindows = {
+			lunch: { startTime: "12:00", endTime: "12:00" },
+			breaks: [
+				{ startTime: "11:30", endTime: "11:30" },
+				{ startTime: "14:30", endTime: "14:30" },
+			],
+		};
+		const windows = day.adjudicatorWindows ?? [];
+		windows[0] = { ...windows[0], startTime: "11:00", endTime: "14:00" };
+		windows[1] = { ...windows[1], startTime: "14:45", endTime: "17:00" };
+		expect(shortages(input)).toHaveLength(2);
+	});
+
+	it("counts a window that a later movable lunch would leave open", () => {
+		const input = restrictedInput();
+		input.confirmedCounts = { a: 6, b: 3, c: 3 };
+		const annex = { ...hall, id: "annex", name: "Annex" };
+		input.schedule.rooms.push(annex);
+		input.schedule.adjudicators.push({
+			id: "second",
+			name: "Robin Quinn",
+			qualifiedClassIds: ["a"],
+		});
+		const day = input.config.roomDays[0];
+		day.reservationWindows = {
+			lunch: { startTime: "11:45", endTime: "12:30" },
+			breaks: [
+				{ startTime: "09:00", endTime: "09:00" },
+				{ startTime: "15:30", endTime: "15:30" },
+			],
+		};
+		const windows = day.adjudicatorWindows ?? [];
+		windows[0] = { ...windows[0], startTime: "09:30", endTime: "11:10" };
+		windows[1] = { ...windows[1], startTime: "13:30", endTime: "15:10" };
+		input.config.roomDays.push({
+			...withVerification(
+				{ ...day, roomId: annex.id, verifications: [] },
+				annex,
+				input.classes[0],
+				input.config.classRules[0],
+			),
+			adjudicatorWindows: [
+				{
+					adjudicatorId: "second",
+					startTime: "11:45",
+					endTime: "12:30",
+					classIds: ["a"],
+				},
+			],
+		});
+		// Three A entries fit in the annex when lunch starts at 12:30.
+		const review = evaluateSchedulingCapacity(input);
+		expect(
+			issueCodes([
+				...review.issues,
+				...review.divisions.flatMap(({ issues }) => issues),
+			]),
+		).not.toContain("shared-capacity-exceeded");
+	});
+});
+
 describe("proposed setup settings", () => {
 	it.each([
 		[7.5, 3, 5],

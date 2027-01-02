@@ -7,7 +7,8 @@ import {
 	type SchedulingCapacityInput,
 	type SchedulingCapacityInterval,
 	type SchedulingCapacityResponse,
-	schedulingAdjudicatorWindowIssues,
+	type SchedulingCapacityRoomDay,
+	schedulingAdjudicatorWindowFindings,
 	schedulingCapacityDateIssues,
 	schedulingCapacityHoursIssue,
 } from "@festival/common";
@@ -103,6 +104,10 @@ function hoursKey(hours: SchedulingCapacityHours): string {
 	]);
 }
 
+function roomDayKey({ date, roomId }: { date: string; roomId: string }) {
+	return JSON.stringify([date, roomId]);
+}
+
 function validateChangedHours(
 	config: SchedulingCapacityConfig,
 	previous: SchedulingCapacityConfig,
@@ -120,13 +125,10 @@ function validateChangedHours(
 			throw new AppError(`Festival default hours. ${issue.message}`, 400);
 	}
 	const oldRows = new Map(
-		previous.roomDays.map((row) => [
-			JSON.stringify([row.date, row.roomId]),
-			row,
-		]),
+		previous.roomDays.map((row) => [roomDayKey(row), row]),
 	);
 	for (const row of config.roomDays) {
-		const old = oldRows.get(JSON.stringify([row.date, row.roomId]));
+		const old = oldRows.get(roomDayKey(row));
 		const changedOverride =
 			!row.useDefaultHours &&
 			(!old || old.useDefaultHours || hoursKey(old) !== hoursKey(row));
@@ -154,21 +156,45 @@ function validateChangedHours(
 	}
 }
 
+// The room-day settings that decide its windows: own hours (or inheritance) and
+// explicit windows. A missing room-day inherits hours and has no windows.
+function windowSettingsKey(row?: SchedulingCapacityRoomDay): string {
+	return JSON.stringify([
+		row && !row.useDefaultHours ? hoursKey(row) : null,
+		row?.adjudicatorWindows
+			?.map(({ adjudicatorId, startTime, endTime, classIds }) =>
+				JSON.stringify([
+					adjudicatorId,
+					startTime,
+					endTime,
+					[...classIds].sort(),
+				]),
+			)
+			.sort() ?? null,
+	]);
+}
+
 function validateChangedAdjudicatorWindows(
 	proposed: SchedulingCapacityInput,
 	previous: SchedulingCapacityConfig,
 ) {
-	// A qualification or daily assignment may have changed since the last save.
-	// Surface existing conflicts in the report while allowing unrelated repairs.
-	const existing = new Set(
-		schedulingAdjudicatorWindowIssues({ ...proposed, config: previous }).map(
-			({ code, message }) => JSON.stringify([code, message]),
-		),
+	// Default hours, daily assignments and qualifications can move untouched
+	// windows into conflict. The report flags those so staff can repair them.
+	const keys = (config: SchedulingCapacityConfig) =>
+		new Map(
+			config.roomDays.map((row) => [roomDayKey(row), windowSettingsKey(row)]),
+		);
+	const before = keys(previous);
+	const after = keys(proposed.config);
+	const missing = windowSettingsKey();
+	const edited = (roomDay: { date: string; roomId: string }) => {
+		const key = roomDayKey(roomDay);
+		return (before.get(key) ?? missing) !== (after.get(key) ?? missing);
+	};
+	const finding = schedulingAdjudicatorWindowFindings(proposed).find(
+		({ windows }) => windows.some(edited),
 	);
-	const issue = schedulingAdjudicatorWindowIssues(proposed).find(
-		({ code, message }) => !existing.has(JSON.stringify([code, message])),
-	);
-	if (issue) throw new AppError(issue.message, 400);
+	if (finding) throw new AppError(finding.issue.message, 400);
 }
 
 export class SchedulingCapacityService {

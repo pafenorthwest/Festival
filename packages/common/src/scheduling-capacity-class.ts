@@ -31,6 +31,8 @@ export interface ClassDemand {
 	review: SchedulingCapacityClassReview;
 	isWednesdayConcerto: boolean;
 	sharedResources: EligibleResource[];
+	/** Eligible under some lunch and break placement, not only the earliest. */
+	possibleResources: CapacityResource[];
 	minimumSharedDemandSeconds: number;
 	wholeRoomDay?: boolean;
 	contiguousClaim: ContiguousCapacityClaim | null;
@@ -87,6 +89,7 @@ export function evaluateClass(
 			review,
 			isWednesdayConcerto: false,
 			sharedResources: [],
+			possibleResources: [],
 			minimumSharedDemandSeconds: 0,
 			contiguousClaim: null,
 		};
@@ -129,6 +132,7 @@ export function evaluateClass(
 			review,
 			isWednesdayConcerto,
 			sharedResources: [],
+			possibleResources: [],
 			minimumSharedDemandSeconds: 0,
 			contiguousClaim: null,
 		};
@@ -165,6 +169,7 @@ export function evaluateClass(
 	}
 
 	const eligibleResources: EligibleResource[] = [];
+	const possibleResources: CapacityResource[] = [];
 	for (const resource of resources) {
 		if (!resource.qualifiedClassIds.has(classId)) continue;
 		const { date, roomName, usableMinutes } = resource.review;
@@ -191,6 +196,7 @@ export function evaluateClass(
 			});
 			continue;
 		}
+		possibleResources.push(resource);
 		if (usableMinutes === 0) continue;
 		const classIntervals = (
 			resource.availableByClass.get(classId) ?? []
@@ -327,6 +333,7 @@ export function evaluateClass(
 		review,
 		isWednesdayConcerto,
 		sharedResources: concertoCapacity?.sharedResources ?? eligibleResources,
+		possibleResources,
 		minimumSharedDemandSeconds,
 		wholeRoomDay: Boolean(
 			concertoCapacity &&

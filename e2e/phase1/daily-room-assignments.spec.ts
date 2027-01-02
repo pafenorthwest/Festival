@@ -188,13 +188,13 @@ test("staff preview room hours and timed adjudicator windows and save equipment 
 	const overrideWindows = editor.getByRole("checkbox", { name: "Override daily assignment with timed adjudicator windows" });
 	await overrideWindows.check();
 	const window = editor.getByRole("group", { name: "Adjudicator window 1" });
-	await expect(window.getByLabel("Adjudicator")).toHaveValue(await window.getByLabel("Adjudicator").getByRole("option", { name: adjudicator }).getAttribute("value") ?? "");
+	await expect(window.getByRole("combobox", { name: "Adjudicator" })).toHaveValue(await window.getByRole("combobox", { name: "Adjudicator" }).getByRole("option", { name: adjudicator }).getAttribute("value") ?? "");
 	await expect(window.getByRole("checkbox", { name: solo })).toBeChecked();
 	await expect(window.getByRole("checkbox", { name: concerto })).toHaveCount(0);
 	await editor.getByRole("button", { name: "Add adjudicator window" }).click();
 	await window.getByRole("group", { name: "Availability" }).getByLabel("End time").fill("12:00");
 	const secondWindow = editor.getByRole("group", { name: "Adjudicator window 2" });
-	await secondWindow.getByLabel("Adjudicator").selectOption({ label: adjudicator });
+	await secondWindow.getByRole("combobox", { name: "Adjudicator" }).selectOption({ label: adjudicator });
 	await secondWindow.getByRole("group", { name: "Availability" }).getByLabel("Start time").fill("12:00");
 	await secondWindow.getByRole("group", { name: "Availability" }).getByLabel("End time").fill("13:00");
 	await secondWindow.getByRole("checkbox", { name: solo }).check();

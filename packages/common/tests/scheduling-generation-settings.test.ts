@@ -268,3 +268,66 @@ it("detects explicit windows conflicting with legacy assignments, hours or quali
 		"invalid-adjudicator-window",
 	]);
 });
+
+it("checks saved windows for overlaps on dates outside the scheduling range", () => {
+	const window = {
+		adjudicatorId: "judge",
+		classIds: ["class"],
+		startTime: "09:00",
+		endTime: "12:00",
+	};
+	const config: SchedulingCapacityConfig = {
+		...legacyConfig,
+		festivalDates: { startDate: "2027-04-15", endDate: "2027-04-15" },
+		roomDays: [
+			{ ...roomDay("hall"), adjudicatorWindows: [window] },
+			{ ...roomDay("studio"), adjudicatorWindows: [window] },
+		],
+	};
+	const excluded = {
+		...input,
+		config,
+		schedule: { ...input.schedule, dates: [date, "2027-04-15"] },
+	};
+	expect(
+		schedulingAdjudicatorWindowIssues(excluded).map(({ code }) => code),
+	).toEqual(["overlapping-adjudicator-windows"]);
+	expect(
+		effectiveSchedulingAdjudicatorWindows(excluded).map((row) => row.date),
+	).not.toContain(date);
+});
+
+it("names rooms, adjudicators and class codes in window messages", () => {
+	const window = {
+		adjudicatorId: "other",
+		classIds: ["class"],
+		startTime: "09:00",
+		endTime: "12:00",
+	};
+	const roomDays = [
+		{ ...roomDay("hall"), adjudicatorWindows: [window] },
+		{ ...roomDay("studio"), adjudicatorWindows: [window] },
+	];
+	const classRules = [
+		{
+			classId: "class",
+			code: "PS.8-9",
+			playingMinutes: 6,
+			oralMinutes: 6,
+			requiredPianoType: null,
+			minimumPianoCount: 0,
+			otherEquipment: "",
+			allowTueWedSplit: false,
+		},
+	];
+	const messages = schedulingAdjudicatorWindowIssues({
+		...input,
+		config: { ...legacyConfig, classRules, roomDays },
+	}).map(({ message }) => message);
+	expect(messages).toContain(
+		`Hall on ${date}, 09:00–12:00 (Other): The adjudicator is not qualified for class PS.8-9.`,
+	);
+	expect(messages).toContain(
+		`Hall on ${date}, 09:00–12:00 (Other): Overlaps Studio, 09:00–12:00 (Other).`,
+	);
+});

@@ -163,24 +163,50 @@ export function effectiveSchedulingAdjudicatorWindows({
 	);
 }
 
-function windowIssue(
-	window: EffectiveAdjudicatorWindow,
-	message: string,
-	code = "invalid-adjudicator-window",
-): SchedulingCapacityIssue {
+export interface AdjudicatorWindowFinding {
+	issue: SchedulingCapacityIssue;
+	/** The windows in conflict; each one identifies its room-day. */
+	windows: EffectiveAdjudicatorWindow[];
+}
+
+function windowNames({ schedule, classes, config }: SchedulingCapacityInput) {
 	return {
-		code,
-		message: `Room ${window.roomId} on ${window.date}, ${window.startTime}–${window.endTime} (${window.adjudicatorId}): ${message}`,
+		room: (id: string) =>
+			schedule.rooms.find((room) => room.id === id)?.name ?? id,
+		judge: (id: string) =>
+			schedule.adjudicators.find((judge) => judge.id === id)?.name ?? id,
+		classCode: (id: string) =>
+			config.classRules.find((rule) => rule.classId === id)?.code ??
+			classes.find((row) => row.id === id)?.displayName ??
+			id,
 	};
 }
 
-function explicitWindowIssues({ schedule, config }: SchedulingCapacityInput) {
+function windowFinding(
+	names: ReturnType<typeof windowNames>,
+	windows: EffectiveAdjudicatorWindow[],
+	message: string,
+	code = "invalid-adjudicator-window",
+): AdjudicatorWindowFinding {
+	const [window] = windows;
+	return {
+		issue: {
+			code,
+			message: `${names.room(window.roomId)} on ${window.date}, ${window.startTime}–${window.endTime} (${names.judge(window.adjudicatorId)}): ${message}`,
+		},
+		windows,
+	};
+}
+
+function explicitWindowFindings(input: SchedulingCapacityInput) {
+	const { schedule, config } = input;
+	const names = windowNames(input);
 	const rooms = new Set(schedule.rooms.map(({ id }) => id));
 	const classes = new Set(schedule.classes.map(({ id }) => id));
 	const judges = new Map(
 		schedule.adjudicators.map((judge) => [judge.id, judge]),
 	);
-	const issues: SchedulingCapacityIssue[] = [];
+	const findings: AdjudicatorWindowFinding[] = [];
 	for (const roomDay of config.roomDays) {
 		const { date, roomId } = roomDay;
 		const hours = roomDay.useDefaultHours ? config.defaultHours : roomDay;
@@ -188,9 +214,10 @@ function explicitWindowIssues({ schedule, config }: SchedulingCapacityInput) {
 			const effective = { date, roomId, ...window };
 			const judge = judges.get(window.adjudicatorId);
 			if (!schedule.dates.includes(date) || !rooms.has(roomId) || !judge) {
-				issues.push(
-					windowIssue(
-						effective,
+				findings.push(
+					windowFinding(
+						names,
+						[effective],
 						"Select a room, date and adjudicator from this festival.",
 						"stale-adjudicator-window-reference",
 					),
@@ -198,18 +225,20 @@ function explicitWindowIssues({ schedule, config }: SchedulingCapacityInput) {
 			}
 			for (const classId of window.classIds) {
 				if (!classes.has(classId)) {
-					issues.push(
-						windowIssue(
-							effective,
-							`Class ${classId} is not in the active festival catalog.`,
+					findings.push(
+						windowFinding(
+							names,
+							[effective],
+							`Class ${names.classCode(classId)} is not in the active festival catalog.`,
 							"stale-adjudicator-window-reference",
 						),
 					);
 				} else if (judge && !judge.qualifiedClassIds.includes(classId)) {
-					issues.push(
-						windowIssue(
-							effective,
-							`The adjudicator is not qualified for class ${classId}.`,
+					findings.push(
+						windowFinding(
+							names,
+							[effective],
+							`The adjudicator is not qualified for class ${names.classCode(classId)}.`,
 						),
 					);
 				}
@@ -220,28 +249,34 @@ function explicitWindowIssues({ schedule, config }: SchedulingCapacityInput) {
 				window.endTime > hours.endTime ||
 				window.startTime >= window.endTime
 			) {
-				issues.push(
-					windowIssue(
-						effective,
+				findings.push(
+					windowFinding(
+						names,
+						[effective],
 						"Keep the adjudicator window within increasing room hours.",
 					),
 				);
 			}
 		}
 	}
-	return issues;
+	return findings;
 }
 
-export function schedulingAdjudicatorWindowIssues(
+export function schedulingAdjudicatorWindowFindings(
 	input: SchedulingCapacityInput,
-) {
-	const issues = explicitWindowIssues(input);
+): AdjudicatorWindowFinding[] {
+	const findings = explicitWindowFindings(input);
+	const names = windowNames(input);
 	const explicit = new Set(
 		input.config.roomDays
 			.filter((row) => row.adjudicatorWindows !== undefined)
 			.map(({ date, roomId }) => JSON.stringify([date, roomId])),
 	);
-	const windows = effectiveSchedulingAdjudicatorWindows(input);
+	// Saved windows must not collide, even on dates outside the scheduling range.
+	const windows = effectiveSchedulingAdjudicatorWindows({
+		...input,
+		config: { ...input.config, festivalDates: undefined },
+	});
 	for (const [index, window] of windows.entries()) {
 		for (const other of windows.slice(index + 1)) {
 			if (
@@ -259,15 +294,22 @@ export function schedulingAdjudicatorWindowIssues(
 				window.roomId === other.roomId ||
 				window.adjudicatorId === other.adjudicatorId
 			) {
-				issues.push(
-					windowIssue(
-						window,
-						`Overlaps room ${other.roomId}, ${other.startTime}–${other.endTime} (${other.adjudicatorId}).`,
+				findings.push(
+					windowFinding(
+						names,
+						[window, other],
+						`Overlaps ${names.room(other.roomId)}, ${other.startTime}–${other.endTime} (${names.judge(other.adjudicatorId)}).`,
 						"overlapping-adjudicator-windows",
 					),
 				);
 			}
 		}
 	}
-	return issues;
+	return findings;
+}
+
+export function schedulingAdjudicatorWindowIssues(
+	input: SchedulingCapacityInput,
+) {
+	return schedulingAdjudicatorWindowFindings(input).map(({ issue }) => issue);
 }

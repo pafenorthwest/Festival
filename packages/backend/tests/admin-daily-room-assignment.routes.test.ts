@@ -947,6 +947,109 @@ it("allows unrelated edits when stored interval keys differ from request order",
 	expect(await saved.json()).toEqual({ ...preview, revision: 2 });
 });
 
+it("accepts default-only changes that leave unchanged windows conflicting and still rejects room-day edits", async () => {
+	const { requests, firstRoom, secondRoom, classes } = await setup(
+		new InMemoryOrganizationRepository(),
+		new InMemoryRoomRepository(),
+	);
+	const request = requests(undefined, {
+		registrations: { countRegisteredByClass: async () => ({}) },
+	});
+	const judge = (await (
+		await request("/adjudicators", "POST", {
+			name: "Judge",
+			qualifiedClassIds: [classes[0].id],
+		})
+	).json()) as SchedulingAdjudicatorDto;
+	const date = "2027-03-31";
+	const hours = {
+		startTime: "08:00",
+		endTime: "17:00",
+		dayType: "half" as const,
+		lunch: null,
+		breaks: [{ startTime: "10:00", endTime: "10:10" }],
+	};
+	const window = {
+		adjudicatorId: judge.id,
+		startTime: "08:00",
+		endTime: "17:00",
+		classIds: [classes[0].id],
+	};
+	const inherited = {
+		...hours,
+		date,
+		roomId: firstRoom.id,
+		useDefaultHours: true,
+		blockedIntervals: [],
+		verifications: [],
+		adjudicatorWindows: [window],
+	};
+	const config: SchedulingCapacityConfig = {
+		defaultHours: hours,
+		classRules: [],
+		roomDays: [inherited],
+	};
+	let revision = 0;
+	async function accept(proposed: SchedulingCapacityConfig, code?: string) {
+		const body = { expectedRevision: revision, config: proposed };
+		const preview = await request("/capacity/preview", "POST", body);
+		expect(preview.status).toBe(200);
+		const saved = await request("/capacity", "PUT", body);
+		expect(saved.status).toBe(200);
+		revision += 1;
+		const { review }: SchedulingCapacityResponse = await saved.json();
+		if (code) expect(review.issues.map((issue) => issue.code)).toContain(code);
+	}
+	async function reject(proposed: SchedulingCapacityConfig) {
+		const body = { expectedRevision: revision, config: proposed };
+		expect((await request("/capacity/preview", "POST", body)).status).toBe(400);
+		expect((await request("/capacity", "PUT", body)).status).toBe(400);
+	}
+
+	await accept(config);
+	const shorter = { ...config, defaultHours: { ...hours, endTime: "16:00" } };
+	await accept(shorter, "invalid-adjudicator-window");
+	await reject({
+		...shorter,
+		roomDays: [
+			{ ...inherited, adjudicatorWindows: [{ ...window, endTime: "16:30" }] },
+		],
+	});
+
+	await accept(config);
+	expect(
+		(
+			await request(`/${date}/${secondRoom.id}`, "PUT", {
+				adjudicatorId: judge.id,
+				classIds: [classes[0].id],
+			})
+		).status,
+	).toBe(200);
+	await accept(config, "overlapping-adjudicator-windows");
+	const longer = { ...config, defaultHours: { ...hours, endTime: "18:00" } };
+	await accept(longer, "overlapping-adjudicator-windows");
+	await reject({
+		...longer,
+		roomDays: [
+			{ ...inherited, adjudicatorWindows: [{ ...window, endTime: "16:30" }] },
+		],
+	});
+	// Giving the assigned room its own hours is an edit of the other room-day.
+	await reject({
+		...longer,
+		roomDays: [
+			inherited,
+			{
+				...hours,
+				date,
+				roomId: secondRoom.id,
+				blockedIntervals: [],
+				verifications: [],
+			},
+		],
+	});
+});
+
 it("reviews confirmed demand and saved resources through the admin capacity API", async () => {
 	const repository = new InMemoryOrganizationRepository();
 	const roomRepository = new InMemoryRoomRepository();

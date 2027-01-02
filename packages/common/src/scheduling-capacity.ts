@@ -75,6 +75,21 @@ function sharedCapacity(demands: ClassDemand[]) {
 				),
 			);
 	}
+	// Classes limited to the same windows cannot each use that time in full.
+	const segments = new Map<string, number>();
+	const segmentClaims = demands.map(
+		({ review, minimumSharedDemandSeconds, possibleResources }) => {
+			const roomSeconds = new Map<string, number>();
+			for (const resource of possibleResources)
+				for (const [index, segment] of resource.classSegments.entries()) {
+					if (!segment.classIds.has(review.classId)) continue;
+					const key = JSON.stringify([resource.key, index]);
+					segments.set(key, segment.seconds);
+					roomSeconds.set(key, segment.seconds);
+				}
+			return { seconds: minimumSharedDemandSeconds, roomSeconds };
+		},
+	);
 	const judgeClaims = claims.map(({ seconds, roomSeconds }) => {
 		const judgeSeconds = new Map<string, number>();
 		for (const [key, capacity] of roomSeconds) {
@@ -86,6 +101,7 @@ function sharedCapacity(demands: ClassDemand[]) {
 	});
 	const status =
 		hasEnoughSharedCapacity(claims, resources) &&
+		hasEnoughSharedCapacity(segmentClaims, segments) &&
 		hasEnoughSharedCapacity(judgeClaims, judgeResources)
 			? checkWholeRoomDayCapacity(claims, resources)
 			: "time-shortage";
