@@ -27,7 +27,19 @@ prometheus.scrape "host_and_pg" {
     ],
   )
   scrape_interval = "60s"
-  forward_to      = [prometheus.remote_write.grafana_cloud.receiver]
+  forward_to      = [prometheus.relabel.drop_high_cardinality_pg.receiver]
+}
+
+// Drop high-cardinality per-table Postgres stats (~1.5k-2k active series) to
+// reduce Alloy RAM pressure under the 192 MiB container cap.
+prometheus.relabel "drop_high_cardinality_pg" {
+  rule {
+    source_labels = ["__name__"]
+    regex         = "^pg_stat(io)?_user_tables_.*"
+    action        = "drop"
+  }
+
+  forward_to = [prometheus.remote_write.grafana_cloud.receiver]
 }
 
 discovery.docker "frontend" {
@@ -59,7 +71,7 @@ loki.source.docker "frontend_nginx" {
   host          = "tcp://docker-socket-proxy:2375"
   targets       = discovery.relabel.frontend_container.output
   relabel_rules = discovery.relabel.frontend_stdout.rules
-  forward_to    = [loki.process.nginx_metrics.receiver, loki.process.nginx_security_metrics.receiver]
+  forward_to    = [loki.process.nginx_metrics.receiver, loki.process.nginx_security_metrics.receiver, loki.process.nginx_checkout_conflict_metrics.receiver]
 }
 
 loki.process "nginx_metrics" {
@@ -77,7 +89,7 @@ loki.process "nginx_metrics" {
 
   stage.template {
     source   = "route_group"
-    template = "{{ if eq .uri \"/healthz\" }}/healthz{{ else if hasPrefix \"/api/organizations\" .uri }}/api/organizations{{ else if hasPrefix \"/api/auth\" .uri }}/api/auth{{ else if hasPrefix \"/api/shopify\" .uri }}/api/shopify{{ else if hasPrefix \"/api/admin\" .uri }}/api/admin{{ else if hasPrefix \"/api/customer\" .uri }}/api/customer{{ else if hasPrefix \"/api/checkout\" .uri }}/api/checkout{{ else if hasPrefix \"/api\" .uri }}/api{{ else if hasPrefix \"/assets\" .uri }}/assets{{ else }}/spa{{ end }}"
+    template = "{{ if eq .uri \"/healthz\" }}/healthz{{ else if or (hasPrefix \"/api/checkout\" .uri) (and (hasPrefix \"/api/organizations/\" .uri) (contains \"/customer/\" .uri) (contains \"checkout\" .uri)) }}/api/checkout{{ else if hasPrefix \"/api/organizations\" .uri }}/api/organizations{{ else if hasPrefix \"/api/auth\" .uri }}/api/auth{{ else if hasPrefix \"/api/shopify\" .uri }}/api/shopify{{ else if hasPrefix \"/api/admin\" .uri }}/api/admin{{ else if hasPrefix \"/api/customer\" .uri }}/api/customer{{ else if hasPrefix \"/api\" .uri }}/api{{ else if hasPrefix \"/assets\" .uri }}/assets{{ else }}/spa{{ end }}"
   }
 
   stage.labels {
@@ -122,7 +134,7 @@ loki.process "nginx_security_metrics" {
 
   stage.template {
     source   = "route_group"
-    template = "{{ if eq .uri \"/healthz\" }}/healthz{{ else if hasPrefix \"/api/shopify/webhooks/\" .uri }}/api/shopify/webhooks{{ else if hasPrefix \"/api/organizations\" .uri }}/api/organizations{{ else if hasPrefix \"/api/auth\" .uri }}/api/auth{{ else if hasPrefix \"/api/shopify\" .uri }}/api/shopify{{ else if hasPrefix \"/api/admin\" .uri }}/api/admin{{ else if hasPrefix \"/api/customer\" .uri }}/api/customer{{ else if hasPrefix \"/api/checkout\" .uri }}/api/checkout{{ else if hasPrefix \"/api\" .uri }}/api{{ else if hasPrefix \"/assets\" .uri }}/assets{{ else }}/spa{{ end }}"
+    template = "{{ if eq .uri \"/healthz\" }}/healthz{{ else if hasPrefix \"/api/shopify/webhooks/\" .uri }}/api/shopify/webhooks{{ else if or (hasPrefix \"/api/checkout\" .uri) (and (hasPrefix \"/api/organizations/\" .uri) (contains \"/customer/\" .uri) (contains \"checkout\" .uri)) }}/api/checkout{{ else if hasPrefix \"/api/organizations\" .uri }}/api/organizations{{ else if hasPrefix \"/api/auth\" .uri }}/api/auth{{ else if hasPrefix \"/api/shopify\" .uri }}/api/shopify{{ else if hasPrefix \"/api/admin\" .uri }}/api/admin{{ else if hasPrefix \"/api/customer\" .uri }}/api/customer{{ else if hasPrefix \"/api\" .uri }}/api{{ else if hasPrefix \"/assets\" .uri }}/assets{{ else }}/spa{{ end }}"
   }
 
   stage.template {
@@ -147,6 +159,49 @@ loki.process "nginx_security_metrics" {
       name              = "http_security_events_total"
       prefix            = "festival_"
       description       = "Total bounded HTTP security events served by frontend Nginx"
+      source            = "status"
+      action            = "inc"
+      max_idle_duration = "24h"
+    }
+  }
+
+  // Zero log lines leave the host.
+  forward_to = []
+}
+
+loki.process "nginx_checkout_conflict_metrics" {
+  // Matches docker/nginx.festival.conf `festival_safe` format:
+  //   $remote_addr $request_method $uri $status $body_bytes_sent $request_time
+  // Intentionally does NOT capture $remote_addr.
+  stage.regex {
+    expression = "^\\S+ (?P<method>[A-Z]+) (?P<uri>\\S+) (?P<status>\\d{3}) (?P<bytes>\\d+) (?P<request_time>[0-9.]+)$"
+  }
+
+  stage.template {
+    source   = "checkout_conflict"
+    template = "{{ if and (eq .status \"409\") (or (hasPrefix \"/api/checkout\" .uri) (and (hasPrefix \"/api/organizations/\" .uri) (contains \"/customer/\" .uri) (contains \"checkout\" .uri))) }}checkout_409{{ else }}none{{ end }}"
+  }
+
+  stage.labels {
+    values = {
+      checkout_conflict = "",
+    }
+  }
+
+  stage.match {
+    selector = "{checkout_conflict!=\"checkout_409\"}"
+    action   = "drop"
+  }
+
+  stage.label_drop {
+    values = ["checkout_conflict"]
+  }
+
+  stage.metrics {
+    metric.counter {
+      name              = "http_checkout_conflicts_total"
+      prefix            = "festival_"
+      description       = "Total HTTP 409 checkout conflict responses served by frontend Nginx"
       source            = "status"
       action            = "inc"
       max_idle_duration = "24h"
