@@ -214,12 +214,13 @@ describe("scheduling capacity stale save", () => {
 	it("hands the latest capacity to the page after retrying a failed conflict refresh", async () => {
 		const stale = capacityAt(1, "08:30");
 		const latest = capacityAt(2, "09:00");
-		const { root, boundaryErrors, refreshed, loads } =
-			await mountAndSubmitStaleSave(async (call) => {
+		const { root, dialog, boundaryErrors, refreshed, loads } =
+			await mountDefaultHoursEditor(async (call) => {
 				if (call === 0) return stale;
 				if (call === 1) throw new Error("Temporary load failure");
 				return latest;
 			});
+		await previewThenSave(dialog);
 		await flush();
 
 		expect(textOf(root)).toContain("Could not load scheduling capacity.");
