@@ -8,6 +8,7 @@ import {
 	logoutCustomer,
 } from "../lib/api.js";
 import {
+	buildFestivalAdminPath,
 	buildFestivalCartPath,
 	buildOrgCustomerAccountMembershipsPath,
 	buildOrgPath,
@@ -53,6 +54,12 @@ export function AppHeader(props: AppHeaderProps) {
 		return "festivalSlug" in route
 			? route.festivalSlug
 			: props.app.parentRegistration.activeFestival(slug() ?? "");
+	};
+	const festivalAdminSubRoute = () => {
+		const route = props.app.route();
+		return "festivalSlug" in route && route.kind.startsWith("festival-admin-")
+			? route
+			: null;
 	};
 	createEffect(() => {
 		const organizationSlug = slug();
@@ -226,6 +233,24 @@ export function AppHeader(props: AppHeaderProps) {
 								>
 									Back to Admin
 								</Button>
+							</Show>
+							<Show when={festivalAdminSubRoute()} keyed>
+								{(route) => {
+									const path = buildFestivalAdminPath(
+										route.slug,
+										route.festivalSlug,
+									);
+									return (
+										<Button
+											type="button"
+											variant="compact-header"
+											data-preload-path={path}
+											onClick={() => props.app.navigate(path)}
+										>
+											Back to dashboard ({route.festivalSlug})
+										</Button>
+									);
+								}}
 							</Show>
 							<Button
 								type="button"

@@ -497,3 +497,65 @@ describe("AppHeader and App shell error resilience", () => {
 		}
 	});
 });
+
+describe("AppHeader festival dashboard navigation", () => {
+	it("places the current festival dashboard button after Back to Admin on festival admin subpages", () => {
+		const slug = "pafe";
+		const festivalSlug = "fall-2026";
+		installWindowStub(`/org/${slug}/festival/${festivalSlug}/admin/classes`);
+		const { controller, setRoute } = createTestController({
+			kind: "festival-admin-classes",
+			slug,
+			festivalSlug,
+		});
+		const navigate = mock((_path: string) => undefined);
+		Object.assign(controller, {
+			sessionMembership: () => ({ organizationSlug: slug }),
+			isAdminRoute: () => controller.route().kind !== "festival-public",
+			isAdminSubRoute: () => true,
+			navigate,
+		});
+		controller.parentRegistration.setActiveFestival(slug, "spring-2026");
+		const { root, dispose } = mountHeaderWithoutBoundary(controller);
+
+		try {
+			const subpages = [
+				"festival-admin-classes",
+				"festival-admin-room-assignments",
+				"festival-admin-scheduling",
+			] as const;
+			for (const kind of subpages) {
+				setRoute({ kind, slug, festivalSlug });
+				const actions = findByClass(root, "masthead-actions");
+				const buttons = elKids(actions ?? mkNode("div"));
+				expect(buttons[0]?.props["aria-label"]).toBe("High contrast");
+				expect(buttons.slice(1).map((button) => textOf(button))).toEqual([
+					"Back to Admin",
+					"Back to dashboard (fall-2026)",
+					"Log out Admin",
+				]);
+				const dashboardButton = buttons[2];
+				expect(dashboardButton?.tag).toBe("button");
+				expect(dashboardButton?.props["data-preload-path"]).toBe(
+					"/org/pafe/festival/fall-2026/admin",
+				);
+				(dashboardButton?.props.onClick as () => void)();
+			}
+			expect(navigate.mock.calls).toEqual(
+				subpages.map(() => ["/org/pafe/festival/fall-2026/admin"]),
+			);
+
+			const otherRoutes: AppRoute[] = [
+				{ kind: "festival-admin", slug, festivalSlug },
+				{ kind: "org-admin-festivals", slug },
+				{ kind: "festival-public", slug, festivalSlug },
+			];
+			for (const route of otherRoutes) {
+				setRoute(route);
+				expect(textOf(root)).not.toContain("Back to dashboard");
+			}
+		} finally {
+			dispose();
+		}
+	});
+});

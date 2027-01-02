@@ -1005,7 +1005,7 @@ describe("Issue #333: Festival admin card layout and expanded window editor stru
 					textOf(btn).replace(/🎓/g, "").replace(/\s+/g, " ").trim(),
 				),
 			).toEqual([
-				"Open dashboard",
+				"Open dashboard (spring-27)",
 				"Classes",
 				"Registration window",
 				"Make primary",

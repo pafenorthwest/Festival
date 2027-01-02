@@ -49,7 +49,7 @@ export function FestivalRow(props: FestivalRowProps) {
 					data-preload-path={dashboardPath()}
 					onClick={() => props.onNavigate(dashboardPath())}
 				>
-					Open dashboard
+					Open dashboard ({props.festival.shortName})
 				</Button>
 				<Button
 					type="button"
