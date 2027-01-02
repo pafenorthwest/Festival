@@ -48,7 +48,7 @@ export async function createEnsembleServiceTestFixture(opts?: {
 		currentNowMs += ms;
 	};
 
-	const orgRepo = new InMemoryOrganizationRepository();
+	const orgRepo = new InMemoryOrganizationRepository(nowFn);
 	const organization = await orgRepo.createOrganization({
 		name: "Pacific Festival",
 		slug: "pafe-ens",
