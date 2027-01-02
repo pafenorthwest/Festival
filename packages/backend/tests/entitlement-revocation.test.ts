@@ -3,7 +3,8 @@ import { InMemoryOrganizationRepository } from "../src/repo/in-memory-organizati
 
 describe("entitlement revocation", () => {
 	it("is tenant-scoped and idempotently preserves the original audit record", async () => {
-		const repository = new InMemoryOrganizationRepository();
+		const now = () => new Date("2026-02-01T00:00:00.000Z");
+		const repository = new InMemoryOrganizationRepository(now);
 		const organization = await repository.createOrganization({
 			name: "Festival",
 			slug: "festival",
@@ -45,7 +46,7 @@ describe("entitlement revocation", () => {
 			entitlementId: grant.id,
 			actorUserId: "admin",
 			reason: "Refunded",
-			revokedAtIso: "2026-02-01T00:00:00.000Z",
+			revokedAtIso: now().toISOString(),
 		});
 		const second = await repository.revokeEntitlement({
 			...first.revocation,
