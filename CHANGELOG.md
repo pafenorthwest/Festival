@@ -1,5 +1,53 @@
 # Changelog
 
+## [1.1.0] - Unreleased
+
+### Added
+
+- Class registration lifecycle foundation, checkout/payment integration, parent/admin/registrar UX, registration reports/CSV, Solo/Concerto scheduling handoff, and Pacific registration window timezone mapping (`#490`–`#492`, `#495`, `#357`, `#458`).
+- Cross-household ensemble registration with 6-digit join codes, oldest-performer Jan 1 age-bracket recalculation, cart/checkout/waitlist gates, admin roster, and owner contact report (`#493`, `#494`, `#566`, `#568`).
+- Admin class prerequisite warnings with accessible explanations and live recalculation (`#341`, `#563`).
+- Daily room/adjudicator assignments (`#522`), adjudication resource/capacity review (`#534`), and scheduling lock workflow spec (`#540`).
+- Grafana Alloy + PostgreSQL 17 telemetry stack (`#459`), production edge/network/alerting/operator hardening (`#521`), DNS failover alerts/metrics (`#561`), Jan 12 surge alert rules, idle timeout counter, and PostgreSQL lock metrics (`#620`).
+- Production database backup job (`#579`) and fresh PostgreSQL database bootstrap in the migration runner (`#539`).
+- Admin read-only registration surge metrics view (`#608`) and compact registration class results table (`#559`).
+- Phase 5 lifecycle concurrency tests, 500-user burst gate (`#496`, `#569`), DB invariant checks (`#593`), and realistic 600-user mixed-cohort Jan 12 Int burst workflow (`perf-prelaunch-burst.yml`, `6x100` wave mode; `#609`–`#618`).
+- Database migrations `20261202000000_class_registration_lifecycle_foundation.sql` through `20261222000000_scope_class_capacity_cutoff_trigger.sql` (9 migrations total).
+
+### Changed
+
+- Waitlist query and festival read-cache optimizations: eliminated `class_registrations` sequential scan with partial-index filtering, skipped redundant post-transaction waitlist lookup, parallelized customer profile and staff-consent writes, cached `listFestivals`, and rebaselined live Int at 500 concurrent users (`#573`, `#576`).
+- Scoped `class-capacity-cutoff` lock off non-capacity waitlist transitions (`#575`, `#604`).
+- Tuned synthetic alert runbooks, increased Alloy RAM allocation, and added log rotation and deploy pruning (`#581`).
+- Bumped root and workspace package versions (`@festival/common`, `@festival/backend`, `@festival/frontend`, and `@festival/shopify-confirmation`) in lockstep to `1.1.0`.
+
+### Fixed
+
+- Verified Shopify same-cart checkout recovery with automated unit and PostgreSQL integration tests, expired-cart blocker hardening, and transport/reconciliation hardening (`#410`, `#413`, `#524`, `#558`, `#570`).
+- Concerto waitlist unlock on Solo waitlist (open and full), waitlist prerequisite checks, and admin UI promotion guards (`#564`, `#565`, `#567`).
+- Signup-surge concurrency and transactional invariants: enforced unique active `(child, class)` entitlement (`#589`), CAS status guards and serialized drop promotions (`#590`), terminal `checkout_intents` clobber guards (`#591`, `#607`), atomic waitlist enrollment/capacity checks (`#592`), `class_registrations` waitlist queries (`#602`, `#603`), `class-capacity-cutoff` lock acquisition before `class_registrations` writes (`#605`), and `DropTransferService` transaction/lock enforcement (`#606`).
+- Scheduling UI and count fixes: refreshed room grid and summary after stale capacity saves (`#574`) and counted confirmed registrations without timestamps (`#582`).
+
+## [1.0.0] - 2026-11-25
+
+### Added
+
+- Administrative class checkout recovery UI, resolution dialog, and backend APIs/repositories.
+- Calendar-based volunteer shift day selection, role/shift management, festival scoping, and coverage gap reporting.
+- Reusable help tooltips for configuration options and expanded performance testing scenarios (including venue E2E and 500-child workloads).
+- Phase 1 Playwright end-to-end smoke tests (public, customer, and admin workflows with mocked Shopify and Firebase Auth emulator).
+- Database migration `20261124000000_idx_invites_pending_org_email_lower.sql` for normalized pending organization invitation lookups.
+
+### Changed
+
+- Strengthened registration drop/transfer atomicity, concurrency handling, and fee validation; consolidated shared repertoire schemas and refined music review workflows.
+- Improved membership checkout, Shopify order projection identity/email validation, and organization/staff invitation concurrency handling.
+- Improved frontend header resilience, asynchronous resource error handling, and admin/customer/teacher/accompanist navigation and pages.
+
+### Fixed
+
+- Hardened concurrent checkout recovery, registration drop/transfer, staff invitation, organization user creation, and communication template operations with expanded regression and integration test coverage.
+
 ## [0.4.2] - 2026-11-22
 
 ### Added

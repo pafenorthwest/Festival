@@ -1,6 +1,6 @@
 {
 	"name": "@festival/backend",
-	"version": "0.4.2",
+	"version": "1.1.0",
 	"main": "./dist/index.js",
 	"dependencies": {
 		"@festival/common": "workspace:*",
