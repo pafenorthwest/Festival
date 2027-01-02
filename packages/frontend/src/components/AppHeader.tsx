@@ -244,6 +244,7 @@ export function AppHeader(props: AppHeaderProps) {
 										<Button
 											type="button"
 											variant="compact-header"
+											class="festival-dashboard-header-button"
 											data-preload-path={path}
 											onClick={() => props.app.navigate(path)}
 										>

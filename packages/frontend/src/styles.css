@@ -515,6 +515,10 @@ button.compact-header-button {
 	box-shadow: 0 10px 22px rgba(31, 36, 49, 0.16);
 }
 
+.festival-dashboard-header-button {
+	overflow-wrap: anywhere;
+}
+
 .customer-account-navigation button.compact-header-button {
 	padding: 0.52rem 0.68rem;
 	font-size: 80%;
