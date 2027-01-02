@@ -484,6 +484,158 @@ When `ProbeFailedExecutionsTooHigh [5m]` fires or a single probe region times ou
 
 ---
 
+## 6. Launch Surge Alert Rules (`surge-alert-rules.yml`, PR #620)
+
+Launch-surge alert rules are versioned in `cloud-setup/monitoring/surge-alert-rules.yml` and unit-tested with `promtool test rules` via `cloud-setup/monitoring/surge-alert-rules.test.yml`. All 12 rules carry `owner: platform-ops` and complement the baseline operational, upstream DNS, and security rule sets during high-concurrency registration windows.
+
+| # | Alert Name | Threshold / Condition | For | Severity | PromQL / Metric Source |
+|---|------------|-----------------------|-----|----------|------------------------|
+| 1 | `CheckoutP95LatencyWarning` | Checkout p95 `> 2.5s` over `5m` | `2m` | Warning | `histogram_quantile(0.95, sum by (le) (rate(festival_http_request_duration_seconds_bucket{route_group="/api/checkout"}[5m]))) > 2.5` (Nginx) |
+| 2 | `CheckoutP95LatencyCritical` | Checkout p95 `> 8.0s` over `5m` | `1m` | Critical | `histogram_quantile(0.95, sum by (le) (rate(festival_http_request_duration_seconds_bucket{route_group="/api/checkout"}[5m]))) > 8.0` (Nginx) |
+| 3 | `CheckoutHttp5xxDetected` | `>= 1` HTTP `5xx` on `/api/checkout` in `5m` (new or incremented series) | `0m` | Warning | `festival_http_requests_total{route_group="/api/checkout",status_class="5xx"}` (`increase(...[5m]) >= 1` or `unless ... offset 5m`, Nginx) |
+| 4 | `RecoveryRequiredSpikeDetected` | `> 10` new `recovery_required` class checkouts in `5m` | `0m` | Critical | `delta(festival_operational_recovery_required_class_checkouts[5m]) > 10` (Postgres `monitoring.operational_counts()`) |
+| 5 | `HostCpuHighWarning` | Host CPU `> 80%` over `5m` | `2m` | Warning | `(100 - (avg by (instance) (rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100)) > 80` (Unix exporter) |
+| 6 | `HostCpuHighCritical` | Host CPU `> 90%` over `5m` | `1m` | Critical | `(100 - (avg by (instance) (rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100)) > 90` (Unix exporter) |
+| 7 | `PostgresConnectionsCritical` | Active backends `> 90%` of `max_connections` | `1m` | Critical | `(sum(pg_stat_database_numbackends) / clamp_min(max(pg_settings_max_connections), 1)) > 0.9` (`postgres-exporter`) |
+| 8 | `HostMemoryAvailableCritical` | Available host RAM `< 256 MiB` | `1m` | Critical | `node_memory_MemAvailable_bytes < 256 * 1024 * 1024` (Unix exporter) |
+| 9 | `BunIdleTimeoutDetected` | `>= 1` `Bun.serve()` idle timeout in `5m` (new or incremented series) | `0m` | Warning | `festival_http_idle_timeouts_total` (`increase(...[5m]) >= 1` or `unless ... offset 5m`, backend `stderr`) |
+| 10 | `BunIdleTimeoutBurst` | `>= 5` `Bun.serve()` idle timeouts in `5m` (new or incremented series) | `0m` | Critical | `festival_http_idle_timeouts_total` (`increase(...[5m]) >= 5` or `unless ... offset 5m`, backend `stderr`) |
+| 11 | `PostgresLockWaitQueriesHigh` | `> 5` non-idle sessions waiting on locks | `1m` | Warning | `festival_operational_blocked_lock_queries > 5` (Postgres `monitoring.operational_counts()`) |
+| 12 | `PostgresIdleInTransactionHigh` | `> 5` sessions in `idle in transaction` | `1m` | Warning | `festival_operational_idle_in_transaction_sessions > 5` (Postgres `monitoring.operational_counts()`) |
+
+*(If custom Alloy metrics are prefixed in your Alloy build, substitute `loki_process_custom_festival_*` for `festival_http_*` series.)*
+
+Verify all 12 rules offline with `promtool`:
+
+```bash
+docker run --rm --entrypoint /bin/promtool \
+  -v "$PWD/cloud-setup/monitoring:/rules:ro" \
+  prom/prometheus:v3.1.0 \
+  test rules /rules/surge-alert-rules.test.yml
+```
+
+---
+
+## 7. Alert Consolidation, Routing & Launch-Day Noise Control
+
+- **Grafana Cloud Free rule quota**: Grafana Cloud Free allows up to **500 Grafana-managed alert rules**. Across all four rule sets (10 baseline operational + 2 upstream DNS + 8 security + 12 surge = **32 total rules**, ~6.4% of cap), headroom remains substantial without needing to drop coverage.
+- **Severity routing & inhibition**:
+  - Route `severity="warning"` notifications to non-paging channels (Slack / email) and `severity="critical"` notifications to paging channels.
+  - Configure Grafana Alerting inhibition rules so firing `critical` alerts suppress their paired `warning` alerts for the same instance/signal:
+    - **CPU**: `HostCpuHighCritical` inhibits `HostCpuHighWarning`
+    - **Memory**: `HostMemoryAvailableCritical` inhibits Rule 9 (`Host Free RAM Low`, `< 512 MiB`)
+    - **PostgreSQL Connections**: `PostgresConnectionsCritical` inhibits Rule 6 (`PostgreSQL Connections High`, `> 150 / 200` or `> 75%`)
+    - **Checkout p95 Latency**: `CheckoutP95LatencyCritical` inhibits `CheckoutP95LatencyWarning`
+    - **Bun Idle Timeouts**: `BunIdleTimeoutBurst` inhibits `BunIdleTimeoutDetected`
+- **Launch-day silence & overlap guidance**:
+  - **Mute `SparseLowTrafficHttp5xxDetected` during the Jan 12 surge window**: Create a time-boxed Grafana silence for Rule 4 during high-concurrency registration so isolated non-checkout 5xx responses do not flood responders; rely on `CheckoutHttp5xxDetected` (immediate checkout visibility) and `Http5xxErrorRatioHigh` (sustained `> 1%` global error ratio).
+  - **`recovery_required` overlap**: `UnusualFinancialActivityDetected` (Section 4) fires whenever `festival_operational_recovery_required_class_checkouts > 0`, while `RecoveryRequiredSpikeDetected` fires on `delta(...[5m]) > 10`. During the surge window, treat single `recovery_required` events from `UnusualFinancialActivityDetected` as non-paging triage and reserve immediate paging for `RecoveryRequiredSpikeDetected` (`> 10` in `5m`).
+
+---
+
+## 8. Free-Tier Active-Series & Alloy RAM Guardrails
+
+- **Keep `60s` (1 DPM) scrape interval**: Retain `scrape_interval = "60s"` in `config.alloy`. Lowering the interval to `30s` doubles billable DPM/active-series consumption toward Grafana Cloud Free's **10,000 active-series hard cap** without meaningful gain for 1m–5m alert windows.
+- **Drop per-table PostgreSQL metrics (`pg_stat(io)?_user_tables_*`)**: `config.alloy` drops `pg_stat(io)?_user_tables_.*` series scraped from `postgres-exporter`. This avoids ~1,500–2,000 high-cardinality per-table active series, preserves free-tier budget, and keeps `alloy` memory usage well below its `192 MiB` container limit.
+- **Org-scoped checkout route matching & 409 conflict counter**:
+  - `config.alloy` classifies org-scoped checkout endpoints (such as `/api/organizations/<slug>/.../checkout...` in addition to `/api/checkout*`) under `route_group="/api/checkout"` so checkout latency and 5xx surge rules capture real registration traffic without leaking organization slugs or IDs into labels.
+  - Checkout `409 Conflict` contention (e.g., class seat/capacity races) is tracked via a single-series counter `festival_http_checkout_conflicts_total` (no high-cardinality labels), adding only 1 active series while allowing responders to distinguish expected capacity conflicts from backend errors.
+
+---
+
+## 9. Surge Triage Runbooks
+
+### Runbook 13: Checkout p95 Latency / 5xx / 409 Conflicts (`CheckoutP95Latency*`, `CheckoutHttp5xxDetected`)
+
+- **Likely cause**: High concurrent seat-reservation contention (`409`), slow Shopify checkout/cart API round trips, PostgreSQL lock waits on class capacity rows, or backend CPU saturation.
+- **Check commands**:
+  ```bash
+  docker logs --since 10m festival-cloud-frontend-1 | grep -E 'checkout' | grep -E ' (409|5[0-9]{2}) ' | tail -n 50
+  docker logs --since 10m festival-cloud-backend-1 | grep -iE 'checkout|timeout|conflict|error' | tail -n 80
+  docker stats --no-stream festival-cloud-frontend-1 festival-cloud-backend-1 festival-cloud-postgres-1
+  ```
+- **Resolution / recovery steps**: Check the dashboard for `festival_http_checkout_conflicts_total` alongside checkout p95 and 5xx. Elevated `409` with normal latency and zero `5xx` indicates expected last-seat contention; elevated p95 or `5xx` indicates backend, database lock, or upstream Shopify degradation—cross-check Runbooks 14, 16, and 17 and inspect upstream Shopify API errors before restarting `festival-cloud-backend-1`.
+
+### Runbook 14: `Bun.serve()` 10s Idle Request Timeouts (`BunIdleTimeoutDetected`, `BunIdleTimeoutBurst`)
+
+- **Likely cause**: Requests stalling past Bun's 10-second `idleTimeout` due to blocked database transactions, slow upstream Shopify/network calls, or event-loop starvation under surge CPU load.
+- **Check commands**:
+  ```bash
+  docker logs --since 15m festival-cloud-backend-1 2>&1 | grep -i 'Bun.serve() timed out a request' | tail -n 50
+  docker logs --since 15m festival-cloud-frontend-1 | grep -E ' (499|502|504) ' | tail -n 50
+  ```
+- **Resolution / recovery steps**: Correlate timeout timestamps with Nginx `502`/`504` routes, PostgreSQL lock waits (Runbook 16), and host CPU (Runbook 17). If timeouts cluster around upstream Shopify calls, verify upstream DNS failover metrics (Runbooks 11–12); if tied to DB contention, clear blocking queries first so stalled requests resume without forcing a restart.
+
+### Runbook 15: `recovery_required` Class Checkout Spike (`RecoveryRequiredSpikeDetected`)
+
+- **Likely cause**: A burst of checkouts failed mid-flight after partial reservation or external payment/Shopify handoff, leaving rows in `recovery_required` state (`delta > 10` in `5m`).
+- **Check commands**:
+  ```bash
+  docker exec festival-cloud-postgres-1 psql -U festivaladmin -d festival_octv3_db -c "SELECT * FROM monitoring.operational_counts();"
+  docker logs --since 15m festival-cloud-backend-1 | grep -iE 'recovery_required|checkout|shopify' | tail -n 80
+  ```
+- **Resolution / recovery steps**: Determine whether failures stem from Shopify API errors, Bun idle timeouts, or Postgres lock/connection exhaustion. Stabilize the underlying failure first, then follow the class-checkout reconciliation procedure to recover affected registrations so `festival_operational_recovery_required_class_checkouts` returns to baseline.
+
+### Runbook 16: PostgreSQL Lock Waits & `idle in transaction` Sessions (`PostgresLockWaitQueriesHigh`, `PostgresIdleInTransactionHigh`)
+
+- **Likely cause**: Long-running transactions holding row locks on hot registration/inventory tables, unclosed transactions after client/Bun timeouts, or concurrent migrations/admin writes during surge traffic.
+- **Check commands**:
+  ```bash
+  docker exec festival-cloud-postgres-1 psql -U festivaladmin -d festival_octv3_db -c "SELECT pid, state, wait_event_type, wait_event, now() - xact_start AS xact_age, now() - state_change AS state_age, left(query, 120) FROM pg_stat_activity WHERE state <> 'idle' ORDER BY xact_age DESC LIMIT 15;"
+  docker exec festival-cloud-postgres-1 psql -U festivaladmin -d festival_octv3_db -c "SELECT blocked.pid AS blocked_pid, blocker.pid AS blocker_pid, now() - blocker.xact_start AS blocker_age, left(blocker.query, 100) AS blocker_query FROM pg_stat_activity blocked JOIN LATERAL unnest(pg_blocking_pids(blocked.pid)) AS blocker_pid ON true JOIN pg_stat_activity blocker ON blocker.pid = blocker_pid LIMIT 15;"
+  ```
+- **Resolution / recovery steps**: Identify the root `blocker_pid` or oldest `idle in transaction` session. Cancel active runaway queries with `SELECT pg_cancel_backend(<pid>);`, or terminate wedged `idle in transaction` sessions with `SELECT pg_terminate_backend(<pid>);` to release held locks and prevent connection pool exhaustion.
+
+### Runbook 17: Host CPU > 80%/90% & Available Memory < 256 MiB / Swap (`HostCpuHigh*`, `HostMemoryAvailableCritical`)
+
+- **Likely cause**: Surge concurrency saturating CPU on `festival-cloud-backend-1` or `festival-cloud-postgres-1`, memory pressure pushing the 2 GB host into swap thrashing, or a runaway container/host process.
+- **Check commands**:
+  ```bash
+  uptime
+  free -h
+  swapon --show
+  docker stats --no-stream --format "table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}\t{{.MemPerc}}"
+  ps aux --sort=-%cpu | head -n 10
+  ```
+- **Resolution / recovery steps**: Identify whether CPU or memory pressure is driven by `festival-cloud-backend-1`, `festival-cloud-postgres-1`, or monitoring containers (`alloy` must remain well under `192 MiB`). If swap activity spikes alongside `MemAvailable < 256 MiB`, terminate runaway queries or recycle a leaking container before the kernel OOM-killer terminates Postgres or the backend. Confirm CPU drops below 80% and `MemAvailable` recovers above 512 MiB.
+
+---
+
+## 10. Grafana Cloud Import & Production Rollout Checklist
+
+No automated alert provisioner runs on production. After deploying monitoring stack updates on the host, manually import the updated dashboard and alert rule files into Grafana Cloud.
+
+### 1. Host Monitoring Stack Rollout
+
+Run on the production host after syncing `/opt/Festival` and running `01-install-monitoring.sh`:
+
+```bash
+bash /opt/monitoring/03-apply-postgres-role.sh
+bash /opt/monitoring/04-deploy-and-verify.sh
+```
+
+- `03-apply-postgres-role.sh` updates `monitoring.operational_counts()` (adding lock-wait and `idle in transaction` counts) and verifies least-privilege grants for `festival_monitor`.
+- `04-deploy-and-verify.sh` validates `/opt/monitoring/.env`, reloads the Alloy / `postgres-exporter` stack, and verifies all containers are healthy with `0` host-published ports.
+
+### 2. Manual Grafana Cloud Imports
+
+Import or update the following versioned files from `cloud-setup/monitoring/` in Grafana Cloud:
+
+- **Dashboard** (**Dashboards -> Import**):
+  - `cloud-setup/monitoring/dashboards/festival-production-overview.json`
+- **Alert rule files** (**Alerting -> Alert rules -> Import / Create from PromQL**):
+  - `cloud-setup/monitoring/surge-alert-rules.yml`
+  - `cloud-setup/monitoring/security-alert-rules.yml`
+  - `cloud-setup/monitoring/upstream-dns-alert-rules.yml`
+
+### 3. Post-Import Verification
+
+- Confirm all 32 alert rules are active (`Normal`) and verify metric prefix compatibility (`festival_*` vs `loki_process_custom_festival_*`) in **Grafana Explore -> Metrics**.
+- Verify `warning` vs `critical` notification routing and paired inhibition rules (Section 7).
+- Schedule the launch-day silence for `SparseLowTrafficHttp5xxDetected` ahead of the Jan 12 surge window.
+
+---
+
 ## Related Documentation
 
 - [Host Monitoring Stack (`cloud-setup/monitoring/README.md`)](README.md)
