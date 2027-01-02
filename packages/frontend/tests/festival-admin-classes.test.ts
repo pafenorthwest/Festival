@@ -68,7 +68,6 @@ describe("Festival Admin Classes entry point", () => {
 			"Only Admin members can manage festival classes.",
 		);
 		expect(classesPage).toContain("Festival not found.");
-		expect(classesPage).toContain("buildFestivalAdminPath");
 		expect(routes).toContain('"festival-admin-classes"');
 		expect(lazyPages).toContain(
 			'"festival-admin-classes": FestivalAdminClassesPage',

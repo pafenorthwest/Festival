@@ -23,7 +23,6 @@ import {
 	updateFestivalClass,
 } from "../lib/api.js";
 import { readSafeResource } from "../lib/readSafeResource.js";
-import { buildFestivalAdminPath } from "../lib/routes.js";
 import {
 	createClassesPageSignals,
 	draftToCreateInput,
@@ -179,8 +178,6 @@ export function FestivalAdminClassesPage(props: {
 		);
 	}
 
-	const dashboardPath = () =>
-		buildFestivalAdminPath(props.slug, props.festivalSlug);
 	const getIdToken = async () =>
 		(await props.app.firebaseUser()?.getIdToken()) ?? null;
 
@@ -257,14 +254,6 @@ export function FestivalAdminClassesPage(props: {
 						onClose={() => s.setIsEnsembleReportOpen(false)}
 					/>
 
-					<Button
-						type="button"
-						variant="secondary"
-						data-preload-path={dashboardPath()}
-						onClick={() => props.app.navigate(dashboardPath())}
-					>
-						Back to Festival dashboard
-					</Button>
 					<FestivalClassModal
 						isOpen={s.isCreateModalOpen() || Boolean(s.editingClass())}
 						mode={s.editingClass() ? "edit" : "create"}

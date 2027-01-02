@@ -515,6 +515,29 @@ button.compact-header-button {
 	box-shadow: 0 10px 22px rgba(31, 36, 49, 0.16);
 }
 
+.festival-dashboard-button {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 0.4rem;
+	min-inline-size: 0;
+	max-inline-size: 100%;
+}
+
+.festival-dashboard-button .material-symbols-outlined {
+	flex: none;
+	inline-size: 1em;
+	overflow: hidden;
+	font-size: 1.125rem;
+}
+
+.festival-dashboard-button-name {
+	min-inline-size: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
 .customer-account-navigation button.compact-header-button {
 	padding: 0.52rem 0.68rem;
 	font-size: 80%;
